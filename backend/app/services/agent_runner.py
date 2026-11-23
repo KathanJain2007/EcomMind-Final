@@ -76,7 +76,7 @@ def _pending(db: Session, business_id: int, dedupe_key: str) -> Optional[Approva
                                             Approval.status == "pending"))
 
 
-def _restock_in_progress(db: Session, business_id: int, sku: str) -> Optional[str]:
+def restock_in_progress(db: Session, business_id: int, sku: str) -> Optional[str]:
     """An open negotiation or incoming escrow for this SKU, so another restock would double-order."""
     neg = db.scalar(select(Negotiation.id).where(Negotiation.business_id == business_id, Negotiation.sku == sku,
                                                  Negotiation.status.in_(OPEN_NEGOTIATION)).limit(1))
@@ -86,7 +86,7 @@ def _restock_in_progress(db: Session, business_id: int, sku: str) -> Optional[st
                                              Escrow.status.in_(INCOMING_ESCROW)).limit(1))
 
 
-def _best_quote(db: Session, business_id: int, sku: str, wanted: int) -> Optional[tuple[SupplierQuote, int]]:
+def best_quote(db: Session, business_id: int, sku: str, wanted: int) -> Optional[tuple[SupplierQuote, int]]:
     """Cheapest quote that is still valid and can supply at least its minimum order; returns (quote, quantity)."""
     quotes = db.scalars(select(SupplierQuote).join(Supplier, Supplier.id == SupplierQuote.supplier_id).where(
         SupplierQuote.sku == sku, SupplierQuote.valid_till >= date.today(), SupplierQuote.available > 0,
@@ -126,14 +126,14 @@ def _restock(r: _Run, p: Product, level: int) -> None:
     db, biz = r.db, r.biz
     m = get_mandate(db, biz.id)
     status = intelligence.stock_status(p)
-    busy = _restock_in_progress(db, biz.id, p.sku)
+    busy = restock_in_progress(db, biz.id, p.sku)
     if busy:
         r.add("restock", p, "skipped", f"{status}: a restock is already under way ({busy}).", busy)
         return
     f = intelligence.forecast(db, p)
     if f["reorderQty"] <= 0:
         return
-    found = _best_quote(db, biz.id, p.sku, f["reorderQty"])
+    found = best_quote(db, biz.id, p.sku, f["reorderQty"])
     if not found:
         r.add("restock", p, "skipped", f"{status}: no valid supplier quote covers this product. Import or request quotes.")
         return

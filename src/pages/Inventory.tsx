@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { Plus, Search, Upload, Download, Sparkles, X } from 'lucide-react'
+import {
+  ArrowDown, ArrowDownUp, ArrowUp, ArrowUpDown, ClipboardList, PauseCircle, Pencil, PlayCircle, Plus, Search, Upload, Download, Sparkles, X,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useApp } from '@/store/AppContext'
@@ -17,11 +19,41 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { ReorderPlanSheet } from '@/components/inventory/ReorderPlan'
+import { useReorderPlan } from '@/hooks/useReorderPlan'
 
 const BASE_CATEGORIES = ['Electronics', 'Fitness', 'Accessories', 'Home & Kitchen', 'Fashion', 'Beauty']
 type Product = ApiProduct
 const formatINR = (paise: number) => formatPaise(paise)
 const STATUSES = ['All', 'In Stock', 'Low Stock', 'Critical', 'Out of Stock', 'Paused']
+const SEVERITY: Record<string, number> = { 'Out of Stock': 0, Critical: 1, 'Low Stock': 2, 'In Stock': 3, Paused: 4 }
+
+type SortKey = 'name' | 'sku' | 'category' | 'price' | 'cost' | 'stock' | 'avgDailySales' | 'coverage' | 'status'
+const COLUMNS: { key: SortKey; label: string }[] = [
+  { key: 'name', label: 'Product' }, { key: 'sku', label: 'SKU' }, { key: 'category', label: 'Category' },
+  { key: 'price', label: 'Selling price' }, { key: 'cost', label: 'Unit cost' }, { key: 'stock', label: 'Stock' },
+  { key: 'avgDailySales', label: 'Avg daily sales' }, { key: 'coverage', label: 'Coverage' }, { key: 'status', label: 'Status' },
+]
+
+// Biggest first for amounts; A–Z, soonest stock-out and most urgent status first otherwise.
+const NUMERIC_DESC: SortKey[] = ['price', 'cost', 'stock', 'avgDailySales']
+
+function sortValue(p: ApiProduct, key: SortKey): string | number {
+  switch (key) {
+    case 'coverage': return p.coverageDays ?? Number.POSITIVE_INFINITY
+    case 'status': return SEVERITY[p.status] ?? 9
+    case 'name': case 'sku': case 'category': return p[key].toLowerCase()
+    default: return p[key]
+  }
+}
+
+/** Calendar day stock runs out at the stated sales rate. */
+function runsOutLabel(coverageDays: number | null): string | null {
+  if (coverageDays == null || !Number.isFinite(coverageDays)) return null
+  const d = new Date()
+  d.setDate(d.getDate() + Math.floor(coverageDays))
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+}
 
 export default function Inventory() {
   const { demoLoaded, loadDemoBusiness } = useApp()
@@ -32,21 +64,55 @@ export default function Inventory() {
   const [search, setSearch] = useState(params.get('q') ?? '')
   const [category, setCategory] = useState('All')
   const [status, setStatus] = useState('All')
-  const [selected, setSelected] = useState<Product | null>(null)
+  const [selectedSku, setSelectedSku] = useState<string | null>(null)
   const [addOpen, setAddOpen] = useState(false)
+  const [planOpen, setPlanOpen] = useState(false)
+  const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' } | null>(null)
+  const plan = useReorderPlan()
+  const toReorder = (plan.data?.items ?? []).filter((i) => i.urgency !== 'ok').length
   const [draft, setDraft] = useState({ name: '', sku: '', category: 'Electronics', price: '', cost: '', stock: '', avgDaily: '' })
   const navigate = useNavigate()
 
   const allProducts = useMemo(() => productsQ.data?.products ?? [], [productsQ.data])
   const CATEGORIES = useMemo(() => ['All', ...new Set([...allProducts.map((p) => p.category), ...BASE_CATEGORIES])], [allProducts])
 
-  const filtered = useMemo(() => allProducts.filter((p) => {
-    const q = search.trim().toLowerCase()
-    if (q && !p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q)) return false
-    if (category !== 'All' && p.category !== category) return false
-    if (status !== 'All' && p.status !== status) return false
-    return true
-  }), [allProducts, search, category, status])
+  const filtered = useMemo(() => {
+    const rows = allProducts.filter((p) => {
+      const q = search.trim().toLowerCase()
+      if (q && !p.name.toLowerCase().includes(q) && !p.sku.toLowerCase().includes(q)) return false
+      if (category !== 'All' && p.category !== category) return false
+      if (status !== 'All' && p.status !== status) return false
+      return true
+    })
+    if (!sort) return rows
+    const dir = sort.dir === 'asc' ? 1 : -1
+    return [...rows].sort((a, b) => {
+      const x = sortValue(a, sort.key), y = sortValue(b, sort.key)
+      return (x < y ? -1 : x > y ? 1 : 0) * dir
+    })
+  }, [allProducts, search, category, status, sort])
+  const selected = allProducts.find((p) => p.sku === selectedSku) ?? null
+
+  // Click: default direction, then reversed, then back to the original order.
+  const toggleSort = (key: SortKey) => setSort((cur) => {
+    const first = NUMERIC_DESC.includes(key) ? 'desc' : 'asc'
+    if (!cur || cur.key !== key) return { key, dir: first }
+    return cur.dir === first ? { key, dir: first === 'asc' ? 'desc' : 'asc' } : null
+  })
+
+  // Deep links (command palette, notifications): ?sku=EAR-001 opens the product,
+  // ?new=1 the add dialog and ?plan=1 the reorder plan. Handled once, then dropped.
+  useEffect(() => {
+    const sku = params.get('sku'), wantsNew = params.get('new'), wantsPlan = params.get('plan')
+    if (!sku && !wantsNew && !wantsPlan) return
+    if (sku && !productsQ.data) return // wait for the catalogue
+    if (sku) setSelectedSku(allProducts.some((p) => p.sku === sku.toUpperCase()) ? sku.toUpperCase() : null)
+    if (wantsNew) setAddOpen(true)
+    if (wantsPlan) setPlanOpen(true)
+    const next = new URLSearchParams(params)
+    next.delete('sku'); next.delete('new'); next.delete('plan')
+    setParams(next, { replace: true })
+  }, [params, setParams, productsQ.data, allProducts])
 
   const submitAdd = async () => {
     const price = Number(draft.price), cost = Number(draft.cost), stock = Number(draft.stock), avgDaily = Number(draft.avgDaily)
@@ -71,11 +137,46 @@ export default function Inventory() {
     }
   }
 
+  // Rendered in both branches: the empty catalogue's "Add product" button opens it too.
+  const addDialog = (
+    <Dialog open={addOpen} onOpenChange={setAddOpen}>
+      <DialogContent aria-describedby={undefined} className="sm:max-w-md">
+        <DialogHeader><DialogTitle>Add product</DialogTitle></DialogHeader>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="col-span-2 space-y-1.5">
+            <Label htmlFor="np-name">Product name</Label>
+            <Input id="np-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Bluetooth Speaker" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="np-sku">SKU</Label>
+            <Input id="np-sku" value={draft.sku} onChange={(e) => setDraft({ ...draft, sku: e.target.value })} placeholder="SPK-006" />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Category</Label>
+            <Select value={draft.category} onValueChange={(v) => setDraft({ ...draft, category: v })}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>{CATEGORIES.filter((c) => c !== 'All').map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5"><Label htmlFor="np-price">Selling price (₹)</Label><Input id="np-price" type="number" min={0} value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value })} /></div>
+          <div className="space-y-1.5"><Label htmlFor="np-cost">Unit cost (₹)</Label><Input id="np-cost" type="number" min={0} value={draft.cost} onChange={(e) => setDraft({ ...draft, cost: e.target.value })} /></div>
+          <div className="space-y-1.5"><Label htmlFor="np-stock">Current stock</Label><Input id="np-stock" type="number" min={0} value={draft.stock} onChange={(e) => setDraft({ ...draft, stock: e.target.value })} /></div>
+          <div className="space-y-1.5"><Label htmlFor="np-avg">Avg daily sales</Label><Input id="np-avg" type="number" min={0} value={draft.avgDaily} onChange={(e) => setDraft({ ...draft, avgDaily: e.target.value })} /></div>
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => setAddOpen(false)}>Cancel</Button>
+          <Button className="btn-glow border-0 text-white" onClick={submitAdd} disabled={saving}>{saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : 'Add product'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+
   if (!demoLoaded && productsQ.data && allProducts.length === 0) {
     return (
       <>
         <PageHeader title="Inventory Management" subtitle="Track stock, coverage and AI reorder signals across your catalogue." />
         <EmptyState title="No inventory yet" body="Load the demo business to explore a sample catalogue, or add your first product." action={<div className="flex gap-2"><Button className="btn-glow border-0 text-white" onClick={() => loadDemoBusiness()}>Load Demo Business</Button><Button variant="outline" onClick={() => setAddOpen(true)}>Add product</Button></div>} />
+        {addDialog}
       </>
     )
   }
@@ -96,6 +197,10 @@ export default function Inventory() {
             </Button>
             <Button variant="outline" size="sm" onClick={() => navigate('/import')}>
               <Upload className="h-3.5 w-3.5" aria-hidden /> Import CSV/Excel
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setPlanOpen(true)} className="border-brand/40 bg-brand/5 text-brand-soft hover:bg-brand/15">
+              <ClipboardList className="h-3.5 w-3.5" aria-hidden /> Reorder plan
+              {toReorder > 0 && <span className="tabular ml-0.5 rounded-full bg-danger px-1.5 text-[10px] font-bold leading-4 text-white">{toReorder}</span>}
             </Button>
             <Button size="sm" className="btn-glow border-0 text-white" onClick={() => setAddOpen(true)}>
               <Plus className="h-3.5 w-3.5" aria-hidden /> Add product
@@ -139,9 +244,22 @@ export default function Inventory() {
         <Table>
           <TableHeader>
             <TableRow className="border-border hover:bg-transparent">
-              {['Product', 'SKU', 'Category', 'Selling price', 'Unit cost', 'Stock', 'Avg daily sales', 'Coverage', 'Status'].map((h) => (
-                <TableHead key={h} className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase whitespace-nowrap">{h}</TableHead>
-              ))}
+              {COLUMNS.map((c) => {
+                const active = sort?.key === c.key
+                const Icon = !active ? ArrowUpDown : sort.dir === 'asc' ? ArrowUp : ArrowDown
+                return (
+                  <TableHead key={c.key} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className="whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort(c.key)}
+                      className={cx('group inline-flex items-center gap-1 rounded text-[11px] font-semibold uppercase tracking-wide transition-colors hover:text-foreground', active ? 'text-foreground' : 'text-muted-foreground')}
+                    >
+                      {c.label}
+                      <Icon className={cx('h-3 w-3', active ? 'opacity-100' : 'opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60')} aria-hidden />
+                    </button>
+                  </TableHead>
+                )
+              })}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -149,7 +267,7 @@ export default function Inventory() {
               const st = p.status
               const cov = p.coverageDays ?? '—'
               return (
-                <TableRow key={p.sku} className="cursor-pointer border-border hover:bg-accent/60" onClick={() => setSelected(p)}>
+                <TableRow key={p.sku} className="cursor-pointer border-border hover:bg-accent/60" onClick={() => setSelectedSku(p.sku)}>
                   <TableCell>
                     <div className="flex items-center gap-2.5">
                       <ProductIcon icon={p.icon} />
@@ -170,7 +288,12 @@ export default function Inventory() {
                     </div>
                   </TableCell>
                   <TableCell className="tabular">{p.avgDailySales}/day</TableCell>
-                  <TableCell className="tabular">{cov} days</TableCell>
+                  <TableCell className="tabular whitespace-nowrap">
+                    {cov} days
+                    {st !== 'Paused' && runsOutLabel(p.coverageDays) && (
+                      <span className={cx('block text-[11px]', st === 'Critical' || st === 'Out of Stock' ? 'text-danger' : 'text-muted-foreground')}>runs out ~{runsOutLabel(p.coverageDays)}</span>
+                    )}
+                  </TableCell>
                   <TableCell><StatusBadge label={st} tone={stockTone(st)} pulse={st === 'Critical'} /></TableCell>
                 </TableRow>
               )
@@ -192,39 +315,10 @@ export default function Inventory() {
         </Table>
       </div>
 
-      <ProductDrawer product={selected} onClose={() => setSelected(null)} />
+      <ProductDrawer product={selected} categories={CATEGORIES.filter((c) => c !== 'All')} onClose={() => setSelectedSku(null)} />
+      <ReorderPlanSheet open={planOpen} onOpenChange={setPlanOpen} />
 
-      {/* Add product dialog */}
-      <Dialog open={addOpen} onOpenChange={setAddOpen}>
-        <DialogContent aria-describedby={undefined} className="sm:max-w-md">
-          <DialogHeader><DialogTitle>Add product</DialogTitle></DialogHeader>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="col-span-2 space-y-1.5">
-              <Label htmlFor="np-name">Product name</Label>
-              <Input id="np-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Bluetooth Speaker" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="np-sku">SKU</Label>
-              <Input id="np-sku" value={draft.sku} onChange={(e) => setDraft({ ...draft, sku: e.target.value })} placeholder="SPK-006" />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Category</Label>
-              <Select value={draft.category} onValueChange={(v) => setDraft({ ...draft, category: v })}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>{CATEGORIES.filter((c) => c !== 'All').map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5"><Label htmlFor="np-price">Selling price (₹)</Label><Input id="np-price" type="number" min={0} value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value })} /></div>
-            <div className="space-y-1.5"><Label htmlFor="np-cost">Unit cost (₹)</Label><Input id="np-cost" type="number" min={0} value={draft.cost} onChange={(e) => setDraft({ ...draft, cost: e.target.value })} /></div>
-            <div className="space-y-1.5"><Label htmlFor="np-stock">Current stock</Label><Input id="np-stock" type="number" min={0} value={draft.stock} onChange={(e) => setDraft({ ...draft, stock: e.target.value })} /></div>
-            <div className="space-y-1.5"><Label htmlFor="np-avg">Avg daily sales</Label><Input id="np-avg" type="number" min={0} value={draft.avgDaily} onChange={(e) => setDraft({ ...draft, avgDaily: e.target.value })} /></div>
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setAddOpen(false)}>Cancel</Button>
-            <Button className="btn-glow border-0 text-white" onClick={submitAdd} disabled={saving}>{saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : 'Add product'}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {addDialog}
     </div>
   )
 }
@@ -237,12 +331,31 @@ interface Intelligence {
   pricing: { competitors: { channel: string; price: number }[]; suggestedPrice: number | null }
 }
 
-function ProductDrawer({ product, onClose }: { product: Product | null; onClose: () => void }) {
+function ProductDrawer({ product, categories, onClose }: { product: Product | null; categories: string[]; onClose: () => void }) {
   const navigate = useNavigate()
+  const store = useDataStore()
   const intel = useApiQuery<Intelligence>(product ? `/api/products/${encodeURIComponent(product.sku)}/intelligence` : null, ['products', 'analytics'])
   const suppliers = useApiQuery<{ suppliers: ApiSupplier[] }>(product ? '/api/suppliers' : null, ['suppliers'])
+  const [editOpen, setEditOpen] = useState(false)
+  const [adjustOpen, setAdjustOpen] = useState(false)
+  const [pausing, setPausing] = useState(false)
 
   if (!product) return <Sheet open={false} onOpenChange={onClose} />
+
+  const togglePaused = async () => {
+    setPausing(true)
+    try {
+      await api(`/api/products/${encodeURIComponent(product.sku)}`, { method: 'PATCH', body: { paused: !product.paused } })
+      store.invalidate('products', 'analytics', 'activity', 'orders')
+      toast.success(product.paused ? `${product.name} is selling again` : `${product.name} paused`, {
+        description: product.paused ? 'Its listings take orders again.' : 'No channel takes orders for it until you resume it.',
+      })
+    } catch (e) {
+      toast.error('Couldn’t update the product', { description: e instanceof ApiError ? e.message : undefined })
+    } finally {
+      setPausing(false)
+    }
+  }
 
   const st = product.status
   const cov = product.coverageDays ?? '—'
@@ -256,7 +369,7 @@ function ProductDrawer({ product, onClose }: { product: Product | null; onClose:
     <Sheet open={!!product} onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="w-full overflow-y-auto border-border bg-popover sm:max-w-xl">
         <SheetHeader className="pb-4">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 pr-8">
             <ProductIcon icon={product.icon} className="h-11 w-11" />
             <div>
               <SheetTitle className="text-lg">{product.name}</SheetTitle>
@@ -264,9 +377,17 @@ function ProductDrawer({ product, onClose }: { product: Product | null; onClose:
             </div>
             <div className="ml-auto"><StatusBadge label={st} tone={stockTone(st)} pulse={st === 'Critical'} /></div>
           </div>
+          <div className="flex flex-wrap gap-2 pt-3">
+            <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}><Pencil className="h-3.5 w-3.5" aria-hidden /> Edit details</Button>
+            <Button size="sm" variant="outline" onClick={() => setAdjustOpen(true)}><ArrowDownUp className="h-3.5 w-3.5" aria-hidden /> Adjust stock</Button>
+            <Button size="sm" variant="outline" onClick={togglePaused} disabled={pausing} className={product.paused ? 'border-success/40 text-success hover:bg-success/10' : 'border-warning/40 text-warning hover:bg-warning/10'}>
+              {pausing ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : product.paused ? <PlayCircle className="h-3.5 w-3.5" aria-hidden /> : <PauseCircle className="h-3.5 w-3.5" aria-hidden />}
+              {product.paused ? 'Resume selling' : 'Pause selling'}
+            </Button>
+          </div>
         </SheetHeader>
 
-        <div className="space-y-5">
+        <div className="space-y-5 px-4 pb-6">
           <div className="grid grid-cols-3 gap-3">
             {[
               { l: 'Selling price', v: formatINR(product.price) },
@@ -364,6 +485,146 @@ function ProductDrawer({ product, onClose }: { product: Product | null; onClose:
           </div>
         </div>
       </SheetContent>
+      <EditProductDialog key={`edit-${product.sku}-${editOpen}`} product={product} categories={categories} open={editOpen} onOpenChange={setEditOpen} />
+      <AdjustStockDialog key={`adjust-${product.sku}-${adjustOpen}`} product={product} open={adjustOpen} onOpenChange={setAdjustOpen} />
     </Sheet>
+  )
+}
+
+/* ------------------------------------------------------------------ */
+
+function EditProductDialog({ product, categories, open, onOpenChange }: { product: Product; categories: string[]; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const store = useDataStore()
+  const [draft, setDraft] = useState({ name: product.name, category: product.category, cost: String(product.cost / 100), avgDaily: String(product.avgDailySales) })
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const cost = Number(draft.cost), avg = Number(draft.avgDaily)
+  const problem = !draft.name.trim() ? 'Enter a product name.'
+    : !draft.category.trim() ? 'Enter a category.'
+    : !(cost >= 0) || draft.cost === '' ? 'Enter a valid unit cost.'
+    : Math.round(cost * 100) >= product.price ? `Unit cost must be below the selling price (${formatINR(product.price)}).`
+    : !(avg > 0) ? 'Average daily sales must be above 0.' : null
+  const margin = product.price ? ((product.price - Math.round(cost * 100)) / product.price) * 100 : 0
+
+  const save = async () => {
+    if (problem) { setError(problem); return }
+    setSaving(true)
+    setError(null)
+    try {
+      await api(`/api/products/${encodeURIComponent(product.sku)}`, { method: 'PATCH', body: {
+        name: draft.name.trim(), category: draft.category.trim(), cost: Math.round(cost * 100), avgDailySales: avg,
+      } })
+      store.invalidate('products', 'analytics', 'activity', 'orders')
+      toast.success('Product updated', { description: `${draft.name.trim()} (${product.sku})` })
+      onOpenChange(false)
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Couldn’t save the changes. Try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent aria-describedby={undefined} className="sm:max-w-md">
+        <DialogHeader><DialogTitle>Edit {product.sku}</DialogTitle></DialogHeader>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="col-span-2 space-y-1.5">
+            <Label htmlFor="ep-name">Product name</Label>
+            <Input id="ep-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} maxLength={160} />
+          </div>
+          <div className="col-span-2 space-y-1.5">
+            <Label htmlFor="ep-cat">Category</Label>
+            <Input id="ep-cat" list="ep-categories" value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value })} maxLength={80} />
+            <datalist id="ep-categories">{categories.map((c) => <option key={c} value={c} />)}</datalist>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="ep-cost">Unit cost (₹)</Label>
+            <Input id="ep-cost" type="number" min={0} step="0.01" value={draft.cost} onChange={(e) => setDraft({ ...draft, cost: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="ep-avg">Avg daily sales</Label>
+            <Input id="ep-avg" type="number" min={0} step="0.1" value={draft.avgDaily} onChange={(e) => setDraft({ ...draft, avgDaily: e.target.value })} />
+          </div>
+          <p className="col-span-2 text-xs text-muted-foreground">
+            Selling at {formatINR(product.price)} · gross margin {Number.isFinite(margin) ? `${margin.toFixed(1)}%` : '—'}.
+            Change the price from Selling → Reprice, where your margin and repricing limits are checked.
+          </p>
+          {error && <p className="col-span-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger" role="alert">{error}</p>}
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button className="btn-glow border-0 text-white" onClick={save} disabled={saving}>{saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : 'Save changes'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+const ADJUST_REASONS = ['Stock count correction', 'Damaged or expired', 'Received outside EcomMind', 'Returned to supplier']
+
+function AdjustStockDialog({ product, open, onOpenChange }: { product: Product; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const store = useDataStore()
+  const [direction, setDirection] = useState<'add' | 'remove'>('add')
+  const [qty, setQty] = useState('')
+  const [reason, setReason] = useState(ADJUST_REASONS[0])
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const n = Number(qty)
+  const delta = direction === 'add' ? n : -n
+  const valid = Number.isInteger(n) && n > 0 && (direction === 'add' || n <= product.stock) && reason.trim().length >= 3
+
+  const save = async () => {
+    if (!valid) {
+      setError(direction === 'remove' && n > product.stock ? `Only ${product.stock} units are in stock.` : 'Enter a whole number of units and a reason.')
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      const res = await api<{ stock: number }>(`/api/products/${encodeURIComponent(product.sku)}/stock-adjustments`, { body: { delta, reason: reason.trim() } })
+      store.invalidate('products', 'analytics', 'activity', 'orders')
+      toast.success('Stock updated', { description: `${product.name}: ${delta > 0 ? '+' : ''}${delta} → ${formatNum(res.stock)} units` })
+      onOpenChange(false)
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Couldn’t adjust the stock. Try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent aria-describedby={undefined} className="sm:max-w-sm">
+        <DialogHeader><DialogTitle>Adjust stock · {product.name}</DialogTitle></DialogHeader>
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-secondary p-1" role="radiogroup" aria-label="Add or remove stock">
+            {(['add', 'remove'] as const).map((d) => (
+              <button key={d} type="button" role="radio" aria-checked={direction === d} onClick={() => setDirection(d)}
+                className={cx('rounded-md px-3 py-1.5 text-xs font-medium transition-colors', direction === d ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground')}>
+                {d === 'add' ? 'Add units' : 'Remove units'}
+              </button>
+            ))}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="as-qty">Units</Label>
+            <Input id="as-qty" type="number" min={1} step={1} value={qty} onChange={(e) => setQty(e.target.value)} placeholder="e.g. 25" autoFocus />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="as-reason">Reason</Label>
+            <Input id="as-reason" list="as-reasons" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} />
+            <datalist id="as-reasons">{ADJUST_REASONS.map((r) => <option key={r} value={r} />)}</datalist>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {formatNum(product.stock)} in stock now{n > 0 && Number.isInteger(n) ? ` → ${formatNum(Math.max(0, product.stock + delta))} after this change` : ''}. Recorded in Stock Movements and the activity log.
+          </p>
+          {error && <p className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger" role="alert">{error}</p>}
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button className="btn-glow border-0 text-white" onClick={save} disabled={saving}>{saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : 'Save adjustment'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

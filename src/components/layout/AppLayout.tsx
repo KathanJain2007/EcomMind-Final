@@ -4,6 +4,7 @@ import { Toaster } from 'sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AppSidebar } from './AppSidebar'
 import { AppHeader } from './AppHeader'
+import { CommandPalette } from '@/components/CommandPalette'
 import { cx } from '@/lib/format'
 
 export default function AppLayout() {
@@ -25,6 +26,7 @@ export default function AppLayout() {
             EcomMind – Your Business. Your Agents. Your Autonomous Economy. · All payments on this demo are simulated.
           </footer>
         </div>
+        <CommandPalette />
         <Toaster
           position="bottom-right"
           toastOptions={{

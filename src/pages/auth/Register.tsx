@@ -4,6 +4,9 @@ import { Loader2 } from 'lucide-react'
 import { useApp } from '@/store/AppContext'
 import { ApiError } from '@/lib/api'
 import { emailError } from '@/lib/validation/email'
+import { passwordError } from '@/lib/validation/password'
+import { GoogleButton, OrDivider } from '@/components/auth/GoogleButton'
+import { PasswordInput, PasswordStrength } from '@/components/auth/PasswordFields'
 import { getExpectedCheckDigit, gstinLiveError, normalizeGstin, SAMPLE_GSTINS, validateGstin } from '@/lib/validation/gstin'
 import { EMPTY_PLACE, locationProblem, type PlaceValue } from '@/lib/place'
 import { LocationAutocomplete } from '@/components/LocationAutocomplete'
@@ -44,8 +47,8 @@ export default function Register() {
         const r = validateGstin(v)
         return r.ok ? undefined : r.message
       }
-      case 'password': return v.length < 6 ? 'At least 6 characters.' : undefined
-      case 'confirm': return v !== all.password ? 'Passwords do not match.' : undefined
+      case 'password': return passwordError(v, { name: all.name, email: all.email, business: all.business })
+      case 'confirm': return !v ? 'Re-enter your password.' : v !== all.password ? 'The two passwords don’t match.' : undefined
       case 'category': return !v ? 'Select a category.' : undefined
     }
   }
@@ -64,10 +67,10 @@ export default function Register() {
     if (Object.keys(errs).length) return
     setLoading(true)
     try {
-      await register({ name: form.name.trim(), business: form.business.trim(), email: form.email.trim(), password: form.password, category: form.category, location: location.text.trim(), gstin: normalizeGstin(form.gstin) || undefined })
-      navigate('/onboarding')
+      const me = await register({ name: form.name.trim(), business: form.business.trim(), email: form.email.trim(), password: form.password, confirmPassword: form.confirm, category: form.category, location: location.text.trim(), gstin: normalizeGstin(form.gstin) || undefined })
+      navigate(me.user.needsVerification ? '/verify-email' : '/onboarding', { state: { codeSent: !!me.verificationSent } })
     } catch (err) {
-      if (err instanceof ApiError && err.field) setErrors({ [err.field]: err.message })
+      if (err instanceof ApiError && err.field) setErrors({ [err.field === 'confirmPassword' ? 'confirm' : err.field]: err.message })
       else setErrors({ form: err instanceof ApiError ? err.message : 'Couldn’t create your account. Try again.' })
     } finally {
       setLoading(false)
@@ -94,7 +97,12 @@ export default function Register() {
       <h2 className="text-2xl font-bold tracking-tight">Create your account</h2>
       <p className="mt-1 text-sm text-muted-foreground">Set up your autonomous selling workspace in minutes.</p>
 
-      <form onSubmit={submit} className="mt-8 space-y-4" noValidate>
+      <div className="mt-6">
+        <GoogleButton mode="signup" onError={(msg) => setErrors({ form: msg })} />
+      </div>
+      <OrDivider />
+
+      <form onSubmit={submit} className="space-y-4" noValidate>
         {field('name', 'Seller name', 'text', 'Aarav Sharma')}
         {field('business', 'Business name', 'text', 'UrbanNest Living')}
         {field('email', 'Email', 'email', 'you@gmail.com')}
@@ -159,9 +167,28 @@ export default function Register() {
             </div>
           </details>
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {field('password', 'Password', 'password', '••••••••')}
-          {field('confirm', 'Confirm password', 'password', '••••••••')}
+        <div className="space-y-1.5">
+          <Label htmlFor="password">Password</Label>
+          <PasswordInput
+            id="password" autoComplete="new-password" placeholder="At least 10 characters" value={form.password}
+            onChange={(e) => set('password')(e.target.value)}
+            onBlur={() => { setTouched((t) => ({ ...t, password: true })); if (form.password) setErrors((x) => ({ ...x, password: validateField('password', form.password) ?? '' })) }}
+            aria-invalid={!!errors.password} aria-describedby="password-strength"
+          />
+          {errors.password && <p className="text-xs text-danger">{errors.password}</p>}
+          <PasswordStrength id="password-strength" password={form.password} context={{ name: form.name, email: form.email, business: form.business }} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="confirm">Re-enter password</Label>
+          <PasswordInput
+            id="confirm" autoComplete="new-password" placeholder="Type it again" value={form.confirm}
+            onChange={(e) => { const v = e.target.value; setTouched((t) => ({ ...t, confirm: true })); setForm((f) => ({ ...f, confirm: v })); setErrors((x) => ({ ...x, confirm: '', form: '' })) }}
+            onBlur={() => setErrors((x) => ({ ...x, confirm: validateField('confirm', form.confirm) ?? '' }))}
+            aria-invalid={!!errors.confirm}
+          />
+          {errors.confirm
+            ? <p className="text-xs text-danger">{errors.confirm}</p>
+            : form.confirm && form.confirm === form.password ? <p className="text-xs text-success">Passwords match.</p> : null}
         </div>
         <div className="space-y-1.5">
           <Label>Business category</Label>

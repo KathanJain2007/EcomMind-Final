@@ -25,7 +25,7 @@ def client(tmp_path):
         yield c
 
 
-def register(client, email="seller.one@gmail.com", password="secret123", name="Asha Rao", business="Asha Store"):
+def register(client, email="seller.one@gmail.com", password="Tr4de-Desk-Mumbai", name="Asha Rao", business="Asha Store"):
     return client.post("/api/auth/register", json={"name": name, "business": business, "email": email,
                                                    "password": password, "category": "Electronics"})
 

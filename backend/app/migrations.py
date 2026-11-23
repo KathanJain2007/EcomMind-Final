@@ -103,6 +103,19 @@ def _m8_imports(conn: Connection) -> None:
     )
 
 
+def _m9_auth_security(conn: Connection) -> None:
+    # login_attempts is a new table (created by create_all).
+    _add_column(conn, "users", "google_sub", "VARCHAR(64)")
+    _add_column(conn, "email_verifications", "purpose", "VARCHAR(12) DEFAULT 'verify'")
+    conn.exec_driver_sql(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL"
+    )
+
+
+# From this version on, migrations also run on Postgres: the live database
+# already exists there, so create_all alone can't add columns to it.
+ALL_DIALECTS_FROM = 9
+
 MIGRATIONS: list[tuple[int, Callable[[Connection], None]]] = [
     (1, _m1_gstin_and_location),
     (2, _m2_wallet_daily_limit),
@@ -112,6 +125,7 @@ MIGRATIONS: list[tuple[int, Callable[[Connection], None]]] = [
     (6, _m6_marketplace),
     (7, _m7_approvals),
     (8, _m8_imports),
+    (9, _m9_auth_security),
 ]
 
 
@@ -122,8 +136,8 @@ def migrate(engine: Engine) -> int:
         for version, fn in MIGRATIONS:
             if version in applied:
                 continue
-            # These upgrade old SQLite files. Postgres databases start from the current models.
-            if engine.dialect.name == "sqlite":
+            # Versions before ALL_DIALECTS_FROM upgrade old SQLite files only; Postgres databases started from later models.
+            if engine.dialect.name == "sqlite" or version >= ALL_DIALECTS_FROM:
                 fn(conn)
             conn.execute(text("INSERT INTO schema_version (version, applied_at) VALUES (:v, CURRENT_TIMESTAMP)"), {"v": version})
     return max(v for v, _ in MIGRATIONS)

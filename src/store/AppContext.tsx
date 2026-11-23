@@ -21,6 +21,8 @@ export interface AuthState {
   email: string
   plan: string
   emailVerified: boolean
+  /** The server requires a verified Gmail and this account hasn't entered its code yet. */
+  needsVerification: boolean
   isDemo: boolean
   /** Masked GSTIN (full value only on the owner-only profile endpoint). */
   gstin?: string
@@ -44,7 +46,9 @@ interface AppState {
 
 interface AppActions {
   refreshMe: () => Promise<MeResponse | null>
-  login: (email: string, password: string) => Promise<MeResponse>
+  login: (email: string, password: string, remember?: boolean) => Promise<MeResponse>
+  googleLogin: (credential: string, remember?: boolean) => Promise<MeResponse>
+  resetPassword: (input: { email: string; code: string; password: string; confirmPassword: string; remember?: boolean }) => Promise<MeResponse>
   demoLogin: () => Promise<MeResponse>
   register: (input: RegisterInput) => Promise<MeResponse>
   logout: () => Promise<void>
@@ -62,10 +66,10 @@ interface AppActions {
 const AppContext = createContext<(AppState & AppActions & CommerceState) | null>(null)
 
 interface RegisterInput {
-  name: string; business: string; email: string; password: string; category: string; location: string; gstin?: string
+  name: string; business: string; email: string; password: string; confirmPassword: string; category: string; location: string; gstin?: string
 }
 
-const SIGNED_OUT: AuthState = { status: 'signed_out', loggedIn: false, onboarded: false, sellerName: '', storeName: '', email: '', plan: 'Growth Plan', emailVerified: false, isDemo: false }
+const SIGNED_OUT: AuthState = { status: 'signed_out', loggedIn: false, onboarded: false, sellerName: '', storeName: '', email: '', plan: 'Growth Plan', emailVerified: false, needsVerification: false, isDemo: false }
 
 function authFrom(me: MeResponse | null, loading = false): AuthState {
   if (loading) return { ...SIGNED_OUT, status: 'loading' }
@@ -74,6 +78,7 @@ function authFrom(me: MeResponse | null, loading = false): AuthState {
     status: 'signed_in', loggedIn: true, onboarded: !!me.business?.onboarded,
     sellerName: me.user.name, storeName: me.business?.name ?? '', email: me.user.email,
     plan: me.business?.plan ?? 'Growth Plan', emailVerified: me.user.emailVerified, isDemo: me.user.isDemo,
+    needsVerification: !!me.user.needsVerification,
     gstin: me.business?.gstinMasked ?? undefined, state: me.business?.location?.state ?? undefined,
     businessType: me.business?.businessType ?? undefined,
   }
@@ -178,8 +183,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return m
   }, [data])
 
-  const login = useCallback(async (email: string, password: string) => {
-    const m = await api<MeResponse>('/api/auth/login', { body: { email, password } })
+  const login = useCallback(async (email: string, password: string, remember = true) => {
+    const m = await api<MeResponse>('/api/auth/login', { body: { email, password, remember } })
+    return afterSignIn(m)
+  }, [afterSignIn])
+
+  const googleLogin = useCallback(async (credential: string, remember = true) => {
+    const m = await api<MeResponse>('/api/auth/google', { body: { credential, remember } })
+    return afterSignIn(m)
+  }, [afterSignIn])
+
+  const resetPassword = useCallback(async (input: { email: string; code: string; password: string; confirmPassword: string; remember?: boolean }) => {
+    const m = await api<MeResponse>('/api/auth/password/reset', { body: input })
     return afterSignIn(m)
   }, [afterSignIn])
 
@@ -240,9 +255,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     demoLoaded: !!business?.demoLoaded,
     agentStatus: (business?.agentStatus ?? 'active') as AgentStatus,
     notifications, importedDatasets,
-    refreshMe, login, demoLogin, register, logout, setMe, loadDemoBusiness, setAgentStatus,
+    refreshMe, login, googleLogin, resetPassword, demoLogin, register, logout, setMe, loadDemoBusiness, setAgentStatus,
     markNotificationsRead, setAnalysisRun, markDatasetImported, resetImported,
-  }), [commerce, activity, catalog, addActivity, me, loading, business, notifications, importedDatasets, refreshMe, login, demoLogin, register,
+  }), [commerce, activity, catalog, addActivity, me, loading, business, notifications, importedDatasets, refreshMe, login, googleLogin, resetPassword, demoLogin, register,
     logout, setMe, loadDemoBusiness, setAgentStatus, markNotificationsRead, setAnalysisRun, markDatasetImported, resetImported])
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>

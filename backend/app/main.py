@@ -35,6 +35,20 @@ def create_app() -> FastAPI:
     errors.install(app)
     app.add_middleware(CORSMiddleware, allow_origins=[settings.frontend_origin], allow_credentials=True,
                        allow_methods=["*"], allow_headers=["*"])
+
+    @app.middleware("http")
+    async def security_headers(request, call_next):
+        response = await call_next(request)
+        h = response.headers
+        h.setdefault("X-Content-Type-Options", "nosniff")
+        h.setdefault("X-Frame-Options", "DENY")
+        h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+        if request.url.path.startswith("/api/auth"):
+            h["Cache-Control"] = "no-store"  # session and account data must never sit in a shared cache
+        if settings.cookie_secure:
+            h.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        return response
     for r in (auth.router, business.router, places.router, store.router, rfq.router, escrow.router, pricing.router, marketplace.router, approvals.router, imports.router, analytics.router, activity.router, agent.router):
         app.include_router(r)
 

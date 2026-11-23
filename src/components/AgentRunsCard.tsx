@@ -1,9 +1,8 @@
-import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { CalendarClock, Loader2, RefreshCw } from 'lucide-react'
-import { toast } from 'sonner'
-import { api, ApiError, type AgentRunOutcome, type ApiAgentRun, type ApiAgentRunsResponse } from '@/lib/api'
-import { useApiQuery, useDataStore } from '@/store/DataStore'
+import type { AgentRunOutcome, ApiAgentRun, ApiAgentRunAction, ApiAgentRunsResponse, ApiApproval } from '@/lib/api'
+import { useApiQuery } from '@/store/DataStore'
+import { useRunAgentCheck } from '@/hooks/useRunAgentCheck'
 import { timeAgo } from '@/lib/format'
 import { PanelError, StatusBadge } from '@/components/common'
 import { Button } from '@/components/ui/button'
@@ -31,28 +30,23 @@ function sortedActions(run: ApiAgentRun) {
 
 export function AgentRunsCard() {
   const navigate = useNavigate()
-  const store = useDataStore()
   const q = useApiQuery<ApiAgentRunsResponse>('/api/agent/runs?limit=5', ['runs'])
-  const [running, setRunning] = useState(false)
-
-  const runNow = async () => {
-    setRunning(true)
-    try {
-      const { run } = await api<{ run: ApiAgentRun }>('/api/agent/runs', { method: 'POST' })
-      store.invalidate('runs', 'approvals', 'activity', 'negotiations', 'products', 'analytics', 'escrow', 'wallet')
-      if (run.status === 'skipped') toast.info('Check skipped', { description: run.summary })
-      else toast.success('Check complete', { description: run.summary })
-    } catch (e) {
-      toast.error('Couldn’t run the check', { description: e instanceof ApiError ? e.message : undefined })
-    } finally {
-      setRunning(false)
-    }
-  }
+  // Same URL as the approval queue elsewhere, so it shares that cached response.
+  const approvalsQ = useApiQuery<{ approvals: ApiApproval[] }>('/api/approvals?limit=200', ['approvals'])
+  const { runCheck: runNow, running } = useRunAgentCheck()
 
   const last = q.data?.runs[0]
   const schedule = q.data?.schedule
   const rows = last ? sortedActions(last) : []
-  const needsApproval = rows.some((a) => a.outcome === 'queued' || a.outcome === 'waiting')
+  // A run records "sent for approval"; the seller may have decided since, so show where it stands now.
+  const decisions = new Map((approvalsQ.data?.approvals ?? []).map((a) => [a.id, a.status]))
+  const badgeFor = (a: ApiAgentRunAction): { label: string; tone: 'success' | 'warning' | 'danger' | 'info' | 'neutral' } => {
+    const decided = (a.outcome === 'queued' || a.outcome === 'waiting') && a.ref ? decisions.get(a.ref) : undefined
+    if (decided === 'approved') return { label: 'Approved', tone: 'success' }
+    if (decided === 'rejected') return { label: 'Declined', tone: 'neutral' }
+    return OUTCOME[a.outcome] ?? { label: a.outcome, tone: 'neutral' }
+  }
+  const needsApproval = rows.some((a) => (a.outcome === 'queued' || a.outcome === 'waiting') && (!a.ref || !decisions.has(a.ref) || decisions.get(a.ref) === 'pending'))
 
   return (
     <Card className="card-surface">
@@ -100,7 +94,7 @@ export function AgentRunsCard() {
                 <ul className="mt-3 divide-y divide-border rounded-lg border border-border">
                   {rows.slice(0, MAX_ROWS).map((a) => (
                     <li key={`${a.kind}-${a.sku}`} className="flex flex-col gap-1 px-3 py-2 sm:flex-row sm:items-center sm:gap-3">
-                      <div className="w-28 shrink-0"><StatusBadge label={OUTCOME[a.outcome]?.label ?? a.outcome} tone={OUTCOME[a.outcome]?.tone ?? 'neutral'} /></div>
+                      <div className="w-28 shrink-0"><StatusBadge label={badgeFor(a).label} tone={badgeFor(a).tone} /></div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs font-semibold">{a.kind === 'restock' ? 'Restock' : 'Price'} · {a.productName}</p>
                         <p className="line-clamp-2 text-[11px] text-muted-foreground">{a.detail}</p>

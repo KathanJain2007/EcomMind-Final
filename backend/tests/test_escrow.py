@@ -202,7 +202,7 @@ def test_requires_login(client):
 def test_survives_new_session(seller):
     esc_id = accepted(seller)["escrow"]["id"]
     seller.post("/api/auth/logout")
-    r = seller.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": "secret123"})
+    r = seller.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": "Tr4de-Desk-Mumbai"})
     assert r.status_code == 200, r.text
     assert seller.get(f"/api/escrows/{esc_id}").json()["status"] == "locked"
 

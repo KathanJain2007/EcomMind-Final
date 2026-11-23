@@ -1,4 +1,4 @@
-"""Registration, login, logout, session lookup and optional email verification."""
+"""Registration, login (password or Google), logout, sessions, email verification and password reset."""
 from __future__ import annotations
 
 import logging
@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,17 +17,20 @@ from ..deps import SESSION_COOKIE, current_user
 from ..errors import ApiError
 from ..models import AuthSession, Business, EmailVerification, User
 from ..security import DUMMY_HASH, hash_password, new_token, token_hash, verify_password
-from ..seed import ensure_mandate, load_demo_business
-from ..services import email_sender
+from ..seed import ensure_mandate, load_demo_business, refresh_demo_sales
+from ..services import email_sender, google_auth, login_guard
 from ..validation.email import validate_gmail
 from ..validation.gstin import mask
+from ..validation.password import MAX_LENGTH as PASSWORD_MAX, check_password
 
 log = logging.getLogger("ecommind.auth")
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-PASSWORD_MIN, PASSWORD_MAX = 6, 128
 DEMO_EMAIL = "ecommind.demo.seller@gmail.com"
 DEMO_NAME = "John Doe"
+CODE_MINUTES = {"verify": 10, "reset": 15}
+CODE_RESEND_SECONDS = 60
+CODE_MAX_ATTEMPTS = 5
 
 
 class RegisterIn(BaseModel):
@@ -35,6 +38,7 @@ class RegisterIn(BaseModel):
     business: str = Field(min_length=1, max_length=160)
     email: str = Field(max_length=400)
     password: str = Field(max_length=PASSWORD_MAX)
+    confirmPassword: str | None = Field(default=None, max_length=PASSWORD_MAX)
     category: str | None = Field(default=None, max_length=80)
     location: str | None = Field(default=None, max_length=300)
     gstin: str | None = Field(default=None, max_length=40)
@@ -43,10 +47,28 @@ class RegisterIn(BaseModel):
 class LoginIn(BaseModel):
     email: str = Field(max_length=400)
     password: str = Field(max_length=PASSWORD_MAX)
+    remember: bool = True
+
+
+class GoogleIn(BaseModel):
+    credential: str = Field(min_length=20, max_length=4096)
+    remember: bool = True
 
 
 class CodeIn(BaseModel):
     code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class ForgotIn(BaseModel):
+    email: str = Field(max_length=400)
+
+
+class ResetIn(BaseModel):
+    email: str = Field(max_length=400)
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+    password: str = Field(max_length=PASSWORD_MAX)
+    confirmPassword: str | None = Field(default=None, max_length=PASSWORD_MAX)
+    remember: bool = True
 
 
 def _check_email(raw: str):
@@ -56,18 +78,36 @@ def _check_email(raw: str):
     return res
 
 
-def _start_session(db: Session, response: Response, user: User) -> None:
+def _check_new_password(password: str, confirm: str | None, *, name: str, email: str, business: str = "") -> None:
+    if confirm is not None and confirm != password:
+        raise ApiError(422, "password_mismatch", "The two passwords don't match.", field="confirmPassword")
+    check = check_password(password, name=name, email=email, business=business)
+    if not check.ok:
+        raise ApiError(422, "weak_password", f"Choose a stronger password. {check.message}", field="password",
+                       details={"issues": check.issues})
+
+
+def _start_session(db: Session, response: Response, user: User, remember: bool = True) -> None:
     token = new_token()
-    db.add(AuthSession(user_id=user.id, token_hash=token_hash(token),
-                       expires_at=datetime.now(timezone.utc) + timedelta(days=settings.session_days)))
+    now = datetime.now(timezone.utc)
+    lifetime = timedelta(days=settings.session_days) if remember else timedelta(hours=settings.short_session_hours)
+    # Housekeeping: drop this user's expired sessions.
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id, AuthSession.expires_at < now))
+    db.add(AuthSession(user_id=user.id, token_hash=token_hash(token), expires_at=now + lifetime))
     db.commit()
+    # Without "Remember me" the cookie has no max-age, so the browser drops it when it closes.
     response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="lax", secure=settings.cookie_secure,
-                        max_age=settings.session_days * 86400, path="/")
+                        max_age=int(lifetime.total_seconds()) if remember else None, path="/")
+
+
+def needs_verification(user: User) -> bool:
+    return settings.email_verification == "required" and not user.email_verified and not user.is_demo
 
 
 def user_out(user: User, biz: Business | None) -> dict:
     return {
-        "user": {"id": user.id, "name": user.name, "email": user.email, "emailVerified": user.email_verified, "isDemo": user.is_demo},
+        "user": {"id": user.id, "name": user.name, "email": user.email, "emailVerified": user.email_verified, "isDemo": user.is_demo,
+                 "googleLinked": bool(user.google_sub), "needsVerification": needs_verification(user)},
         "business": None if not biz else {
             "id": biz.id, "name": biz.name, "category": biz.category, "currency": biz.currency, "channel": biz.channel,
             "businessType": biz.business_type, "onboarded": biz.onboarded, "demoLoaded": biz.demo_loaded, "agentStatus": biz.agent_status, "plan": biz.plan,
@@ -80,17 +120,50 @@ def user_out(user: User, biz: Business | None) -> dict:
     }
 
 
+def _issue_code(db: Session, user: User, purpose: str) -> str | None:
+    """Store a fresh 6-digit code and return it, or None if one was sent less than a minute ago."""
+    recent = db.scalar(select(EmailVerification).where(EmailVerification.user_id == user.id, EmailVerification.purpose == purpose)
+                       .order_by(EmailVerification.id.desc()))
+    now = datetime.now(timezone.utc)
+    if recent and (now - (recent.created_at if recent.created_at.tzinfo else recent.created_at.replace(tzinfo=timezone.utc))).total_seconds() < CODE_RESEND_SECONDS:
+        return None
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    db.add(EmailVerification(user_id=user.id, code_hash=token_hash(code), purpose=purpose,
+                             expires_at=now + timedelta(minutes=CODE_MINUTES[purpose])))
+    db.commit()
+    return code
+
+
+def _use_code(db: Session, user: User | None, purpose: str, code: str, invalid_message: str) -> None:
+    """Consume a matching code. Five wrong tries or expiry end it."""
+    rec = None if user is None else db.scalar(
+        select(EmailVerification).where(EmailVerification.user_id == user.id, EmailVerification.purpose == purpose,
+                                        EmailVerification.consumed.is_(False)).order_by(EmailVerification.id.desc()))
+    now = datetime.now(timezone.utc)
+    if not rec:
+        raise ApiError(400, "no_code", "Request a code first.") if purpose == "verify" else ApiError(400, "code_invalid", invalid_message, field="code")
+    expires = rec.expires_at if rec.expires_at.tzinfo else rec.expires_at.replace(tzinfo=timezone.utc)
+    if expires < now or rec.attempts >= CODE_MAX_ATTEMPTS:
+        raise ApiError(400, "code_expired", "This code has expired. Request a new one.", field="code")
+    rec.attempts += 1
+    if not secrets.compare_digest(rec.code_hash, token_hash(code)):
+        db.commit()
+        raise ApiError(400, "code_invalid", invalid_message, field="code")
+    rec.consumed = True
+
+
+# --------------------------------------------------------------------------- sign up and sign in
+
 @router.post("/register", status_code=201)
 def register(body: RegisterIn, response: Response, db: Session = Depends(get_db)):
     from .business import _apply_gstin, _commit  # business.py imports this module
 
     email = _check_email(body.email)
-    if len(body.password) < PASSWORD_MIN:
-        raise ApiError(422, "weak_password", f"Password must be at least {PASSWORD_MIN} characters.", field="password")
     if not body.name.strip():
         raise ApiError(422, "invalid_name", "Enter your full name.", field="name")
     if not body.business.strip():
         raise ApiError(422, "invalid_business", "Enter your business name.", field="business")
+    _check_new_password(body.password, body.confirmPassword, name=body.name, email=email.email, business=body.business)
     if db.scalar(select(User.id).where(User.email_canonical == email.canonical)):
         raise ApiError(409, "email_taken", "An account with this Gmail address already exists. Sign in instead.", field="email")
     user = User(email=email.email, email_canonical=email.canonical, password_hash=hash_password(body.password), name=body.name.strip())
@@ -109,23 +182,81 @@ def register(body: RegisterIn, response: Response, db: Session = Depends(get_db)
     ensure_mandate(db, biz)
     _commit(db)
     log.info("user registered id=%s", user.id)
+    # Prove the Gmail inbox is real and theirs: send the 6-digit code straight away.
+    sent = False
+    if settings.email_verification != "off" and settings.email_provider_configured:
+        code = _issue_code(db, user, "verify")
+        try:
+            email_sender.send_verification_code(user.email, code)
+            sent = True
+        except email_sender.EmailSendFailed:
+            log.warning("verification email failed for user id=%s", user.id)
     _start_session(db, response, user)
-    return user_out(user, biz)
+    return {**user_out(user, biz), "verificationSent": sent}
 
 
 @router.post("/login")
-def login(body: LoginIn, response: Response, db: Session = Depends(get_db)):
+def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
     email = _check_email(body.email)  # same rules as registration
+    ip = login_guard.client_ip(request)
+    login_guard.ensure_allowed(db, email.canonical, ip)
     user = db.scalar(select(User).where(User.email_canonical == email.canonical))
     # Verify against a dummy hash for unknown users so timing doesn't reveal which emails exist.
     ok = verify_password(body.password, user.password_hash if user else DUMMY_HASH)
+    login_guard.record(db, email.canonical, ip, success=bool(user and ok))
     if not user or not ok:
+        if user and user.google_sub:
+            raise ApiError(401, "invalid_credentials", "Incorrect email or password. If you signed up with Google, use Continue with Google.")
         raise ApiError(401, "invalid_credentials", "Incorrect email or password.")
-    # With EMAIL_VERIFICATION=required the session still starts; the frontend
-    # sends unverified users to the verification step using `verification`.
-    _start_session(db, response, user)
+    _start_session(db, response, user, body.remember)
     log.info("user login id=%s", user.id)
     return user_out(user, user.business)
+
+
+@router.get("/google/config")
+def google_config():
+    return {"enabled": bool(settings.google_client_id), "clientId": settings.google_client_id or None}
+
+
+@router.post("/google")
+def google_sign_in(body: GoogleIn, response: Response, db: Session = Depends(get_db)):
+    """Sign in, or sign up, with a Google account. An existing account with the same Gmail signs straight in."""
+    claims = google_auth.verify_id_token(body.credential)
+    email = validate_gmail(claims["email"])
+    if not email.ok:
+        raise ApiError(422, "unsupported_email_domain", "Use a Google account with a Gmail address (ending in @gmail.com).")
+    sub = str(claims["sub"])
+    user = db.scalar(select(User).where(User.google_sub == sub)) or db.scalar(select(User).where(User.email_canonical == email.canonical))
+    created = False
+    if user:
+        if user.is_demo:
+            raise ApiError(403, "demo_account", "The demo account can only be opened with Demo Login.")
+        if user.google_sub and user.google_sub != sub:
+            raise ApiError(409, "google_account_mismatch", "This Gmail is linked to a different Google account.")
+        # Google has verified this inbox, so linking it to the account with the same Gmail is safe.
+        user.google_sub = sub
+        user.email_verified = True
+    else:
+        name = (claims.get("name") or claims.get("given_name") or email.email.split("@")[0]).strip()[:120]
+        user = User(email=email.email, email_canonical=email.canonical, password_hash=hash_password(secrets.token_urlsafe(32)),
+                    name=name, email_verified=True, google_sub=sub)
+        db.add(user)
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            raise ApiError(409, "email_taken", "That account was just created. Try Continue with Google again.")
+        first = name.split(" ")[0] or "My"
+        biz = Business(owner_id=user.id, name=f"{first}'s Store"[:160])
+        db.add(biz)
+        db.flush()
+        ensure_mandate(db, biz)
+        created = True
+    db.commit()
+    log.info("google sign-in user id=%s created=%s", user.id, created)
+    _start_session(db, response, user, body.remember)
+    biz = db.scalar(select(Business).where(Business.owner_id == user.id))
+    return {**user_out(user, biz), "created": created}
 
 
 @router.post("/demo")
@@ -152,6 +283,8 @@ def demo_login(response: Response, db: Session = Depends(get_db)):
     biz = user.business or db.scalar(select(Business).where(Business.owner_id == user.id))
     if not biz.demo_loaded:
         load_demo_business(db, biz, user)
+    else:
+        refresh_demo_sales(db, biz)
     _start_session(db, response, user)
     return user_out(user, biz)
 
@@ -186,7 +319,7 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return user_out(user, biz)
 
 
-# --------------------------------------------------------------------------- email verification (optional OTP)
+# --------------------------------------------------------------------------- email verification (6-digit code)
 
 @router.get("/verification")
 def verification_status(user: User = Depends(current_user)):
@@ -203,36 +336,62 @@ def send_code(user: User = Depends(current_user), db: Session = Depends(get_db))
     if not settings.email_provider_configured:
         raise ApiError(503, "email_provider_not_configured",
                        "Email verification isn't available yet: no email provider is configured on this server, so no code was sent.")
-    recent = db.scalar(select(EmailVerification).where(EmailVerification.user_id == user.id)
-                       .order_by(EmailVerification.id.desc()))
-    now = datetime.now(timezone.utc)
-    if recent and (now - recent.created_at.replace(tzinfo=recent.created_at.tzinfo or timezone.utc)).total_seconds() < 60:
+    code = _issue_code(db, user, "verify")
+    if code is None:
         raise ApiError(429, "verification_rate_limited", "Wait a minute before requesting another code.")
-    code = f"{secrets.randbelow(1_000_000):06d}"
-    db.add(EmailVerification(user_id=user.id, code_hash=token_hash(code), expires_at=now + timedelta(minutes=10)))
-    db.commit()
     try:
         email_sender.send_verification_code(user.email, code)
     except email_sender.EmailSendFailed:
         raise ApiError(502, "email_send_failed", "We couldn't send the verification email. Try again later.")
-    return {"sent": True, "expiresInSeconds": 600}
+    return {"sent": True, "expiresInSeconds": CODE_MINUTES["verify"] * 60}
 
 
 @router.post("/verification/confirm")
 def confirm_code(body: CodeIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    rec = db.scalar(select(EmailVerification).where(EmailVerification.user_id == user.id, EmailVerification.consumed.is_(False))
-                    .order_by(EmailVerification.id.desc()))
-    now = datetime.now(timezone.utc)
-    if not rec:
-        raise ApiError(400, "no_code", "Request a verification code first.")
-    expires = rec.expires_at if rec.expires_at.tzinfo else rec.expires_at.replace(tzinfo=timezone.utc)
-    if expires < now or rec.attempts >= 5:
-        raise ApiError(400, "code_expired", "This code has expired. Request a new one.")
-    rec.attempts += 1
-    if not secrets.compare_digest(rec.code_hash, token_hash(body.code)):
-        db.commit()
-        raise ApiError(400, "code_invalid", "That code isn't correct.", field="code")
-    rec.consumed = True
+    _use_code(db, user, "verify", body.code, "That code isn't correct.")
     user.email_verified = True
     db.commit()
     return {"verified": True}
+
+
+# --------------------------------------------------------------------------- forgot password
+
+FORGOT_MESSAGE = "If an EcomMind account uses that Gmail, we've sent it a 6-digit code. It expires in 15 minutes."
+
+
+@router.post("/password/forgot")
+def forgot_password(body: ForgotIn, db: Session = Depends(get_db)):
+    """Always gives the same answer, so it can't be used to find out which Gmail addresses have accounts."""
+    email = _check_email(body.email)
+    if not settings.email_provider_configured:
+        raise ApiError(503, "email_provider_not_configured",
+                       "Password reset needs email, and no email provider is set up on this server yet.")
+    user = db.scalar(select(User).where(User.email_canonical == email.canonical))
+    if user and not user.is_demo:
+        code = _issue_code(db, user, "reset")
+        if code:
+            try:
+                email_sender.send_password_reset_code(user.email, code)
+            except email_sender.EmailSendFailed:
+                log.warning("reset email failed for user id=%s", user.id)
+    return {"ok": True, "message": FORGOT_MESSAGE}
+
+
+@router.post("/password/reset")
+def reset_password(body: ResetIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    email = _check_email(body.email)
+    user = db.scalar(select(User).where(User.email_canonical == email.canonical))
+    if user and user.is_demo:
+        user = None
+    _use_code(db, user, "reset", body.code, "That code isn't correct or has expired.")
+    _check_new_password(body.password, body.confirmPassword, name=user.name, email=user.email,
+                        business=(user.business.name if user.business else ""))
+    user.password_hash = hash_password(body.password)
+    user.email_verified = True  # the code proved they read this inbox
+    # Sign out everywhere else: a reset is often because someone else got in.
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    login_guard.clear(db, user.email_canonical)
+    db.commit()
+    log.info("password reset user id=%s", user.id)
+    _start_session(db, response, user, body.remember)
+    return user_out(user, user.business)

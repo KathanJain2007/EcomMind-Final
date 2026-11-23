@@ -158,6 +158,8 @@ def recommendations(biz: Business = Depends(current_business), db: Session = Dep
         if status not in ("Critical", "Low Stock", "Out of Stock"):
             continue
         f = intelligence.forecast(db, p)
+        if f["reorderQty"] <= 0:
+            continue  # forecast demand is already covered; "order 0 units" isn't a recommendation
         quote = db.scalar(select(SupplierQuote).where(SupplierQuote.sku == p.sku, or_(SupplierQuote.business_id.is_(None),
                           SupplierQuote.business_id == biz.id)).order_by(SupplierQuote.unit_price))
         lost = max(0, f["demand30"] - p.stock) * p.price
@@ -179,6 +181,52 @@ def recommendations(biz: Business = Depends(current_business), db: Session = Dep
             "action": "Require prepaid or confirmation calls for this pincode.",
         })
     return {"recommendations": out}
+
+
+@router.get("/reorder-plan")
+def reorder_plan(biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    """What to reorder now: forecast need per product, the cheapest valid supplier
+    quote that covers it, and the total against the seller's daily budget."""
+    from ..services.agent_runner import best_quote, restock_in_progress
+
+    today = date.today()
+    items = []
+    for p in db.scalars(select(Product).where(Product.business_id == biz.id).order_by(Product.id)).all():
+        if p.paused:
+            continue
+        f = intelligence.forecast(db, p)
+        daily = f["demand30"] / 30 if f["demand30"] else 0.0
+        cover = round(p.stock / daily, 1) if daily > 0 else None
+        stockout = (today + timedelta(days=int(p.stock // daily))).isoformat() if daily > 0 else None
+        need = f["reorderQty"]
+        quote = None
+        if need > 0:
+            found = best_quote(db, biz.id, p.sku, need)
+            if found:
+                q, qty = found
+                supplier = db.get(Supplier, q.supplier_id)
+                quote = {"quoteId": q.id, "supplierId": q.supplier_id, "supplierName": supplier.name if supplier else q.supplier_id,
+                         "unitPrice": q.unit_price, "quantity": qty, "moq": q.moq, "deliveryDays": q.delivery_days,
+                         "total": q.unit_price * qty, "validTill": q.valid_till.isoformat()}
+        urgency = "now" if need > 0 and (cover is None or cover <= 7) else "soon" if need > 0 else "ok"
+        items.append({
+            "sku": p.sku, "name": p.name, "category": p.category, "icon": p.icon, "stock": p.stock,
+            "status": intelligence.stock_status(p), "forecastDaily": round(daily, 1), "coverDays": cover,
+            "stockoutDate": stockout, "demand30": f["demand30"], "reorderQty": need, "urgency": urgency,
+            "inProgress": restock_in_progress(db, biz.id, p.sku), "quote": quote,
+        })
+    order = {"now": 0, "soon": 1, "ok": 2}
+    items.sort(key=lambda i: (order[i["urgency"]], i["coverDays"] if i["coverDays"] is not None else 10**6))
+    planned = [i for i in items if i["quote"] and not i["inProgress"]]
+    m = get_mandate(db, biz.id)
+    db.commit()
+    return {
+        "items": items,
+        "totals": {"products": len([i for i in items if i["reorderQty"] > 0]), "units": sum(i["quote"]["quantity"] for i in planned),
+                   "cost": sum(i["quote"]["total"] for i in planned), "dailyBudget": m.daily_budget,
+                   "maxOrderValue": m.max_order_value},
+        "method": "Forecast demand for 30 days plus a 5-day safety buffer, minus stock on hand; priced at the cheapest valid quote that meets its minimum order.",
+    }
 
 
 @router.get("/wallet-daily")

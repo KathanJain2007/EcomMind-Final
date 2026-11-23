@@ -32,8 +32,19 @@ class Settings:
     secret_key: str = field(default_factory=lambda: os.environ.get("SECRET_KEY", "dev-insecure-secret-change-me"))
     database_url: str = field(default_factory=lambda: os.environ.get("DATABASE_URL", f"sqlite:///{BACKEND_DIR / 'ecommind.db'}"))
     frontend_origin: str = field(default_factory=lambda: os.environ.get("FRONTEND_ORIGIN", "http://localhost:3000"))
-    cookie_secure: bool = field(default_factory=lambda: _bool("COOKIE_SECURE", False))
+    # Vercel serves only HTTPS, so cookies are Secure there unless explicitly turned off.
+    cookie_secure: bool = field(default_factory=lambda: _bool("COOKIE_SECURE", bool(os.environ.get("VERCEL"))))
     session_days: int = 14
+    # Without "Remember me" the cookie ends with the browser and the server session after this long.
+    short_session_hours: int = 12
+
+    # OAuth client ID from Google Cloud Console (Web application). Empty = Google sign-in is off.
+    google_client_id: str = field(default_factory=lambda: os.environ.get("GOOGLE_CLIENT_ID", "").strip())
+
+    # Failed sign-ins allowed per Gmail address (and, more loosely, per IP) in the window before sign-in is locked.
+    login_max_failures: int = 5
+    login_max_failures_per_ip: int = 30
+    login_window_minutes: int = 15
 
     google_maps_api_key: str = field(default_factory=lambda: os.environ.get("GOOGLE_MAPS_API_KEY", "").strip())
     places_region_codes: list[str] = field(default_factory=lambda: [c.strip().lower() for c in os.environ.get("PLACES_REGION_CODES", "in").split(",") if c.strip()])

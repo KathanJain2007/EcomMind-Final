@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
-import type { FestivalEvent } from '@/data/models'
+import { daysUntil, localDay, rollFestivalDates, type FestivalEvent } from '@/data/models'
 
 export default function Festivals() {
   const {
@@ -22,27 +22,38 @@ export default function Festivals() {
   const [selectedFestival, setSelectedFestival] = useState<FestivalEvent | null>(null)
   const [discountOverride, setDiscountOverride] = useState('')
 
-  // Calculate days remaining dynamically
+  // Ended events have already moved to their next date (rollFestivalDates), so
+  // every card is either running now or still ahead.
   const festivalsWithCountdown = useMemo(() => {
     const today = new Date()
-    today.setHours(0, 0, 0, 0)
-
-    return festivalEvents.map((f) => {
-      const start = new Date(f.startDate)
-      start.setHours(0, 0, 0, 0)
-      const diffTime = start.getTime() - today.getTime()
-      const daysRemaining = Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)))
-
+    return rollFestivalDates(festivalEvents, today).map((f) => {
+      const daysRemaining = daysUntil(f.startDate, today)
+      const isLive = daysRemaining === 0
       return {
         ...f,
         daysRemaining,
-        isStartingSoon: daysRemaining <= 14 && daysRemaining > 0,
+        isLive,
+        daysToEnd: daysUntil(f.endDate, today),
+        isStartingSoon: !isLive && daysRemaining <= 14,
       }
-    }).sort((a, b) => a.daysRemaining - b.daysRemaining)
+    })
   }, [festivalEvents])
 
-  const upcomingCount = festivalsWithCountdown.filter((f) => f.daysRemaining > 0).length
+  const soon = festivalsWithCountdown.filter((f) => f.daysRemaining <= 90)
+  const upcomingCount = soon.length
   const activeCount = festivalsWithCountdown.filter((f) => f.status === 'Active').length
+  const next = festivalsWithCountdown[0]
+  const surge = soon.length ? soon.map((f) => f.expectedDemandMultiplier) : null
+
+  // Extra revenue if the event's demand multiplier holds, after the discount, from the
+  // products' own selling price and daily sales rate. An estimate, not a promise.
+  const estimateImpact = (fest: FestivalEvent, discountPct: number) => {
+    const days = Math.max(1, daysUntil(fest.endDate, localDay(fest.startDate)) + 1)
+    const items = allProducts.filter((p) => fest.suggestedSkus.includes(p.sku))
+    const base = items.reduce((s, p) => s + p.avgDailySales * p.price, 0) * days
+    const during = base * fest.expectedDemandMultiplier * (1 - discountPct / 100)
+    return { days, extra: Math.round(during - base), items: items.length }
+  }
 
   const [applying, setApplying] = useState(false)
   const handleApplyCampaign = async () => {
@@ -80,11 +91,13 @@ export default function Festivals() {
         title="Festival Intelligence & Automated Discounts"
         subtitle="Dynamic calendar awareness, demand surge modeling, automated margin-safe discounts, and inventory prep."
         actions={
-          <div className="flex items-center gap-2">
-            <Badge variant="outline" className="text-xs border-brand/40 text-brand-soft">
-              Active Festive Strategy: Diwali & Q4 Mega Sales
-            </Badge>
-          </div>
+          next && (
+            <div className="flex items-center gap-2">
+              <Badge variant="outline" className="text-xs border-brand/40 text-brand-soft">
+                {next.isLive ? `Live now: ${next.name}` : `Next up: ${next.name}`}
+              </Badge>
+            </div>
+          )
         }
       />
 
@@ -94,18 +107,20 @@ export default function Festivals() {
           <CardContent className="p-4">
             <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Upcoming Major Events</p>
             <p className="tabular mt-1 text-2xl font-bold text-foreground">{upcomingCount}</p>
-            <p className="text-[11px] text-muted-foreground mt-0.5">Across India & marketplaces</p>
+            <p className="text-[11px] text-muted-foreground mt-0.5">In the next 90 days</p>
           </CardContent>
         </Card>
 
         <Card className="card-surface">
           <CardContent className="p-4">
-            <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Next Mega Peak</p>
-            <p className="tabular mt-1 text-2xl font-bold text-brand-soft">
-              {festivalsWithCountdown[0]?.name.split(' ')[0] || 'Diwali'}
+            <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">{next?.isLive ? 'Running Now' : 'Next Mega Peak'}</p>
+            <p className="mt-1 truncate text-2xl font-bold text-brand-soft" title={next?.name}>
+              {next?.name.split(' ')[0] ?? '—'}
             </p>
             <p className="text-[11px] text-muted-foreground mt-0.5">
-              In {festivalsWithCountdown[0]?.daysRemaining} days ({formatDate(festivalsWithCountdown[0]?.startDate)})
+              {!next ? 'No events on the calendar'
+                : next.isLive ? `Ends ${formatDate(localDay(next.endDate))}`
+                : `In ${next.daysRemaining} ${next.daysRemaining === 1 ? 'day' : 'days'} (${formatDate(localDay(next.startDate))})`}
             </p>
           </CardContent>
         </Card>
@@ -113,8 +128,10 @@ export default function Festivals() {
         <Card className="card-surface">
           <CardContent className="p-4">
             <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Projected Demand Surge</p>
-            <p className="tabular mt-1 text-2xl font-bold text-success">+3.5× to +4.2×</p>
-            <p className="text-[11px] text-muted-foreground mt-0.5">Historical Q4 sales multiplier</p>
+            <p className="tabular mt-1 text-2xl font-bold text-success">
+              {surge ? (Math.min(...surge) === Math.max(...surge) ? `${surge[0]}×` : `${Math.min(...surge)}× to ${Math.max(...surge)}×`) : '—'}
+            </p>
+            <p className="text-[11px] text-muted-foreground mt-0.5">Expected demand vs a normal day, next 90 days</p>
           </CardContent>
         </Card>
 
@@ -175,10 +192,22 @@ export default function Festivals() {
                   </div>
 
                   {/* Countdown Badge */}
-                  <div className="rounded-xl border border-border bg-secondary/60 p-3 text-center shrink-0 min-w-20">
-                    <p className="tabular text-xl font-bold text-foreground">{fest.daysRemaining}</p>
-                    <p className="text-[10px] text-muted-foreground uppercase font-medium">Days Left</p>
-                  </div>
+                  {fest.isLive ? (
+                    <div className="rounded-xl border border-success/40 bg-success/10 p-3 text-center shrink-0 min-w-20">
+                      <p className="flex items-center justify-center gap-1.5 text-sm font-bold text-success">
+                        <span className="h-2 w-2 animate-pulse rounded-full bg-success" aria-hidden /> Live
+                      </p>
+                      <p className="text-[10px] text-muted-foreground uppercase font-medium">
+                        {fest.daysToEnd === 0 ? 'Last day' : `${fest.daysToEnd} ${fest.daysToEnd === 1 ? 'day' : 'days'} left`}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-border bg-secondary/60 p-3 text-center shrink-0 min-w-20">
+                      <p className="tabular text-xl font-bold text-foreground">{fest.daysRemaining}</p>
+                      <p className="text-[10px] text-muted-foreground uppercase font-medium">{fest.daysRemaining === 1 ? 'Day to go' : 'Days to go'}</p>
+                      <p className="mt-0.5 text-[10px] text-muted-foreground">{formatDate(localDay(fest.startDate))}</p>
+                    </div>
+                  )}
                 </div>
 
                 {/* AI Demand & Recommendation Box */}
@@ -292,9 +321,16 @@ export default function Festivals() {
                 <div className="rounded-lg border border-border bg-secondary/40 p-3 space-y-1.5">
                   <p className="font-semibold text-foreground">Target Catalogue SKUs:</p>
                   <p className="text-muted-foreground">{selectedFestival.suggestedSkus.join(', ')}</p>
-                  <p className="text-[10px] text-muted-foreground pt-1">
-                    Forecast Projected Revenue Impact: +₹{formatNum(Math.round(selectedFestival.expectedDemandMultiplier * 185000))}
-                  </p>
+                  {(() => {
+                    const est = estimateImpact(selectedFestival, Number(discountOverride) || selectedFestival.suggestedDiscountPct)
+                    if (!est.items) return null
+                    return (
+                      <p className="text-[10px] text-muted-foreground pt-1">
+                        Estimated extra revenue: <span className={cx('font-semibold', est.extra >= 0 ? 'text-success' : 'text-danger')}>{est.extra >= 0 ? '+' : '−'}₹{formatNum(Math.abs(est.extra))}</span>
+                        {' '}over {est.days} {est.days === 1 ? 'day' : 'days'}, if demand reaches {selectedFestival.expectedDemandMultiplier}× your current daily sales after the discount.
+                      </p>
+                    )
+                  })()}
                 </div>
               </div>
 

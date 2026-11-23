@@ -2,6 +2,15 @@ import path from "path"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
 import { inspectAttr } from 'kimi-plugin-inspect-react'
+import vercel from './vercel.json'
+
+// `vite preview` serves the production build with the same security headers Vercel sends,
+// so the Content-Security-Policy can be tested locally before deploying.
+const productionHeaders = Object.fromEntries(
+  vercel.headers[0].headers
+    .filter((h) => h.key !== 'Strict-Transport-Security') // preview runs on plain http
+    .map((h) => [h.key, h.value]),
+)
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -17,6 +26,7 @@ export default defineConfig({
     },
   },
   preview: {
+    headers: productionHeaders,
     proxy: {
       '/api': { target: process.env.VITE_API_TARGET ?? 'http://127.0.0.1:8000', changeOrigin: true },
     },

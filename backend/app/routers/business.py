@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..deps import current_business, current_user
+from ..deps import current_business, current_user, require_verified
 from ..errors import ApiError
 from ..models import Business, User
 from ..services import places
@@ -109,6 +109,7 @@ def _commit(db: Session) -> None:
 
 @router.put("/onboarding")
 def onboarding(body: OnboardingIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_verified(user)
     biz = db.scalar(select(Business).where(Business.owner_id == user.id))
     if not biz:
         biz = Business(owner_id=user.id, name=body.business.strip())

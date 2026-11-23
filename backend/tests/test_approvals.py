@@ -23,7 +23,7 @@ def test_autonomy_level_persists_across_sessions(seller):
     assert seller.patch("/api/mandate", json={"autonomyLevel": 3}).json()["mandate"]["autonomyLevel"] == 3
     assert seller.patch("/api/mandate", json={"autonomyLevel": 4}).status_code == 422
     seller.post("/api/auth/logout")
-    seller.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": "secret123"})
+    seller.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": "Tr4de-Desk-Mumbai"})
     assert seller.get("/api/mandate").json()["mandate"]["autonomyLevel"] == 3
 
 
