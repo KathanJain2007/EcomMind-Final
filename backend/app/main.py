@@ -4,8 +4,9 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse, Response
 
 from . import db as dbmod
 from . import errors
@@ -24,6 +25,19 @@ def init_db() -> None:
         seed_network(s)
 
 
+def _add_security_headers(request: Request, response: Response) -> Response:
+    h = response.headers
+    h.setdefault("X-Content-Type-Options", "nosniff")  # stops browsers MIME-sniffing a response into another type
+    h.setdefault("X-Frame-Options", "DENY")
+    h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+    if request.url.path.startswith("/api/auth"):
+        h["Cache-Control"] = "no-store"  # session and account data must never sit in a shared cache
+    if settings.cookie_secure:
+        h.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
@@ -38,17 +52,15 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def security_headers(request, call_next):
-        response = await call_next(request)
-        h = response.headers
-        h.setdefault("X-Content-Type-Options", "nosniff")
-        h.setdefault("X-Frame-Options", "DENY")
-        h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
-        if request.url.path.startswith("/api/auth"):
-            h["Cache-Control"] = "no-store"  # session and account data must never sit in a shared cache
-        if settings.cookie_secure:
-            h.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-        return response
+        return _add_security_headers(request, await call_next(request))
+
+    # Unexpected crashes are answered by Starlette's outermost error layer, which sits outside
+    # the middleware above. This handler builds that 500 so it carries the same headers.
+    # Starlette still re-raises the error afterwards, so it is logged as before.
+    @app.exception_handler(Exception)
+    async def unexpected_error(request: Request, _exc: Exception):
+        return _add_security_headers(request, PlainTextResponse("Internal Server Error", status_code=500))
+
     for r in (auth.router, business.router, places.router, store.router, rfq.router, escrow.router, pricing.router, marketplace.router, approvals.router, imports.router, analytics.router, activity.router, agent.router):
         app.include_router(r)
 

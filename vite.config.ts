@@ -19,6 +19,8 @@ export default defineConfig({
   server: {
     port: 3000,
     host: true,
+    // Only nosniff here: the full CSP from vercel.json would block Vite's hot-reload scripts.
+    headers: { 'X-Content-Type-Options': 'nosniff' },
     // Same-origin API calls: the browser talks to :3000 and Vite forwards
     // /api to the FastAPI backend, so the session cookie just works.
     proxy: {

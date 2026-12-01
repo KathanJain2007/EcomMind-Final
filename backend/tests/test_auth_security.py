@@ -86,6 +86,19 @@ def test_security_headers_on_api_responses(client):
     assert r.headers["cache-control"] == "no-store"
 
 
+def test_security_headers_on_unexpected_server_errors(client):
+    # A crash is answered outside the normal middleware; it must still forbid MIME sniffing.
+    from fastapi.testclient import TestClient
+
+    @client.app.get("/api/__crash_for_test")
+    def crash():
+        raise RuntimeError("boom")
+
+    r = TestClient(client.app, raise_server_exceptions=False).get("/api/__crash_for_test")
+    assert r.status_code == 500 and r.text == "Internal Server Error"
+    assert r.headers["x-content-type-options"] == "nosniff" and r.headers["x-frame-options"] == "DENY"
+
+
 # --------------------------------------------------------------------------- Google
 
 @pytest.fixture()
