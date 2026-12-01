@@ -17,6 +17,8 @@ import { CHART_ANIMATE, tooltipStyle, type DailyPoint, type Summary } from '@/li
 import { BudgetProgress, ChartCard, ChartEmpty, ChartSkeleton, EmptyState, MetricCard, PanelError, StatusBadge } from '@/components/common'
 import { CountUp } from '@/components/CountUp'
 import { ActivityTimeline } from '@/components/ActivityTimeline'
+import { AgentRunsCard } from '@/components/AgentRunsCard'
+import { GettingStarted } from '@/components/GettingStarted'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 
@@ -41,6 +43,7 @@ export default function Overview() {
   const hasData = (summary.data?.productCount ?? 0) > 0
   if (!demoLoaded && summary.data && !hasData) {
     return (
+      <div className="space-y-6">
       <EmptyState
         title="Your autonomous economy awaits"
         body="Load the demo business to explore EcomMind with 5 products, 90 days of sample sales history, supplier quotes and agent activity — or import your own data."
@@ -53,6 +56,8 @@ export default function Overview() {
           </div>
         }
       />
+      <GettingStarted />
+      </div>
     )
   }
 
@@ -85,6 +90,8 @@ export default function Overview() {
 
       {summary.error && <PanelError message={summary.error.message} onRetry={summary.reload} />}
 
+      <GettingStarted />
+
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <MetricCard loading={loading} label="Total Revenue" value={<CountUp value={(s?.revenue ?? 0) / 100} format="inr" />} delta={rev?.text} up={rev?.up} hint={`vs prev ${range}d`} icon={<IndianRupee className="h-4 w-4" aria-hidden />} />
         <MetricCard loading={loading} label="Total Orders" value={<CountUp value={s?.orders ?? 0} />} delta={ord?.text} up={ord?.up} hint={`vs prev ${range}d`} icon={<ShoppingCart className="h-4 w-4" aria-hidden />} />
@@ -111,22 +118,22 @@ export default function Overview() {
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     Agent ID <span className="font-mono text-foreground/80">ecommind-01</span> · {s?.agentsDiscovered ?? 0} agents discovered
                   </p>
-                  <div className="mt-4 grid max-w-xl grid-cols-2 gap-4 sm:grid-cols-4">
-                    <div>
+                  <div className="mt-4 flex max-w-xl flex-wrap gap-x-4 gap-y-3">
+                    <div className="min-w-[5.5rem]">
                       <p className="text-[11px] text-muted-foreground">Daily mandate</p>
-                      <p className="tabular text-sm font-semibold"><CountUp value={daily_ / 100} format="inr" /></p>
+                      <p className="tabular whitespace-nowrap text-sm font-semibold"><CountUp value={daily_ / 100} format="inr" /></p>
                     </div>
-                    <div>
+                    <div className="min-w-[5.5rem]">
                       <p className="text-[11px] text-muted-foreground">Consumed today</p>
-                      <p className="tabular text-sm font-semibold text-warning"><CountUp value={consumed / 100} format="inr" /></p>
+                      <p className="tabular whitespace-nowrap text-sm font-semibold text-warning"><CountUp value={consumed / 100} format="inr" /></p>
                     </div>
-                    <div>
+                    <div className="min-w-[5.5rem]">
                       <p className="text-[11px] text-muted-foreground">Remaining</p>
-                      <p className="tabular text-sm font-semibold text-success"><CountUp value={Math.max(0, daily_ - consumed) / 100} format="inr" /></p>
+                      <p className="tabular whitespace-nowrap text-sm font-semibold text-success"><CountUp value={Math.max(0, daily_ - consumed) / 100} format="inr" /></p>
                     </div>
-                    <div>
+                    <div className="min-w-[5.5rem]">
                       <p className="text-[11px] text-muted-foreground">Wallet balance</p>
-                      <p className="tabular flex items-center gap-1 text-sm font-semibold"><Wallet className="h-3 w-3 text-muted-foreground" aria-hidden /><CountUp value={(s?.walletBalance ?? 0) / 100} format="inr" /></p>
+                      <p className="tabular flex items-center gap-1 whitespace-nowrap text-sm font-semibold"><Wallet className="h-3 w-3 text-muted-foreground" aria-hidden /><CountUp value={(s?.walletBalance ?? 0) / 100} format="inr" /></p>
                     </div>
                   </div>
                 </div>
@@ -151,6 +158,8 @@ export default function Overview() {
           </CardContent>
         </Card>
       </motion.div>
+
+      <AgentRunsCard />
 
       {/* Autonomous Commerce Quick Links */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

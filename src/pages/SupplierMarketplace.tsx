@@ -42,20 +42,21 @@ export default function SupplierMarketplace() {
   const products = useMemo(() => productsQ.data?.products ?? [], [productsQ.data])
   const productName = (sku: string) => products.find((p) => p.sku === sku)?.name ?? sku
 
-  const openRfq = (supplierId: string, sku?: string) => {
+  const openRfq = (supplierId: string, sku?: string, quantity?: number) => {
     const s = suppliers.find((x) => x.id === supplierId)
     if (!s) return
     const pick = sku && s.catalogue.includes(sku) ? sku : s.catalogue.find((c) => products.some((p) => p.sku === c)) ?? s.catalogue[0] ?? ''
     requestKey.current = newIdempotencyKey('rfq') // one key per RFQ dialog: double clicks can't create two RFQs
     setRfqError(null)
-    setDraft({ supplierId, sku: pick, quantity: '300', target: '', location: business?.location?.text ?? '', days: '5' })
+    const qty = quantity && Number.isInteger(quantity) && quantity > 0 ? String(quantity) : '300'
+    setDraft({ supplierId, sku: pick, quantity: qty, target: '', location: business?.location?.text ?? '', days: '5' })
   }
 
-  // Deep link from Inventory: /suppliers?rfq=SUP-B&sku=EAR-001
+  // Deep link from Inventory and the reorder plan: /suppliers?rfq=SUP-B&sku=EAR-001&qty=600
   useEffect(() => {
     const sid = params.get('rfq')
     if (sid && suppliers.length && products.length) {
-      openRfq(sid, params.get('sku') ?? undefined)
+      openRfq(sid, params.get('sku') ?? undefined, Number(params.get('qty')) || undefined)
       setParams({}, { replace: true })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

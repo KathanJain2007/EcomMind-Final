@@ -12,7 +12,7 @@ def test_register_and_login_with_gmail(client):
     client.post("/api/auth/logout")
     assert client.get("/api/auth/me").status_code == 401
 
-    r = client.post("/api/auth/login", json={"email": "SELLER.ONE@gmail.com", "password": "secret123"})
+    r = client.post("/api/auth/login", json={"email": "SELLER.ONE@gmail.com", "password": "Tr4de-Desk-Mumbai"})
     assert r.status_code == 200, r.text
     assert client.get("/api/auth/me").json()["user"]["email"] == "seller.one@gmail.com"
 
@@ -45,13 +45,13 @@ def test_duplicate_registration_by_normalised_email(client):
 def test_login_uses_same_rules(client):
     register(client)
     client.post("/api/auth/logout")
-    r = client.post("/api/auth/login", json={"email": "seller.one@yahoo.com", "password": "secret123"})
+    r = client.post("/api/auth/login", json={"email": "seller.one@yahoo.com", "password": "Tr4de-Desk-Mumbai"})
     assert r.status_code == 422 and r.json()["error"]["code"] == "unsupported_email_domain"
-    r = client.post("/api/auth/login", json={"email": "seller one@gmail.com", "password": "secret123"})
+    r = client.post("/api/auth/login", json={"email": "seller one@gmail.com", "password": "Tr4de-Desk-Mumbai"})
     assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_email"
     r = client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": "wrong-pass"})
     assert r.status_code == 401 and r.json()["error"]["code"] == "invalid_credentials"
-    r = client.post("/api/auth/login", json={"email": "nobody.here@gmail.com", "password": "secret123"})
+    r = client.post("/api/auth/login", json={"email": "nobody.here@gmail.com", "password": "Tr4de-Desk-Mumbai"})
     assert r.status_code == 401
 
 
@@ -91,8 +91,9 @@ def test_email_verification_with_provider(client, monkeypatch):
     monkeypatch.setattr(settings, "smtp_host", "smtp.example.test")
     monkeypatch.setattr(settings, "smtp_from", "noreply@example.test")
     monkeypatch.setattr(email_sender, "deliver", lambda msg: sent.update(body=msg.get_content(), to=msg["To"]))
-    register(client)
-    assert client.post("/api/auth/verification/send").json()["sent"] is True
+    assert register(client).json()["verificationSent"] is True  # sign-up sends the code straight away
+    assert sent["to"] == "seller.one@gmail.com"
+    assert client.post("/api/auth/verification/send").status_code == 429  # no second code within a minute
     code = sent["body"].split("code is ")[1][:6]
     assert client.post("/api/auth/verification/confirm", json={"code": "000000" if code != "000000" else "111111"}).status_code == 400
     assert client.post("/api/auth/verification/confirm", json={"code": code}).json() == {"verified": True}
@@ -132,13 +133,13 @@ def test_session_endpoint(client):
 
 def test_short_gmail_username_is_accepted(client):
     r = client.post("/api/auth/register", json={"name": "Aryan", "business": "Aryan Traders", "email": "aryan@gmail.com",
-                                                "password": "secret-pass", "category": "Fashion"})
+                                                "password": "Tr4de-Desk-Mumbai", "category": "Fashion"})
     assert r.status_code == 201, r.text
     assert r.json()["user"]["email"] == "aryan@gmail.com"
 
 
 def test_register_saves_location_and_gstin(client):
-    r = client.post("/api/auth/register", json={"name": "Asha", "business": "Asha Traders", "email": "asharao77@gmail.com", "password": "secret-pass",
+    r = client.post("/api/auth/register", json={"name": "Asha", "business": "Asha Traders", "email": "asharao77@gmail.com", "password": "Tr4de-Desk-Mumbai",
                                                 "location": "Bengaluru, Karnataka, India", "gstin": "27aapfu0939f1zv"})
     assert r.status_code == 201, r.text
     p = client.get("/api/business/profile").json()
@@ -147,7 +148,7 @@ def test_register_saves_location_and_gstin(client):
 
 
 def test_register_with_bad_gstin_creates_nothing(client):
-    body = {"name": "Asha", "business": "Asha Traders", "email": "asharao78@gmail.com", "password": "secret-pass"}
+    body = {"name": "Asha", "business": "Asha Traders", "email": "asharao78@gmail.com", "password": "Tr4de-Desk-Mumbai"}
     r = client.post("/api/auth/register", json={**body, "gstin": "27ABCDE1234F1Z5"})
     assert r.status_code == 422 and r.json()["error"]["code"] == "gstin_checksum"
     assert client.post("/api/auth/register", json=body).status_code == 201  # the email wasn't used up

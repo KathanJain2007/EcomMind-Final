@@ -13,6 +13,7 @@ import random
 from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .models import (
@@ -237,6 +238,51 @@ def load_demo_business(db: Session, business: Business, user: User) -> None:
     business.demo_loaded = True
     business.agent_status = "active"
     db.commit()
+
+
+def _demo_day_units(sku: str, avg: float, day: date) -> tuple[int, int]:
+    """Units and orders for one demo SKU on one day after the seeded window.
+
+    Seeded from (sku, day), so every refresh produces the same numbers for the
+    same day, whichever request happens to fill it in."""
+    rng = random.Random(f"demo-sales:{sku}:{day.isoformat()}")
+    dow = day.weekday()
+    weekly = 1.25 if dow >= 5 else 1.12 if dow == 4 else 0.95
+    units = max(0, round(avg * weekly * (0.55 + rng.random() * 0.9)))
+    orders = units if units < 2 else max(1, round(units / (1.08 + rng.random() * 0.2)))
+    return units, orders
+
+
+def refresh_demo_sales(db: Session, business: Business) -> int:
+    """Carry the demo's daily sales up to today; returns the number of days added.
+
+    The demo history is generated once, ending on the day it was loaded, so a
+    demo account opened weeks later would show no recent sales: KPIs falling
+    ~60%, empty forecasts and "order 0 units" restock tips. Only the sample
+    SKUs are filled, and only on days that have no row yet."""
+    avg = {p["sku"]: p["avg"] for p in DEMO_PRODUCTS}
+    products = db.scalars(select(Product).where(Product.business_id == business.id, Product.sku.in_(list(avg)))).all()
+    today = date.today()
+    added = 0
+    for p in products:
+        days = set(db.scalars(select(SalesDaily.day).where(SalesDaily.business_id == business.id, SalesDaily.sku == p.sku)).all())
+        if not days:
+            continue  # this SKU never had demo history (e.g. re-created by hand); leave it alone
+        day = max(min(days), today - timedelta(days=89))
+        while day <= today:
+            if day not in days:
+                units, orders = _demo_day_units(p.sku, avg[p.sku], day)
+                db.add(SalesDaily(business_id=business.id, day=day, sku=p.sku, units=units, orders=orders, revenue=units * p.price))
+                added += 1
+            day += timedelta(days=1)
+    if added:
+        try:
+            db.commit()
+        except IntegrityError:
+            # Another request filled the same days first; its rows are identical.
+            db.rollback()
+            return 0
+    return added
 
 
 def demo_user_exists(db: Session, canonical: str) -> User | None:

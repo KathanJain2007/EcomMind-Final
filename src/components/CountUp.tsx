@@ -69,7 +69,9 @@ export function CountUp({ value, format = 'number', decimals, durationMs = 1600,
     const from = shown.current
     const t0 = performance.now()
     const step = (now: number) => {
-      const t = Math.min(1, (now - t0) / durationMs)
+      // rAF's timestamp is the frame start, which can be a little before t0; a negative t
+      // would make the ease curve overshoot below the start value (e.g. "-₹5,076").
+      const t = Math.min(1, Math.max(0, (now - t0) / durationMs))
       const v = from + (target - from) * easeOutCubic(t)
       shown.current = v
       setDisplay(v)

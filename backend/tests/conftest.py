@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ["GOOGLE_MAPS_API_KEY"] = ""
 os.environ["SMTP_HOST"] = ""
+os.environ["GOOGLE_CLIENT_ID"] = ""  # tests that need Google sign-in turn it on themselves
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -25,7 +26,7 @@ def client(tmp_path):
         yield c
 
 
-def register(client, email="seller.one@gmail.com", password="secret123", name="Asha Rao", business="Asha Store"):
+def register(client, email="seller.one@gmail.com", password="Tr4de-Desk-Mumbai", name="Asha Rao", business="Asha Store"):
     return client.post("/api/auth/register", json={"name": name, "business": business, "email": email,
                                                    "password": password, "category": "Electronics"})
 

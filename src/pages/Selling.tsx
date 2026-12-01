@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import {
-  AlertTriangle, CheckCircle2,
+  AlertTriangle, Calculator, CheckCircle2,
   Layers, Loader2, Pause, Play, Plus, RefreshCw,
   Search, ShieldCheck, ShoppingBag,
   Sparkles, Tag,
@@ -22,6 +23,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge'
 import { Slider } from '@/components/ui/slider'
 import type { PricingRuleConfig } from '@/data/models'
+import { ProfitCalculator } from '@/components/selling/ProfitCalculator'
 
 type ChannelId = 'amazon' | 'flipkart' | 'meesho' | 'shopify' | 'instagram'
 
@@ -78,8 +80,16 @@ export default function Selling() {
   const inventoryMovements = useMemo(() => movementsQ.data?.movements ?? [], [movementsQ.data])
   const loadError = marketsQ.error ?? listingsQ.error ?? ordersQ.error
 
-  // Filters
-  const [activeTab, setActiveTab] = useState('listings')
+  // Filters. ?tab=profit (command palette) opens a tab directly.
+  const [params, setParams] = useSearchParams()
+  const TAB_IDS = ['listings', 'orders', 'pricing', 'movements', 'profit']
+  const [activeTab, setActiveTabState] = useState(() => (TAB_IDS.includes(params.get('tab') ?? '') ? params.get('tab')! : 'listings'))
+  const setActiveTab = (tab: string) => {
+    setActiveTabState(tab)
+    const next = new URLSearchParams(params)
+    if (tab === 'listings') next.delete('tab'); else next.set('tab', tab)
+    setParams(next, { replace: true })
+  }
   const [channelFilter, setChannelFilter] = useState<string>('All')
   const [search, setSearch] = useState('')
 
@@ -297,7 +307,7 @@ export default function Selling() {
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <TabsList className="h-10 bg-secondary/60 p-1">
+        <TabsList className="h-auto min-h-10 flex-wrap justify-start bg-secondary/60 p-1">
           <TabsTrigger value="listings" className="gap-2 text-xs">
             <Layers className="h-3.5 w-3.5" />
             <span>Marketplace Listings</span>
@@ -315,6 +325,10 @@ export default function Selling() {
           <TabsTrigger value="movements" className="gap-2 text-xs">
             <RefreshCw className="h-3.5 w-3.5" />
             <span>Stock Movements</span>
+          </TabsTrigger>
+          <TabsTrigger value="profit" className="gap-2 text-xs">
+            <Calculator className="h-3.5 w-3.5 text-success" />
+            <span>Profit Calculator</span>
           </TabsTrigger>
         </TabsList>
 
@@ -706,6 +720,11 @@ export default function Selling() {
               </TableBody>
             </Table>
           </Card>
+        </TabsContent>
+
+        {/* TAB 5: Channel profit calculator */}
+        <TabsContent value="profit" className="space-y-4">
+          <ProfitCalculator products={allProducts} channels={marketplaces} />
         </TabsContent>
       </Tabs>
 

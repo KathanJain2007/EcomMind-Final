@@ -1,12 +1,10 @@
-import { useMemo, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import {
   Bell, Calendar, ChevronDown, Menu, Play, Search, Store, User, Settings2, LogOut, Sparkles,
 } from 'lucide-react'
 import { useApp } from '@/store/AppContext'
 import { cx, timeAgo, todayLabel } from '@/lib/format'
-import { useApiQuery } from '@/store/DataStore'
-import type { ApiProduct, ApiServiceAgent } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet'
 import {
@@ -15,6 +13,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { SidebarContent } from './AppSidebar'
 import { ThemeToggle } from '@/components/ThemeToggle'
+import { MOD_KEY, openCommandPalette } from '@/lib/commandPalette'
 
 const ROUTE_TITLES: Record<string, string> = {
   '/': 'Overview', '/inventory': 'Inventory', '/analytics': 'Sales Analytics', '/insights': 'AI Insights',
@@ -24,46 +23,14 @@ const ROUTE_TITLES: Record<string, string> = {
   '/settings': 'Settings', '/import': 'Import Data',
 }
 
-const SEARCH_PAGES = [
-  { label: 'Overview', route: '/' }, { label: 'Inventory', route: '/inventory' },
-  { label: 'Selling & Marketplaces', route: '/selling' }, { label: 'Festival Intelligence', route: '/festivals' },
-  { label: 'Sales Analytics', route: '/analytics' }, { label: 'AI Insights', route: '/insights' },
-  { label: 'Agent Marketplace', route: '/agents' }, { label: 'Supplier Marketplace', route: '/suppliers' },
-  { label: 'Negotiations', route: '/negotiations' }, { label: 'Agent Activity', route: '/activity' },
-  { label: 'Wallet & Transactions', route: '/wallet' }, { label: 'Escrow', route: '/escrow' },
-  { label: 'Reports (in Agent Activity)', route: '/activity?tab=reports' }, { label: 'Settings', route: '/settings' },
-  { label: 'Import Data', route: '/import' },
-]
-
 export function AppHeader() {
   const { agentStatus, demoLoaded, loadDemoBusiness, notifications, markNotificationsRead, auth, logout } = useApp()
   const [mobileOpen, setMobileOpen] = useState(false)
-  const [query, setQuery] = useState('')
-  const [searchOpen, setSearchOpen] = useState(false)
   const store = auth.storeName || 'My store'
-  const searchRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
   const location = useLocation()
-
-  const productsQ = useApiQuery<{ products: ApiProduct[] }>('/api/products', ['products'])
-  const agentsQ = useApiQuery<{ agents: ApiServiceAgent[] }>('/api/service-agents', ['agents'])
   const crumbs = ROUTE_TITLES[location.pathname] ?? (location.pathname.startsWith('/negotiations') ? 'Negotiations' : 'Overview')
   const unread = notifications.filter((n) => !n.read).length
-
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return []
-    const pages = SEARCH_PAGES.filter((p) => p.label.toLowerCase().includes(q)).map((p) => ({ kind: 'Page', label: p.label, route: p.route }))
-    const products = (productsQ.data?.products ?? []).filter((p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)).map((p) => ({ kind: 'Product', label: `${p.name} · ${p.sku}`, route: `/inventory?q=${encodeURIComponent(p.sku)}` }))
-    const agents = (agentsQ.data?.agents ?? []).filter((a) => a.name.toLowerCase().includes(q)).map((a) => ({ kind: 'Agent', label: a.name, route: '/agents' }))
-    return [...pages, ...products, ...agents].slice(0, 8)
-  }, [query, productsQ.data, agentsQ.data])
-
-  const go = (route: string) => {
-    setSearchOpen(false)
-    setQuery('')
-    navigate(route)
-  }
 
   return (
     <header className="glass sticky top-3 z-20 mx-3 mt-3 flex h-16 items-center gap-2 rounded-2xl border px-3 md:mx-4 md:gap-3 md:px-5">
@@ -86,34 +53,20 @@ export function AppHeader() {
         <span>{crumbs}</span>
       </nav>
 
-      {/* Search */}
-      <div ref={searchRef} className="relative mx-auto w-full max-w-md flex-1">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-        <input
-          value={query}
-          onChange={(e) => { setQuery(e.target.value); setSearchOpen(true) }}
-          onFocus={() => setSearchOpen(true)}
-          onBlur={() => setTimeout(() => setSearchOpen(false), 150)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && results[0]) go(results[0].route); if (e.key === 'Escape') setSearchOpen(false) }}
-          placeholder="Search products, agents, pages…"
-          aria-label="Global search"
-          className="h-10 w-full rounded-xl border border-border bg-card pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground/70 focus:border-brand/60 focus:outline-none focus:ring-[3px] focus:ring-brand/20"
-        />
-        {searchOpen && results.length > 0 && (
-          <div className="absolute left-0 right-0 top-11 z-40 overflow-hidden rounded-xl border border-border bg-popover shadow-xl">
-            {results.map((r) => (
-              <button
-                key={r.kind + r.label}
-                onMouseDown={() => go(r.route)}
-                className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left text-sm transition-colors hover:bg-secondary"
-              >
-                <span className="rounded-md bg-brand/12 px-1.5 py-0.5 text-[10px] font-semibold text-brand-soft">{r.kind}</span>
-                <span className="truncate">{r.label}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      {/* Search: opens the command palette */}
+      <button
+        type="button"
+        onClick={openCommandPalette}
+        aria-label="Search or jump to (command palette)"
+        aria-keyshortcuts="Meta+K Control+K"
+        className="mx-auto flex h-10 w-full min-w-0 max-w-md flex-1 items-center gap-2 rounded-xl border border-border bg-card px-3 text-left text-sm text-muted-foreground/80 transition-colors hover:border-brand/40 hover:text-muted-foreground focus-visible:border-brand/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand/20"
+      >
+        <Search className="h-4 w-4 shrink-0" aria-hidden />
+        <span className="min-w-0 flex-1 truncate">Search or jump to…</span>
+        <kbd className="hidden shrink-0 items-center gap-0.5 rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground sm:inline-flex">
+          {MOD_KEY} K
+        </kbd>
+      </button>
 
       {/* AI status */}
       <div

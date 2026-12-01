@@ -75,7 +75,10 @@ export async function api<T>(path: string, opts: RequestOpts = {}): Promise<T> {
     if (res.status === 401 && !path.startsWith('/api/auth/')) window.dispatchEvent(new Event('ecommind:unauthorized'))
     const d = data as { error?: { code?: string; message?: string; field?: string; details?: unknown }; detail?: string } | undefined
     const err = d?.error
-    const fallbackMsg = typeof d?.detail === 'string' ? d.detail : (res.status >= 500 ? 'The server had a problem. Try again in a moment.' : 'Request failed.')
+    // A 5xx with no JSON body comes from a proxy, not the API (e.g. the backend isn't running).
+    const fallbackMsg = typeof d?.detail === 'string' ? d.detail
+      : res.status >= 500 && !d ? 'Can’t reach the EcomMind server right now. Try again in a moment.'
+      : res.status >= 500 ? 'The server had a problem. Try again in a moment.' : 'Request failed.'
     throw new ApiError(
       res.status,
       err?.code ?? 'http_error',
@@ -132,8 +135,11 @@ export interface ApiBusiness {
 }
 
 export interface MeResponse {
-  user: { id: number; name: string; email: string; emailVerified: boolean; isDemo: boolean }
+  user: { id: number; name: string; email: string; emailVerified: boolean; isDemo: boolean; googleLinked?: boolean; needsVerification?: boolean }
   business: ApiBusiness | null
+  /** Sign-up: a verification code was emailed. Google sign-in: a new account was made. */
+  verificationSent?: boolean
+  created?: boolean
   verification: { mode: 'off' | 'optional' | 'required'; providerConfigured: boolean }
 }
 
@@ -413,4 +419,30 @@ export interface Paged<T> {
   total: number
   page: number
   pageSize: number
+}
+
+export type AgentRunOutcome = 'recommended' | 'queued' | 'waiting' | 'rfq_sent' | 'purchased' | 'applied' | 'skipped' | 'blocked' | 'error'
+
+export interface ApiAgentRunAction {
+  kind: 'restock' | 'price'
+  sku: string
+  productName: string
+  outcome: AgentRunOutcome
+  detail: string
+  ref: string | null
+}
+
+export interface ApiAgentRun {
+  id: string
+  trigger: 'schedule' | 'manual'
+  status: 'completed' | 'skipped' | 'failed'
+  summary: string
+  actions: ApiAgentRunAction[]
+  startedAt: string
+  finishedAt: string | null
+}
+
+export interface ApiAgentRunsResponse {
+  runs: ApiAgentRun[]
+  schedule: { cron: string; label: string; enabled: boolean }
 }

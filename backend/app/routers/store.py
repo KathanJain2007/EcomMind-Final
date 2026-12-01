@@ -75,6 +75,46 @@ def add_product(body: ProductIn, biz: Business = Depends(current_business), db: 
     return product_out(p)
 
 
+class ProductPatch(BaseModel):
+    """Catalogue details. Price changes go through /products/{sku}/price (margin
+    and repricing safeguards) and stock through /stock-adjustments (ledgered)."""
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    category: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    cost: Optional[int] = Field(default=None, ge=0, description="paise")
+    avgDailySales: Optional[float] = Field(default=None, gt=0)
+    paused: Optional[bool] = None
+
+
+@router.patch("/products/{sku}")
+def edit_product(sku: str, body: ProductPatch, biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    p = db.scalar(select(Product).where(Product.business_id == biz.id, Product.sku == sku.upper()))
+    if not p:
+        raise ApiError(404, "product_not_found", f"{sku.upper()} isn't in your catalogue.")
+    if body.cost is not None and body.cost >= p.price:
+        raise ApiError(422, "invalid_cost", "Unit cost must be below the selling price.", field="cost")
+    changes: list[str] = []
+    if body.name is not None and body.name.strip() != p.name:
+        changes.append(f"name “{p.name}” → “{body.name.strip()}”")
+        p.name = body.name.strip()
+    if body.category is not None and body.category.strip() != p.category:
+        changes.append(f"category {p.category} → {body.category.strip()}")
+        p.category = body.category.strip()
+    if body.cost is not None and body.cost != p.cost:
+        changes.append(f"unit cost ₹{p.cost / 100:,.2f} → ₹{body.cost / 100:,.2f}")
+        p.cost = body.cost
+    if body.avgDailySales is not None and body.avgDailySales != p.avg_daily_sales:
+        changes.append(f"avg daily sales {p.avg_daily_sales:g} → {body.avgDailySales:g}")
+        p.avg_daily_sales = body.avgDailySales
+    if body.paused is not None and body.paused != p.paused:
+        changes.append("paused: no longer sold on any channel" if body.paused else "resumed selling")
+        p.paused = body.paused
+    if changes:
+        log_activity(db, biz.id, agent="Seller", action=f"Product updated: {p.name}", product=p.name,
+                     status="warning" if body.paused else "info", detail="; ".join(changes)[:500])
+        db.commit()
+    return product_out(p)
+
+
 @router.post("/demo/load")
 def demo_load(user: User = Depends(current_user), biz: Business = Depends(current_business), db: Session = Depends(get_db)):
     load_demo_business(db, biz, user)

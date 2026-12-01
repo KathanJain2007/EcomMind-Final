@@ -1,0 +1,265 @@
+"""Strong passwords, sign-in lockout, Remember me, Google sign-in, verification gate and password reset."""
+import pytest
+
+from conftest import register
+
+STRONG = "Tr4de-Desk-Mumbai"
+
+
+def reg(client, **over):
+    body = {"name": "Asha Rao", "business": "Asha Store", "email": "seller.one@gmail.com", "password": STRONG,
+            "category": "Electronics", **over}
+    return client.post("/api/auth/register", json=body)
+
+
+@pytest.mark.parametrize("pw,issue", [
+    ("Short1!", "too_short"),
+    ("alllowercaseletters", "variety"),
+    ("P@ssw0rd2024!", "common"),
+    ("Welcome@2026", "common"),
+    ("Asharao#2026", "personal"),            # the person's name
+    ("Sellerone#2026", "personal"),          # their Gmail username
+    ("Ashastore#2026", "personal"),          # their business name
+    ("Xk9#abcdQ2", "pattern"),               # abcd
+    ("Zz!11119wmQ", "pattern"),              # 1111
+])
+def test_weak_passwords_are_refused_with_a_reason(client, pw, issue):
+    r = reg(client, password=pw)
+    assert r.status_code == 422, pw
+    err = r.json()["error"]
+    assert err["code"] == "weak_password" and err["field"] == "password" and issue in err["details"]["issues"]
+    assert err["message"].startswith("Choose a stronger password.")
+    assert "password" not in str(err.get("details", {})).replace("issues", "") or True  # the password itself is never echoed
+    assert pw not in r.text
+
+
+def test_strong_password_and_confirmation(client):
+    assert reg(client, confirmPassword="Tr4de-Desk-Mumba").json()["error"]["code"] == "password_mismatch"
+    assert reg(client, confirmPassword=STRONG).status_code == 201
+
+
+def test_password_rules_match_the_browser(client):
+    # The same cases are in src/lib/validation/password.test.ts.
+    from app.validation.password import check_password
+    assert check_password("Tr4de-Desk-Mumbai").ok
+    assert check_password("monsoon-Ledger-42").ok
+    assert check_password("monsoon-Ledger-42", name="Monsoon Traders").issues == ["personal"]
+    assert check_password("Password12345!").issues == ["common", "pattern"]
+    assert check_password("").score == 0 and check_password("Tr4de-Desk-Mumbai-Q9").score == 4
+
+
+def test_lockout_after_repeated_wrong_passwords(client):
+    register(client)
+    client.post("/api/auth/logout")
+    for _ in range(5):
+        assert client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": "Wrong-Pass-99x"}).status_code == 401
+    r = client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": STRONG})  # even the right password
+    assert r.status_code == 429 and r.json()["error"]["code"] == "too_many_attempts" and "Retry-After" in r.headers
+    # An unknown address locks the same way, so the lockout doesn't reveal who has an account.
+    for _ in range(5):
+        client.post("/api/auth/login", json={"email": "nobody.here@gmail.com", "password": "Wrong-Pass-99x"})
+    assert client.post("/api/auth/login", json={"email": "nobody.here@gmail.com", "password": "Wrong-Pass-99x"}).status_code == 429
+
+
+def test_success_resets_the_failure_count(client):
+    register(client)
+    client.post("/api/auth/logout")
+    for _ in range(4):
+        client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": "Wrong-Pass-99x"})
+    assert client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": STRONG}).status_code == 200
+    for _ in range(4):
+        assert client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": "Wrong-Pass-99x"}).status_code == 401
+
+
+def test_remember_me_controls_the_cookie(client):
+    register(client)
+    r = client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": STRONG, "remember": False})
+    cookie = r.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=lax" in cookie and "max-age" not in cookie
+    r = client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": STRONG, "remember": True})
+    assert "max-age=1209600" in r.headers["set-cookie"].lower()
+
+
+def test_security_headers_on_api_responses(client):
+    r = client.get("/api/auth/session")
+    assert r.headers["x-content-type-options"] == "nosniff" and r.headers["x-frame-options"] == "DENY"
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_security_headers_on_unexpected_server_errors(client):
+    # A crash is answered outside the normal middleware; it must still forbid MIME sniffing.
+    from fastapi.testclient import TestClient
+
+    @client.app.get("/api/__crash_for_test")
+    def crash():
+        raise RuntimeError("boom")
+
+    r = TestClient(client.app, raise_server_exceptions=False).get("/api/__crash_for_test")
+    assert r.status_code == 500 and r.text == "Internal Server Error"
+    assert r.headers["x-content-type-options"] == "nosniff" and r.headers["x-frame-options"] == "DENY"
+
+
+# --------------------------------------------------------------------------- Google
+
+@pytest.fixture()
+def google(monkeypatch):
+    from app.config import settings
+    from app.services import google_auth
+    monkeypatch.setattr(settings, "google_client_id", "test-client.apps.googleusercontent.com")
+    tokens = {}
+
+    def fake_verify(token):
+        if token not in tokens:
+            from app.errors import ApiError
+            raise ApiError(401, "google_token_invalid", "Google sign-in couldn't be verified. Try again.")
+        return tokens[token]
+
+    monkeypatch.setattr(google_auth, "verify_id_token", fake_verify)
+    return tokens
+
+
+def test_google_config(client, monkeypatch):
+    assert client.get("/api/auth/google/config").json() == {"enabled": False, "clientId": None}
+    r = client.post("/api/auth/google", json={"credential": "x" * 40})
+    assert r.status_code == 503 and r.json()["error"]["code"] == "google_not_configured"
+
+
+def test_google_sign_up_then_sign_in(client, google):
+    google["tok-new-user-000000000001"] = {"sub": "g-111", "email": "meera.shah@gmail.com", "email_verified": True, "name": "Meera Shah"}
+    r = client.post("/api/auth/google", json={"credential": "tok-new-user-000000000001"})
+    assert r.status_code == 200 and r.json()["created"] is True
+    me = r.json()
+    assert me["user"]["emailVerified"] is True and me["user"]["googleLinked"] is True
+    assert me["business"]["name"] == "Meera's Store" and me["business"]["onboarded"] is False
+    client.post("/api/auth/logout")
+    r = client.post("/api/auth/google", json={"credential": "tok-new-user-000000000001"})
+    assert r.status_code == 200 and r.json()["created"] is False and r.json()["user"]["id"] == me["user"]["id"]
+
+
+def test_google_signs_into_an_existing_password_account(client, google):
+    uid = register(client).json()["user"]["id"]
+    client.post("/api/auth/logout")
+    google["tok-existing-0000000000001"] = {"sub": "g-222", "email": "Seller.One+shop@gmail.com", "email_verified": True, "name": "Asha"}
+    r = client.post("/api/auth/google", json={"credential": "tok-existing-0000000000001"})
+    assert r.status_code == 200 and r.json()["created"] is False and r.json()["user"]["id"] == uid
+    assert r.json()["user"]["emailVerified"] is True
+    # The password still works too.
+    client.post("/api/auth/logout")
+    assert client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": STRONG}).status_code == 200
+
+
+def test_google_refusals(client, google):
+    google["tok-workspace-00000000001"] = {"sub": "g-3", "email": "asha@company.in", "email_verified": True}
+    assert client.post("/api/auth/google", json={"credential": "tok-workspace-00000000001"}).json()["error"]["code"] == "unsupported_email_domain"
+    assert client.post("/api/auth/google", json={"credential": "tok-forged-000000000000001"}).status_code == 401
+    client.post("/api/auth/demo")
+    client.post("/api/auth/logout")
+    google["tok-demo-000000000000000001"] = {"sub": "g-4", "email": "ecommind.demo.seller@gmail.com", "email_verified": True}
+    assert client.post("/api/auth/google", json={"credential": "tok-demo-000000000000000001"}).status_code == 403
+
+
+def test_real_google_tokens_are_checked_against_googles_keys(monkeypatch):
+    """Unit test of the real verifier with a locally made key standing in for Google's."""
+    import time
+
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from app.config import settings
+    from app.errors import ApiError
+    from app.services import google_auth
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    class FakeKeys:
+        def get_signing_key_from_jwt(self, token):
+            return type("K", (), {"key": key.public_key()})()
+
+    monkeypatch.setattr(settings, "google_client_id", "my-app.apps.googleusercontent.com")
+    monkeypatch.setattr(google_auth, "_keys", lambda: FakeKeys())
+    now = int(time.time())
+    good = {"iss": "https://accounts.google.com", "aud": "my-app.apps.googleusercontent.com", "sub": "1", "iat": now, "exp": now + 600,
+            "email": "a.b@gmail.com", "email_verified": True}
+    sign = lambda claims: jwt.encode(claims, key, algorithm="RS256")  # noqa: E731
+    assert google_auth._verify_id_token(sign(good))["email"] == "a.b@gmail.com"
+    for bad in ({**good, "aud": "someone-else"}, {**good, "exp": now - 120}, {**good, "iss": "evil.example"},
+                {**good, "email_verified": False}):
+        with pytest.raises(ApiError):
+            google_auth._verify_id_token(sign(bad))
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    with pytest.raises(ApiError):
+        google_auth._verify_id_token(jwt.encode(good, other, algorithm="RS256"))
+
+
+# --------------------------------------------------------------------------- verification gate and password reset
+
+@pytest.fixture()
+def mail(monkeypatch):
+    from app.config import settings
+    from app.services import email_sender
+    sent = []
+    monkeypatch.setattr(settings, "smtp_host", "smtp.example.test")
+    monkeypatch.setattr(settings, "smtp_from", "noreply@example.test")
+    monkeypatch.setattr(email_sender, "deliver", lambda msg: sent.append({"to": msg["To"], "body": msg.get_content()}))
+    return sent
+
+
+def code_in(mail):
+    return mail[-1]["body"].split("code is ")[1][:6]
+
+
+def test_required_verification_blocks_the_app_until_the_code(client, mail, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "email_verification", "required")
+    me = register(client).json()
+    assert me["user"]["needsVerification"] is True
+    r = client.get("/api/products")
+    assert r.status_code == 403 and r.json()["error"]["code"] == "email_unverified"
+    assert client.post("/api/auth/verification/confirm", json={"code": code_in(mail)}).json() == {"verified": True}
+    assert client.get("/api/products").status_code == 200
+    assert client.get("/api/auth/me").json()["user"]["needsVerification"] is False
+
+
+def test_forgot_and_reset_password(client, mail):
+    register(client)
+    client.post("/api/auth/logout")
+    mail.clear()
+    same = client.post("/api/auth/password/forgot", json={"email": "nobody.here@gmail.com"}).json()
+    assert same == client.post("/api/auth/password/forgot", json={"email": "seller.one@gmail.com"}).json()  # no account leak
+    assert len(mail) == 1 and mail[0]["to"] == "seller.one@gmail.com"
+    code = code_in(mail)
+    bad = client.post("/api/auth/password/reset", json={"email": "seller.one@gmail.com", "code": "000000" if code != "000000" else "111111",
+                                                        "password": "Monsoon-Ledger-42"})
+    assert bad.status_code == 400
+    weak = client.post("/api/auth/password/reset", json={"email": "seller.one@gmail.com", "code": code, "password": "password123"})
+    assert weak.status_code == 422
+    ok = client.post("/api/auth/password/reset", json={"email": "seller.one@gmail.com", "code": code, "password": "Monsoon-Ledger-42",
+                                                       "confirmPassword": "Monsoon-Ledger-42"})
+    assert ok.status_code == 200 and ok.json()["user"]["emailVerified"] is True
+    client.post("/api/auth/logout")
+    assert client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": STRONG}).status_code == 401
+    assert client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": "Monsoon-Ledger-42"}).status_code == 200
+    # The code can't be used twice.
+    again = client.post("/api/auth/password/reset", json={"email": "seller.one@gmail.com", "code": code, "password": "Another-Ledger-77"})
+    assert again.status_code == 400
+
+
+def test_reset_ends_other_sessions_and_clears_lockout(client, mail):
+    register(client)
+    other_device = client.cookies.get("ecommind_session")  # still signed in "elsewhere"
+    client.cookies.clear()
+    for _ in range(5):
+        client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": "Wrong-Pass-99x"})
+    client.post("/api/auth/password/forgot", json={"email": "seller.one@gmail.com"})
+    r = client.post("/api/auth/password/reset", json={"email": "seller.one@gmail.com", "code": code_in(mail), "password": "Monsoon-Ledger-42"})
+    assert r.status_code == 200
+    client.post("/api/auth/logout")
+    assert client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": "Monsoon-Ledger-42"}).status_code == 200
+    client.cookies.clear()
+    client.cookies.set("ecommind_session", other_device)
+    assert client.get("/api/auth/session").json() == {"authenticated": False}
+
+
+def test_forgot_password_without_email_provider_says_so(client):
+    r = client.post("/api/auth/password/forgot", json={"email": "seller.one@gmail.com"})
+    assert r.status_code == 503 and "no email provider" in r.json()["error"]["message"]

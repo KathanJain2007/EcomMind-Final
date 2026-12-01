@@ -51,6 +51,8 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     name: Mapped[str] = mapped_column(String(120))
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Google's stable account ID ("sub"), set once the user signs in with Google. Unique via migration 9.
+    google_sub: Mapped[Optional[str]] = mapped_column(String(64))
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
@@ -76,7 +78,20 @@ class EmailVerification(Base):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     consumed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # "verify" proves the Gmail inbox at sign-up; "reset" is a forgot-password code.
+    purpose: Mapped[str] = mapped_column(String(12), default="verify")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class LoginAttempt(Base):
+    """One password sign-in attempt, kept briefly to lock out password guessing."""
+    __tablename__ = "login_attempts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email_canonical: Mapped[str] = mapped_column(String(320), index=True)
+    ip: Mapped[str] = mapped_column(String(64), index=True)
+    success: Mapped[bool] = mapped_column(Boolean, default=False)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
 
 
 class Business(Base):
@@ -561,3 +576,20 @@ class SchemaVersion(Base):
 
     version: Mapped[int] = mapped_column(Integer, primary_key=True)
     applied_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+# --------------------------------------------------------------------------- scheduled agent runs
+
+class AgentRun(Base):
+    """One pass of the EcomMind agent over a business: on the daily schedule or started by the seller."""
+    __tablename__ = "agent_runs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    trigger: Mapped[str] = mapped_column(String(12))  # schedule | manual
+    status: Mapped[str] = mapped_column(String(12))  # completed | skipped | failed
+    summary: Mapped[str] = mapped_column(String(500))
+    # [{kind, sku, productName, outcome, detail, ref}]
+    actions: Mapped[list] = mapped_column(JSON, default=list)
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())

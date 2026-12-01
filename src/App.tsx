@@ -9,6 +9,7 @@ import AppLayout from '@/components/layout/AppLayout'
 import Login from '@/pages/auth/Login'
 import Register from '@/pages/auth/Register'
 import Onboarding from '@/pages/auth/Onboarding'
+import VerifyEmail from '@/pages/auth/VerifyEmail'
 import Landing from '@/pages/landing/Landing'
 import Overview from '@/pages/Overview'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -52,6 +53,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation()
   if (auth.status === 'loading') return <SessionLoader />
   if (!auth.loggedIn) return <Navigate to="/welcome" replace />
+  if (auth.needsVerification) return <Navigate to="/verify-email" replace />
   if (!auth.onboarded && location.pathname !== '/onboarding') return <Navigate to="/onboarding" replace />
   return <>{children}</>
 }
@@ -59,7 +61,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
 function PublicOnly({ children }: { children: ReactNode }) {
   const { auth } = useApp()
   if (auth.status === 'loading') return <SessionLoader />
-  if (auth.loggedIn) return <Navigate to={auth.onboarded ? '/' : '/onboarding'} replace />
+  if (auth.loggedIn) return <Navigate to={auth.needsVerification ? '/verify-email' : auth.onboarded ? '/' : '/onboarding'} replace />
   return <>{children}</>
 }
 
@@ -73,7 +75,8 @@ function AppRoutes() {
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
       </Route>
-      <Route path="/onboarding" element={auth.status === 'loading' ? <SessionLoader /> : auth.loggedIn ? (auth.onboarded ? <Navigate to="/" replace /> : <Onboarding />) : <Navigate to="/login" replace />} />
+      <Route path="/verify-email" element={auth.status === 'loading' ? <SessionLoader /> : !auth.loggedIn ? <Navigate to="/login" replace /> : auth.needsVerification ? <VerifyEmail /> : <Navigate to={auth.onboarded ? '/' : '/onboarding'} replace />} />
+      <Route path="/onboarding" element={auth.status === 'loading' ? <SessionLoader /> : !auth.loggedIn ? <Navigate to="/login" replace /> : auth.needsVerification ? <Navigate to="/verify-email" replace /> : auth.onboarded ? <Navigate to="/" replace /> : <Onboarding />} />
       <Route element={<RequireAuth><AppLayout /></RequireAuth>}>
         <Route index element={<Overview />} />
         <Route path="inventory" element={<Suspense fallback={<PageLoader />}><Inventory /></Suspense>} />

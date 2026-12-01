@@ -215,8 +215,50 @@ export interface FestivalEvent {
   stockBufferNeeded: number
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** Local midnight for a YYYY-MM-DD string (avoids the UTC shift of `new Date('2026-11-01')`). */
+export function localDay(iso: string): Date {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+
+function shiftYear(iso: string, years: number): string {
+  const [y, rest] = [Number(iso.slice(0, 4)), iso.slice(4)]
+  return `${y + years}${rest}`
+}
+
+/**
+ * The calendar repeats every year: an event that has already ended moves to its
+ * next occurrence, so nothing shows "0 days left" for a sale that finished weeks
+ * ago. Sorted by start date. Lunar festivals drift a little each year, so these
+ * dates are planning estimates.
+ */
+export function rollFestivalDates<T extends Pick<FestivalEvent, 'startDate' | 'endDate'>>(events: T[], today = new Date()): T[] {
+  const t = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  return events
+    .map((e) => {
+      let years = 0
+      while (localDay(shiftYear(e.endDate, years)) < t) years++
+      return years ? { ...e, startDate: shiftYear(e.startDate, years), endDate: shiftYear(e.endDate, years) } : e
+    })
+    .sort((a, b) => localDay(a.startDate).getTime() - localDay(b.startDate).getTime())
+}
+
+/** Whole days from today until `iso` (0 if it's today or already past). */
+export function daysUntil(iso: string, today = new Date()): number {
+  const t = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  return Math.max(0, Math.round((localDay(iso).getTime() - t.getTime()) / DAY_MS))
+}
+
 export function seedFestivalCalendar(): FestivalEvent[] {
-  const currentYear = new Date().getFullYear()
+  return rollFestivalDates(baseFestivalCalendar())
+}
+
+function baseFestivalCalendar(): FestivalEvent[] {
+  // A year back on purpose: rollFestivalDates moves each event forward to its next
+  // occurrence, which also keeps a Dec–Jan event visible while it runs in January.
+  const currentYear = new Date().getFullYear() - 1
   return [
     {
       id: 'FEST-DIWALI',

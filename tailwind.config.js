@@ -4,6 +4,12 @@ module.exports = {
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {
+      // The UI uses /8 and /12 tints (status badges, highlight panels); Tailwind 3's
+      // default scale has neither, so those classes generated no CSS at all.
+      opacity: {
+        8: "0.08",
+        12: "0.12",
+      },
       fontFamily: {
         sans: ["Inter Tight", "ui-sans-serif", "system-ui", "sans-serif"],
         heading: ["Plus Jakarta Sans", "Inter Tight", "ui-sans-serif", "system-ui", "sans-serif"],
