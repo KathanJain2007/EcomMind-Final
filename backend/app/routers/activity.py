@@ -58,11 +58,27 @@ def _iso(dt: datetime | None) -> str | None:
     return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).isoformat()
 
 
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _cell(v):
+    """Spreadsheet apps run a cell that starts with = + - or @ as a formula, so text such as a product
+    named '=HYPERLINK(...)' could act when the export is opened. Text cells get a leading apostrophe;
+    numbers (including negative amounts like "-12.00") are left alone."""
+    if not isinstance(v, str) or not v.startswith(_FORMULA_START):
+        return v
+    try:
+        float(v)
+        return v
+    except ValueError:
+        return "'" + v
+
+
 def _csv(filename: str, headers: list[str], rows: list[list]) -> StreamingResponse:
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(headers)
-    w.writerows(rows)
+    w.writerow([_cell(h) for h in headers])
+    w.writerows([_cell(c) for c in r] for r in rows)
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 

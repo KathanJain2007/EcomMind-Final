@@ -8,6 +8,7 @@ as one session. Results are cached briefly to absorb repeated keystrokes.
 """
 from __future__ import annotations
 
+import re
 import time
 from collections import OrderedDict
 
@@ -19,6 +20,7 @@ from ..errors import ApiError
 AUTOCOMPLETE_URL = "https://places.googleapis.com/v1/places:autocomplete"
 DETAILS_URL = "https://places.googleapis.com/v1/places/{place_id}"
 DETAILS_FIELDS = "id,formattedAddress,location,addressComponents,displayName"
+_PLACE_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 _CACHE_TTL = 300
 _cache: OrderedDict[str, tuple[float, object]] = OrderedDict()
@@ -106,7 +108,9 @@ def autocomplete(query: str, session_token: str | None) -> list[dict]:
 
 def details(place_id: str, session_token: str | None) -> dict:
     _check_configured()
-    if not place_id or len(place_id) > 300 or any(ch in place_id for ch in "/?#"):
+    # Google place IDs are letters, digits, "_" and "-". Anything else (e.g. "..") could steer the
+    # request, which carries our API key, to a different Google path.
+    if not place_id or len(place_id) > 300 or not _PLACE_ID.fullmatch(place_id):
         raise ApiError(422, "invalid_place_id", "Invalid place id.")
     key = f"pd:{place_id}"
     cached = _cache_get(key)

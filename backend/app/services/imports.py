@@ -23,6 +23,7 @@ import csv
 import hashlib
 import io
 import re
+import zipfile
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
@@ -136,11 +137,28 @@ def parse_csv(content: bytes) -> list[dict[str, str]]:
     return [{h: (r[i].strip() if i < len(r) else "") for i, h in enumerate(headers) if h} for r in rows[1:]]
 
 
+MAX_XLSX_UNZIPPED = 100 * 1024 * 1024
+MAX_XLSX_PARTS = 2_000
+
+
+def _check_xlsx_size(content: bytes) -> None:
+    """An .xlsx is a zip. A small upload can expand to gigabytes (a "zip bomb") and exhaust the server's
+    memory inside openpyxl, so check the sizes the zip declares before opening it."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as z:
+            parts = z.infolist()
+    except (zipfile.BadZipFile, ValueError) as e:
+        raise ApiError(422, "unreadable_file", "That Excel file couldn't be read. Save it as .xlsx and try again.") from e
+    if len(parts) > MAX_XLSX_PARTS or sum(p.file_size for p in parts) > MAX_XLSX_UNZIPPED:
+        raise ApiError(413, "file_too_large", "That Excel file expands to more data than we can import. Split it into smaller files.")
+
+
 def parse_xlsx(content: bytes) -> dict[str, list[dict[str, str]]]:
     try:
         import openpyxl
     except ImportError as e:  # pragma: no cover
         raise ApiError(500, "xlsx_unavailable", "Excel support isn't installed on the server (openpyxl).") from e
+    _check_xlsx_size(content)
     try:
         wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
     except Exception as e:  # noqa: BLE001 - any parse failure is a bad file

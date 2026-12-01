@@ -72,8 +72,11 @@ export function txnId(prefix = 'TXN'): string {
 
 export function downloadCSV(filename: string, headers: string[], rows: Array<Array<string | number>>) {
   const escape = (v: string | number) => {
-    const s = String(v)
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+    let s = String(v)
+    // Spreadsheet apps run a cell starting with = + - @ (or tab/CR) as a formula. Text like that gets
+    // a leading apostrophe; real numbers such as -12.5 are left alone.
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s) && !Number.isFinite(Number(s))) s = `'${s}`
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
   }
   const csv = [headers, ...rows].map((r) => r.map(escape).join(',')).join('\n')
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })

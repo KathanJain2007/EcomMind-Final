@@ -31,6 +31,10 @@ DEMO_NAME = "John Doe"
 CODE_MINUTES = {"verify": 10, "reset": 15}
 CODE_RESEND_SECONDS = 60
 CODE_MAX_ATTEMPTS = 5
+# Per account and purpose, per 24 hours: stops endless re-issuing (5 guesses per new code) from
+# brute-forcing a 6-digit code, and stops the resend button being used to flood someone's inbox.
+CODES_PER_DAY = 5
+WRONG_CODES_PER_DAY = 10
 
 
 class RegisterIn(BaseModel):
@@ -78,6 +82,13 @@ def _check_email(raw: str):
     return res
 
 
+def _refuse_demo_email(canonical: str) -> None:
+    """The demo Gmail is public (it's in the source). If someone claimed it first, Demo Login would
+    hand every visitor an account that person holds the password to."""
+    if canonical == validate_gmail(DEMO_EMAIL).canonical:
+        raise ApiError(409, "email_taken", "An account with this Gmail address already exists. Sign in instead.", field="email")
+
+
 def _check_new_password(password: str, confirm: str | None, *, name: str, email: str, business: str = "") -> None:
     if confirm is not None and confirm != password:
         raise ApiError(422, "password_mismatch", "The two passwords don't match.", field="confirmPassword")
@@ -120,13 +131,32 @@ def user_out(user: User, biz: Business | None) -> dict:
     }
 
 
+def _aware(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _codes_today(db: Session, user: User, purpose: str) -> list[EmailVerification]:
+    since = datetime.now(timezone.utc) - timedelta(days=1)
+    return list(db.scalars(select(EmailVerification).where(EmailVerification.user_id == user.id, EmailVerification.purpose == purpose,
+                                                           EmailVerification.created_at > since)))
+
+
+def _code_limit(db: Session, user: User, purpose: str) -> str | None:
+    """Why a new code can't be sent right now ("too_soon" or "daily_limit"), or None."""
+    today = _codes_today(db, user, purpose)
+    if len(today) >= CODES_PER_DAY:
+        return "daily_limit"
+    newest = max((_aware(c.created_at) for c in today), default=None)
+    if newest and (datetime.now(timezone.utc) - newest).total_seconds() < CODE_RESEND_SECONDS:
+        return "too_soon"
+    return None
+
+
 def _issue_code(db: Session, user: User, purpose: str) -> str | None:
-    """Store a fresh 6-digit code and return it, or None if one was sent less than a minute ago."""
-    recent = db.scalar(select(EmailVerification).where(EmailVerification.user_id == user.id, EmailVerification.purpose == purpose)
-                       .order_by(EmailVerification.id.desc()))
-    now = datetime.now(timezone.utc)
-    if recent and (now - (recent.created_at if recent.created_at.tzinfo else recent.created_at.replace(tzinfo=timezone.utc))).total_seconds() < CODE_RESEND_SECONDS:
+    """Store a fresh 6-digit code and return it, or None if the resend or daily limit says not yet."""
+    if _code_limit(db, user, purpose):
         return None
+    now = datetime.now(timezone.utc)
     code = f"{secrets.randbelow(1_000_000):06d}"
     db.add(EmailVerification(user_id=user.id, code_hash=token_hash(code), purpose=purpose,
                              expires_at=now + timedelta(minutes=CODE_MINUTES[purpose])))
@@ -142,6 +172,11 @@ def _use_code(db: Session, user: User | None, purpose: str, code: str, invalid_m
     now = datetime.now(timezone.utc)
     if not rec:
         raise ApiError(400, "no_code", "Request a code first.") if purpose == "verify" else ApiError(400, "code_invalid", invalid_message, field="code")
+    if sum(c.attempts for c in _codes_today(db, user, purpose)) >= WRONG_CODES_PER_DAY:
+        if purpose == "verify":  # signed in already, so saying why reveals nothing
+            raise ApiError(429, "too_many_codes", "Too many wrong codes today. Try again tomorrow, or sign in with Google.")
+        # Password reset is unauthenticated: answer exactly like a wrong code, so the limit can't reveal accounts.
+        raise ApiError(400, "code_invalid", invalid_message, field="code")
     expires = rec.expires_at if rec.expires_at.tzinfo else rec.expires_at.replace(tzinfo=timezone.utc)
     if expires < now or rec.attempts >= CODE_MAX_ATTEMPTS:
         raise ApiError(400, "code_expired", "This code has expired. Request a new one.", field="code")
@@ -159,6 +194,7 @@ def register(body: RegisterIn, response: Response, db: Session = Depends(get_db)
     from .business import _apply_gstin, _commit  # business.py imports this module
 
     email = _check_email(body.email)
+    _refuse_demo_email(email.canonical)
     if not body.name.strip():
         raise ApiError(422, "invalid_name", "Enter your full name.", field="name")
     if not body.business.strip():
@@ -205,9 +241,9 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     ok = verify_password(body.password, user.password_hash if user else DUMMY_HASH)
     login_guard.record(db, email.canonical, ip, success=bool(user and ok))
     if not user or not ok:
-        if user and user.google_sub:
-            raise ApiError(401, "invalid_credentials", "Incorrect email or password. If you signed up with Google, use Continue with Google.")
-        raise ApiError(401, "invalid_credentials", "Incorrect email or password.")
+        # One message for every failure: a hint shown only for Google-linked accounts would reveal they exist.
+        hint = " If you signed up with Google, use Continue with Google." if settings.google_client_id else ""
+        raise ApiError(401, "invalid_credentials", "Incorrect email or password." + hint)
     _start_session(db, response, user, body.remember)
     log.info("user login id=%s", user.id)
     return user_out(user, user.business)
@@ -225,6 +261,8 @@ def google_sign_in(body: GoogleIn, response: Response, db: Session = Depends(get
     email = validate_gmail(claims["email"])
     if not email.ok:
         raise ApiError(422, "unsupported_email_domain", "Use a Google account with a Gmail address (ending in @gmail.com).")
+    if email.canonical == validate_gmail(DEMO_EMAIL).canonical:
+        raise ApiError(403, "demo_account", "The demo account can only be opened with Demo Login.")
     sub = str(claims["sub"])
     user = db.scalar(select(User).where(User.google_sub == sub)) or db.scalar(select(User).where(User.email_canonical == email.canonical))
     created = False
@@ -233,7 +271,13 @@ def google_sign_in(body: GoogleIn, response: Response, db: Session = Depends(get
             raise ApiError(403, "demo_account", "The demo account can only be opened with Demo Login.")
         if user.google_sub and user.google_sub != sub:
             raise ApiError(409, "google_account_mismatch", "This Gmail is linked to a different Google account.")
-        # Google has verified this inbox, so linking it to the account with the same Gmail is safe.
+        if not user.google_sub and not user.email_verified:
+            # Nobody ever proved they own this inbox, so whoever registered it (maybe not this person)
+            # still knows its password. The Google sign-in is the proven owner: end that password and
+            # every existing session before handing the account over.
+            user.password_hash = hash_password(secrets.token_urlsafe(32))
+            db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+            log.info("google sign-in took over unverified account id=%s; password and sessions reset", user.id)
         user.google_sub = sub
         user.email_verified = True
     else:
@@ -276,6 +320,10 @@ def demo_login(response: Response, db: Session = Depends(get_db)):
         db.flush()
         ensure_mandate(db, biz)
         db.commit()
+    elif not user.is_demo:
+        # Someone registered the demo Gmail as a normal account; never open that for visitors.
+        log.warning("demo email belongs to a non-demo account id=%s; refusing demo login", user.id)
+        raise ApiError(503, "demo_unavailable", "The demo isn't available right now.")
     elif user.name != DEMO_NAME:
         # A demo account created under an earlier name keeps its sample data.
         user.name = DEMO_NAME
@@ -336,6 +384,9 @@ def send_code(user: User = Depends(current_user), db: Session = Depends(get_db))
     if not settings.email_provider_configured:
         raise ApiError(503, "email_provider_not_configured",
                        "Email verification isn't available yet: no email provider is configured on this server, so no code was sent.")
+    limit = _code_limit(db, user, "verify")
+    if limit == "daily_limit":
+        raise ApiError(429, "verification_rate_limited", "That's the most codes we can send today. Try again tomorrow, or sign in with Google.")
     code = _issue_code(db, user, "verify")
     if code is None:
         raise ApiError(429, "verification_rate_limited", "Wait a minute before requesting another code.")
