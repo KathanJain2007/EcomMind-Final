@@ -136,16 +136,72 @@ def test_google_sign_up_then_sign_in(client, google):
     assert r.status_code == 200 and r.json()["created"] is False and r.json()["user"]["id"] == me["user"]["id"]
 
 
-def test_google_signs_into_an_existing_password_account(client, google):
+def test_google_signs_into_an_existing_verified_password_account(client, google, mail):
     uid = register(client).json()["user"]["id"]
+    assert client.post("/api/auth/verification/confirm", json={"code": code_in(mail)}).json() == {"verified": True}
     client.post("/api/auth/logout")
     google["tok-existing-0000000000001"] = {"sub": "g-222", "email": "Seller.One+shop@gmail.com", "email_verified": True, "name": "Asha"}
     r = client.post("/api/auth/google", json={"credential": "tok-existing-0000000000001"})
     assert r.status_code == 200 and r.json()["created"] is False and r.json()["user"]["id"] == uid
     assert r.json()["user"]["emailVerified"] is True
-    # The password still works too.
+    # The owner proved the inbox before, so their password keeps working too.
     client.post("/api/auth/logout")
     assert client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": STRONG}).status_code == 200
+
+
+def test_google_takes_an_unverified_account_away_from_whoever_registered_it(client, google):
+    # Someone registers the victim's Gmail with their own password (never proving the inbox)...
+    uid = register(client).json()["user"]["id"]
+    squatter_session = client.cookies.get("ecommind_session")
+    client.cookies.clear()
+    # ...then the real owner signs in with Google.
+    google["tok-owner-00000000000000001"] = {"sub": "g-owner", "email": "seller.one@gmail.com", "email_verified": True, "name": "Asha"}
+    r = client.post("/api/auth/google", json={"credential": "tok-owner-00000000000000001"})
+    assert r.status_code == 200 and r.json()["user"]["id"] == uid
+    owner_session = client.cookies.get("ecommind_session")
+    # The squatter's password and session no longer get in; the owner's session does.
+    client.cookies.clear()
+    assert client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": STRONG}).status_code == 401
+    client.cookies.clear()
+    client.cookies.set("ecommind_session", squatter_session)
+    assert client.get("/api/auth/session").json() == {"authenticated": False}
+    client.cookies.clear()
+    client.cookies.set("ecommind_session", owner_session)
+    assert client.get("/api/auth/session").json()["authenticated"] is True
+
+
+def test_wrong_password_message_is_the_same_for_every_account(client, google):
+    register(client)
+    client.post("/api/auth/logout")
+    google["tok-linked-0000000000000001"] = {"sub": "g-333", "email": "meera.shah@gmail.com", "email_verified": True, "name": "Meera"}
+    client.post("/api/auth/google", json={"credential": "tok-linked-0000000000000001"})
+    client.post("/api/auth/logout")
+    msgs = {client.post("/api/auth/login", json={"email": e, "password": "Wrong-Pass-99x"}).json()["error"]["message"]
+            for e in ("seller.one@gmail.com", "meera.shah@gmail.com", "nobody.here@gmail.com")}
+    assert len(msgs) == 1  # password account, Google-linked account and no account all look the same
+
+
+def test_the_public_demo_gmail_cannot_be_claimed(client, google):
+    from app.routers.auth import DEMO_EMAIL
+    r = client.post("/api/auth/register", json={"name": "Squatter", "business": "Shop", "email": DEMO_EMAIL,
+                                                "password": STRONG, "category": "Electronics"})
+    assert r.status_code == 409
+    google["tok-demo-000000000000000001"] = {"sub": "g-demo", "email": DEMO_EMAIL, "email_verified": True, "name": "X"}
+    assert client.post("/api/auth/google", json={"credential": "tok-demo-000000000000000001"}).status_code == 403
+
+
+def test_demo_login_refuses_a_non_demo_account_on_the_demo_gmail(client):
+    from app import db as dbmod
+    from app.models import User
+    from app.routers.auth import DEMO_EMAIL
+    from app.security import hash_password
+    from app.validation.email import validate_gmail
+    res = validate_gmail(DEMO_EMAIL)
+    with dbmod.SessionLocal() as s:  # e.g. claimed before this fix
+        s.add(User(email=res.email, email_canonical=res.canonical, password_hash=hash_password(STRONG), name="Squatter"))
+        s.commit()
+    r = client.post("/api/auth/demo")
+    assert r.status_code == 503 and "ecommind_session" not in r.cookies
 
 
 def test_google_refusals(client, google):
@@ -258,6 +314,47 @@ def test_reset_ends_other_sessions_and_clears_lockout(client, mail):
     client.cookies.clear()
     client.cookies.set("ecommind_session", other_device)
     assert client.get("/api/auth/session").json() == {"authenticated": False}
+
+
+def test_reset_codes_are_limited_per_day(client, mail, monkeypatch):
+    from app.routers import auth as auth_router
+    monkeypatch.setattr(auth_router, "CODE_RESEND_SECONDS", 0)
+    register(client)
+    client.post("/api/auth/logout")
+    mail.clear()
+    for _ in range(10):  # 10 fresh codes requested, but only 5 a day are sent
+        assert client.post("/api/auth/password/forgot", json={"email": "seller.one@gmail.com"}).status_code == 200
+    assert len(mail) == auth_router.CODES_PER_DAY
+
+
+def test_reset_codes_cannot_be_brute_forced_by_requesting_new_ones(client, mail, monkeypatch):
+    from app.routers import auth as auth_router
+    monkeypatch.setattr(auth_router, "CODE_RESEND_SECONDS", 0)
+    register(client)
+    client.post("/api/auth/logout")
+    # Each code allows 5 tries, so an attacker keeps asking for new ones and guessing.
+    for _ in range(auth_router.WRONG_CODES_PER_DAY // auth_router.CODE_MAX_ATTEMPTS):
+        client.post("/api/auth/password/forgot", json={"email": "seller.one@gmail.com"})
+        wrong = "000000" if code_in(mail) != "000000" else "111111"
+        for _ in range(auth_router.CODE_MAX_ATTEMPTS):
+            r = client.post("/api/auth/password/reset", json={"email": "seller.one@gmail.com", "code": wrong, "password": "Monsoon-Ledger-42"})
+            assert r.status_code == 400
+    # Past the daily limit even a fresh, correct code is refused, with the same answer as a wrong one.
+    client.post("/api/auth/password/forgot", json={"email": "seller.one@gmail.com"})
+    r = client.post("/api/auth/password/reset", json={"email": "seller.one@gmail.com", "code": code_in(mail), "password": "Monsoon-Ledger-42"})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "code_invalid"
+    assert client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": STRONG}).status_code == 200
+
+
+def test_verification_resend_has_a_daily_limit(client, mail, monkeypatch):
+    from app.routers import auth as auth_router
+    monkeypatch.setattr(auth_router, "CODE_RESEND_SECONDS", 0)
+    register(client)  # sends the first code
+    for _ in range(auth_router.CODES_PER_DAY - 1):
+        assert client.post("/api/auth/verification/send").status_code == 200
+    r = client.post("/api/auth/verification/send")
+    assert r.status_code == 429 and "today" in r.json()["error"]["message"]
+    assert len(mail) == auth_router.CODES_PER_DAY
 
 
 def test_forgot_password_without_email_provider_says_so(client):

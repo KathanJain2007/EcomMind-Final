@@ -35,6 +35,11 @@ export function downloadXLSX(
   XLSX.writeFile(wb, cleanName)
 }
 
+/** Escapes text for HTML, so report data (product names, store name...) can never become markup or script. */
+function esc(value: string | number): string {
+  return String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
+}
+
 export interface PDFSummaryCard {
   label: string
   value: string | number
@@ -67,7 +72,7 @@ export function exportToPDF(
     <html lang="en">
     <head>
       <meta charset="UTF-8" />
-      <title>${title} — EcomMind Business Report</title>
+      <title>${esc(title)} — EcomMind Business Report</title>
       <style>
         @page {
           size: A4 portrait;
@@ -231,16 +236,16 @@ export function exportToPDF(
           </div>
         </div>
         <div class="meta-info">
-          <div><strong>Store:</strong> ${businessDetails?.storeName || 'UrbanNest Living'}</div>
-          ${businessDetails?.gstin ? `<div><strong>GSTIN:</strong> ${businessDetails.gstin}</div>` : ''}
-          <div><strong>Generated:</strong> ${generatedDate}</div>
+          <div><strong>Store:</strong> ${esc(businessDetails?.storeName || 'UrbanNest Living')}</div>
+          ${businessDetails?.gstin ? `<div><strong>GSTIN:</strong> ${esc(businessDetails.gstin)}</div>` : ''}
+          <div><strong>Generated:</strong> ${esc(generatedDate)}</div>
           <div><strong>Status:</strong> Verified Records</div>
         </div>
       </div>
 
       <div class="report-title-section">
-        <h2 class="report-title">${title}</h2>
-        <p class="report-subtitle">${subtitle}</p>
+        <h2 class="report-title">${esc(title)}</h2>
+        <p class="report-subtitle">${esc(subtitle)}</p>
       </div>
 
       ${
@@ -251,8 +256,8 @@ export function exportToPDF(
             .map(
               (c) => `
             <div class="summary-card">
-              <div class="summary-label">${c.label}</div>
-              <div class="summary-value">${c.value}</div>
+              <div class="summary-label">${esc(c.label)}</div>
+              <div class="summary-value">${esc(c.value)}</div>
             </div>
           `
             )
@@ -265,7 +270,7 @@ export function exportToPDF(
       <table>
         <thead>
           <tr>
-            ${headers.map((h) => `<th>${h}</th>`).join('')}
+            ${headers.map((h) => `<th>${esc(h)}</th>`).join('')}
           </tr>
         </thead>
         <tbody>
@@ -273,7 +278,7 @@ export function exportToPDF(
             .map(
               (r) => `
             <tr>
-              ${r.map((cell) => `<td>${cell !== null && cell !== undefined ? cell : '—'}</td>`).join('')}
+              ${r.map((cell) => `<td>${cell !== null && cell !== undefined ? esc(cell) : '—'}</td>`).join('')}
             </tr>
           `
             )
@@ -286,14 +291,6 @@ export function exportToPDF(
         <div>Page 1 of 1 · Confidential Business Record</div>
       </div>
 
-      <script>
-        // Auto prompt print after render
-        window.onload = function() {
-          setTimeout(function() {
-            window.print();
-          }, 400);
-        };
-      </script>
     </body>
     </html>
   `
@@ -301,4 +298,10 @@ export function exportToPDF(
   printWindow.document.open()
   printWindow.document.write(html)
   printWindow.document.close()
+  // Printed from here rather than by a <script> inside the report: the report window inherits the
+  // site's Content-Security-Policy, which blocks inline scripts.
+  window.setTimeout(() => {
+    printWindow.focus()
+    printWindow.print()
+  }, 400)
 }
