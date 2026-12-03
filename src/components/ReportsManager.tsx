@@ -336,9 +336,14 @@ export function ReportsManager() {
     toast.success('Report downloaded as CSV', { description: `${reportData.rows.length} rows exported.` })
   }
 
-  const handleExportXLSX = () => {
+  const handleExportXLSX = async () => {
     const filename = `ecommind_${category}_report_${days}d.xlsx`
-    downloadXLSX(filename, currentMeta.title.slice(0, 30), reportData.headers, reportData.rows)
+    try {
+      await downloadXLSX(filename, currentMeta.title.slice(0, 30), reportData.headers, reportData.rows)
+    } catch {
+      toast.error('Couldn’t create the Excel file', { description: 'Try again, or download the report as CSV.' })
+      return
+    }
     saveGeneratedReport({
       category,
       title: `${currentMeta.title} (${days} Days)`,

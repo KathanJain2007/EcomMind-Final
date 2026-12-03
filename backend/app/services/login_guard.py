@@ -96,12 +96,33 @@ def ensure_allowed(db: Session, email_canonical: str, ip: str) -> None:
 def record(db: Session, email_canonical: str, ip: str, success: bool) -> None:
     now = datetime.now(timezone.utc)
     db.add(LoginAttempt(email_canonical=email_canonical, ip=ip, success=success, at=now))
-    # Failures only matter inside the window; successes are kept longer to recognise the owner's networks.
+    _prune(db, now)
+    db.commit()
+
+
+def _prune(db: Session, now: datetime) -> None:
+    # Failures and rate-limit counters only matter for a day; successful sign-ins are kept longer to recognise
+    # the owner's networks. Counter keys such as "signup:attempt" never contain "@", unlike a real address.
+    day_ago = now - timedelta(days=1)
     db.execute(delete(LoginAttempt).where(or_(
-        and_(LoginAttempt.success.is_(False), LoginAttempt.at < now - timedelta(days=1)),
+        and_(LoginAttempt.success.is_(False), LoginAttempt.at < day_ago),
+        and_(~LoginAttempt.email_canonical.contains("@"), LoginAttempt.at < day_ago),
         LoginAttempt.at < now - timedelta(days=KNOWN_NETWORK_DAYS),
     )))
-    db.commit()
+
+
+def count_recent(db: Session, key: str, ip: str, within: timedelta) -> int:
+    """How many times `key` was noted for this network recently (a per-network rate limit)."""
+    since = datetime.now(timezone.utc) - within
+    return db.scalar(select(func.count()).select_from(LoginAttempt).where(
+        LoginAttempt.email_canonical == key, LoginAttempt.ip == ip, LoginAttempt.at > since)) or 0
+
+
+def note(db: Session, key: str, ip: str) -> None:
+    """Counts one use of `key` from this network. Stored as a success so it never adds to the sign-in lockouts."""
+    now = datetime.now(timezone.utc)
+    db.add(LoginAttempt(email_canonical=key, ip=ip, success=True, at=now))
+    _prune(db, now)
 
 
 def clear(db: Session, email_canonical: str) -> None:

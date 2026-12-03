@@ -1,38 +1,35 @@
-import * as XLSX from 'xlsx'
+import writeExcelFile from 'write-excel-file/browser'
 import { downloadCSV } from './format'
 
 export { downloadCSV }
 
+/** Column widths in characters: fit the header and the first 100 values, between 10 and 45. */
+export function xlsxColumnWidths(headers: string[], rows: Array<Array<string | number>>): number[] {
+  return headers.map((h, i) => {
+    let maxLen = h.length
+    for (let r = 0; r < Math.min(rows.length, 100); r++) {
+      const val = rows[r]?.[i]
+      if (val !== undefined && val !== null) maxLen = Math.max(maxLen, String(val).length)
+    }
+    return Math.min(Math.max(maxLen + 3, 10), 45)
+  })
+}
+
 /**
- * Downloads tabular data as an Excel (.xlsx) spreadsheet
+ * Downloads tabular data as an Excel (.xlsx) spreadsheet. Text is always written as text, never as a
+ * formula, so a value such as "=HYPERLINK(...)" can't run when the file is opened.
  */
-export function downloadXLSX(
+export async function downloadXLSX(
   filename: string,
   sheetName: string,
   headers: string[],
   rows: Array<Array<string | number>>
-) {
-  const wsData = [headers, ...rows]
-  const ws = XLSX.utils.aoa_to_sheet(wsData)
-
-  // Auto-fit column widths
-  const colWidths = headers.map((h, i) => {
-    let maxLen = h.length
-    for (let r = 0; r < Math.min(rows.length, 100); r++) {
-      const val = rows[r]?.[i]
-      if (val !== undefined && val !== null) {
-        maxLen = Math.max(maxLen, String(val).length)
-      }
-    }
-    return { wch: Math.min(Math.max(maxLen + 3, 10), 45) }
-  })
-  ws['!cols'] = colWidths
-
-  const wb = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(wb, ws, sheetName.replace(/[:\\/?*[\]]/g, '').slice(0, 31))
-
+): Promise<void> {
   const cleanName = filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`
-  XLSX.writeFile(wb, cleanName)
+  await writeExcelFile([headers, ...rows], {
+    sheet: sheetName.replace(/[:\\/?*[\]]/g, '').slice(0, 31) || 'Sheet1',
+    columns: xlsxColumnWidths(headers, rows).map((width) => ({ width })),
+  }).toFile(cleanName)
 }
 
 /** Escapes text for HTML, so report data (product names, store name...) can never become markup or script. */
