@@ -190,18 +190,21 @@ def test_the_public_demo_gmail_cannot_be_claimed(client, google):
     assert client.post("/api/auth/google", json={"credential": "tok-demo-000000000000000001"}).status_code == 403
 
 
-def test_demo_login_refuses_a_non_demo_account_on_the_demo_gmail(client):
+def test_demo_login_never_hands_out_an_account_on_the_demo_gmail(client):
     from app import db as dbmod
     from app.models import User
     from app.routers.auth import DEMO_EMAIL
     from app.security import hash_password
     from app.validation.email import validate_gmail
     res = validate_gmail(DEMO_EMAIL)
-    with dbmod.SessionLocal() as s:  # e.g. claimed before this fix
-        s.add(User(email=res.email, email_canonical=res.canonical, password_hash=hash_password(STRONG), name="Squatter"))
+    with dbmod.SessionLocal() as s:  # e.g. claimed before the demo Gmail was blocked
+        squatter = User(email=res.email, email_canonical=res.canonical, password_hash=hash_password(STRONG), name="Squatter")
+        s.add(squatter)
         s.commit()
+        squatter_id = squatter.id
     r = client.post("/api/auth/demo")
-    assert r.status_code == 503 and "ecommind_session" not in r.cookies
+    assert r.status_code == 200
+    assert r.json()["user"]["id"] != squatter_id and r.json()["user"]["isDemo"] is True
 
 
 def test_google_refusals(client, google):
