@@ -108,20 +108,63 @@ def test_demo_login(client):
     assert r.json()["user"]["isDemo"] is True
 
 
-def test_demo_login_renames_an_existing_demo_account_and_keeps_its_data(client):
-    client.post("/api/auth/demo")
-    products = client.get("/api/products").json()
-    assert products
-    from app import db as dbmod
-    from app.models import User
-    with dbmod.SessionLocal() as s:
-        s.query(User).filter(User.is_demo).one().name = "Aarav Sharma"
-        s.commit()
+def _demo_business_id(client) -> int:
+    r = client.post("/api/auth/demo")
+    assert r.status_code == 200, r.text
+    return r.json()["business"]["id"]
+
+
+def test_each_demo_login_gets_a_private_copy(client):
+    first = _demo_business_id(client)
+    assert client.patch("/api/business/profile", json={"name": "Defaced Store"}).status_code == 200
     client.post("/api/auth/logout")
 
+    second = _demo_business_id(client)  # the next visitor
+    assert second != first
+    assert client.get("/api/business/profile").json()["name"] == "UrbanNest Living"
+    assert len(client.get("/api/products").json()["products"]) == 5
+
+
+def test_demo_login_again_keeps_the_open_copy(client):
+    first = _demo_business_id(client)
+    client.patch("/api/business/profile", json={"name": "My Test Shop"})
+    assert _demo_business_id(client) == first
+    assert client.get("/api/business/profile").json()["name"] == "My Test Shop"
+
+
+def test_expired_demo_copies_are_deleted(client):
+    from datetime import datetime, timedelta, timezone
+    from app import db as dbmod
+    from app.models import Business, Product, SalesDaily, User
+    from app.seed import purge_expired_demos
+
+    old = _demo_business_id(client)
+    client.post("/api/auth/logout")
+    register(client)  # a real seller, who must never be purged
+    client.post("/api/demo/load")
+    client.post("/api/auth/logout")
+    with dbmod.SessionLocal() as s:
+        for u in s.query(User).all():
+            u.created_at = datetime.now(timezone.utc) - timedelta(hours=25)
+        s.commit()
+
+    _demo_business_id(client)  # opening a new copy clears out expired ones
+    with dbmod.SessionLocal() as s:
+        assert s.get(Business, old) is None
+        assert s.query(Product).filter(Product.business_id == old).count() == 0
+        assert s.query(SalesDaily).filter(SalesDaily.business_id == old).count() == 0
+        assert s.query(User).filter(User.is_demo.is_(False)).count() == 1
+        assert purge_expired_demos(s) == 0
+
+
+def test_demo_copies_per_network_are_limited(client, monkeypatch):
+    from app.routers import auth
+    monkeypatch.setattr(auth, "DEMO_STARTS_PER_HOUR", 2)
+    for _ in range(2):
+        _demo_business_id(client)
+        client.post("/api/auth/logout")
     r = client.post("/api/auth/demo")
-    assert r.json()["user"]["name"] == "John Doe"
-    assert client.get("/api/products").json() == products
+    assert r.status_code == 429 and r.json()["error"]["code"] == "too_many_demos"
 
 
 def test_session_endpoint(client):
@@ -152,3 +195,30 @@ def test_register_with_bad_gstin_creates_nothing(client):
     r = client.post("/api/auth/register", json={**body, "gstin": "27ABCDE1234F1Z5"})
     assert r.status_code == 422 and r.json()["error"]["code"] == "gstin_checksum"
     assert client.post("/api/auth/register", json=body).status_code == 201  # the email wasn't used up
+
+
+def test_demo_workspace_has_sample_deals(client):
+    client.post("/api/auth/demo")
+    negs = client.get("/api/negotiations").json()
+    negs = negs.get("negotiations", negs) if isinstance(negs, dict) else negs
+    assert sorted(n["status"] for n in negs) == ["agreed", "agreed", "agreed", "offer_received"]
+
+    s = client.get("/api/escrows/summary").json()
+    assert s["byStatus"]["released"]["count"] == 1
+    assert s["byStatus"]["dispatched"]["count"] == 1
+    assert s["byStatus"]["locked"]["count"] == 1
+    assert s["held"] == (150 * 182 + 50 * 590) * 100
+
+    w = client.get("/api/wallet").json()
+    assert w["balance"] >= 0
+    # The samples are dated in the past, so they leave today's mandate budget alone.
+    assert client.get("/api/mandate").json()["today"]["consumed"] < 1_000_00
+    # Delivery of the released deal reached stock.
+    stock = {p["sku"]: p["stock"] for p in client.get("/api/products").json()["products"]}
+    assert stock["BOT-004"] == 75 + 100
+
+
+def test_reload_demo_in_a_demo_workspace_keeps_the_deals(client):
+    client.post("/api/auth/demo")
+    assert client.post("/api/demo/load").status_code == 200
+    assert client.get("/api/escrows/summary").json()["total"] == 3

@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .models import (
-    RFQ, ActivityEvent, AgentCall, Approval, ImportBatch, Business, CompetitorPrice, Escrow, LogisticsQuote, Mandate, Negotiation,
+    RFQ, ActivityEvent, AgentCall, AgentRun, Approval, AuthSession, EmailVerification, ImportBatch, Business, CompetitorPrice, Escrow, LogisticsQuote, Mandate, Negotiation,
     MarketplaceListing, MarketplaceOrder, NegotiationMessage, PriceChange, Product, ReturnStat, SalesDaily, ServiceAgent, StockMovement, Supplier, SupplierQuote, User,
     WalletTxn,
 )
@@ -149,9 +149,8 @@ def _today_at(h: int, m: int) -> datetime:
     return t.astimezone(timezone.utc)
 
 
-def load_demo_business(db: Session, business: Business, user: User) -> None:
-    """Replace this seller's store contents with the UrbanNest Living demo."""
-    bid = business.id
+def clear_store(db: Session, bid: int) -> None:
+    """Delete everything in one seller's store except the business row and its mandate."""
     # Deals, escrows and stock history belong to the products being replaced,
     # and escrow balances only make sense next to the ledger that funded them.
     neg_ids = select(Negotiation.id).where(Negotiation.business_id == bid)
@@ -161,6 +160,15 @@ def load_demo_business(db: Session, business: Business, user: User) -> None:
         db.execute(delete(model).where(model.business_id == bid))
     for model in (SupplierQuote, LogisticsQuote, Supplier):  # the seller's own imported network data
         db.execute(delete(model).where(model.business_id == bid))
+
+
+def load_demo_business(db: Session, business: Business, user: User, with_deals: bool = False) -> None:
+    """Replace this seller's store contents with the UrbanNest Living demo.
+
+    ``with_deals`` also adds sample supplier negotiations and escrow deals. Only Demo Login
+    workspaces get them: a real seller's wallet should never show money locked for a made-up deal."""
+    bid = business.id
+    clear_store(db, bid)
 
     for p in DEMO_PRODUCTS:
         db.add(Product(business_id=bid, sku=p["sku"], name=p["name"], category=p["category"], price=rupees(p["price"]),
@@ -235,9 +243,87 @@ def load_demo_business(db: Session, business: Business, user: User) -> None:
                              amount=rupees(amount) if amount is not None else None, status=status, detail=detail))
 
     ensure_mandate(db, business)
+    if with_deals:
+        _seed_demo_deals(db, business, user)
     business.demo_loaded = True
     business.agent_status = "active"
     db.commit()
+
+
+# (sku, supplier, quantity, target price ₹, started this long ago, how far the deal got)
+DEMO_DEALS = [
+    ("BOT-004", "SUP-B", 100, 290, timedelta(days=6), "released"),
+    ("EAR-001", "SUP-B", 150, 182, timedelta(days=2), "dispatched"),
+    ("LED-005", "SUP-B", 50, 590, timedelta(hours=20), "locked"),
+    ("YOG-002", "SUP-C", 100, 370, timedelta(hours=3), "offer"),
+]
+
+
+def _seed_demo_deals(db: Session, business: Business, user: User) -> None:
+    """Run sample deals through the real negotiation and escrow code, then date them in the past.
+
+    Using the services keeps the ledger, escrow states, stock movements and activity log consistent
+    with each other. Each deal is moved into the past before the next one locks money, so the
+    samples never use up today's mandate budget."""
+    from .errors import ApiError
+    from .services import escrow as escrow_svc, negotiation as neg_svc
+
+    bid = business.id
+    db.add(WalletTxn(id=new_id("TXN"), business_id=bid, time=_today_at(8, 30) - timedelta(days=7), counterparty="Wallet top-up (simulated)",
+                     kind="topup", amount=rupees(100000), status="Completed", signature=sign("topup-deals", bid, 100000),
+                     memo="Restock fund · demo funds"))
+    db.flush()
+    now = datetime.now(timezone.utc)
+    for sku, supplier_id, qty, target, ago, outcome in DEMO_DEALS:
+        try:
+            rfq, neg, _ = neg_svc.create_rfq(db, bid, user.id, supplier_id=supplier_id, sku=sku, quantity=qty,
+                                             target_unit_price=rupees(target), delivery_location=business.location_text or "Jaipur",
+                                             delivery_days=7, idempotency_key=f"demo-deal-{sku}")
+            esc = None
+            if outcome != "offer":
+                esc = neg_svc.accept_offer(db, neg, user.id)
+                if outcome in ("dispatched", "released"):
+                    escrow_svc.dispatch(db, esc, "BlueDart Surface Express", f"BD{bid:04d}{sku.replace('-', '')}")
+                if outcome == "released":
+                    escrow_svc.confirm_delivery(db, esc)
+                    escrow_svc.release(db, esc)
+            db.flush()
+        except ApiError:
+            continue  # e.g. the seller paused all agents before reloading the demo; the rest of the demo still loads
+        _backdate_deal(db, rfq, neg, esc, now - ago)
+
+
+def _backdate_deal(db: Session, rfq: RFQ, neg: Negotiation, esc: Escrow | None, start: datetime) -> None:
+    step = timedelta(minutes=6)
+    messages = db.scalars(select(NegotiationMessage).where(NegotiationMessage.negotiation_id == neg.id)
+                          .order_by(NegotiationMessage.id)).all()
+    for i, m in enumerate(messages):
+        m.created_at = start + i * step
+    agreed = start + max(0, len(messages) - 1) * step
+    rfq.created_at = neg.created_at = start
+    neg.updated_at = agreed
+    milestones = [start, agreed]
+    if esc is not None:
+        esc.created_at = esc.locked_at = agreed
+        milestones.append(agreed)
+        if esc.dispatched_at:
+            esc.dispatched_at = start + timedelta(days=1)
+            milestones.append(esc.dispatched_at)
+        if esc.delivered_at:
+            esc.delivered_at = start + timedelta(days=3)
+            milestones.append(esc.delivered_at)
+            for mv in db.scalars(select(StockMovement).where(StockMovement.ref == esc.id)).all():
+                mv.created_at = esc.delivered_at
+        if esc.released_at:
+            esc.released_at = esc.delivered_at + timedelta(minutes=10)
+            milestones.append(esc.released_at)
+        for t in db.scalars(select(WalletTxn).where(WalletTxn.ref == esc.id)).all():
+            t.time = esc.released_at if t.kind == "escrow_release" else esc.locked_at
+    refs = [neg.id] + ([esc.id] if esc is not None else [])
+    events = db.scalars(select(ActivityEvent).where(ActivityEvent.ref.in_(refs)).order_by(ActivityEvent.id)).all()
+    for i, ev in enumerate(events):
+        ev.time = milestones[min(i, len(milestones) - 1)]
+    db.flush()
 
 
 def _demo_day_units(sku: str, avg: float, day: date) -> tuple[int, int]:
@@ -287,3 +373,33 @@ def refresh_demo_sales(db: Session, business: Business) -> int:
 
 def demo_user_exists(db: Session, canonical: str) -> User | None:
     return db.scalar(select(User).where(User.email_canonical == canonical))
+
+
+# Each Demo Login gets its own copy of the sample business, so visitors never see
+# each other's changes. Copies are deleted this long after they were made.
+DEMO_LIFETIME = timedelta(hours=24)
+
+
+def delete_demo_account(db: Session, user: User) -> None:
+    """Remove a demo user with their business and sessions. Does not commit."""
+    if not user.is_demo:
+        raise ValueError("refusing to delete a real account")
+    for biz_id in db.scalars(select(Business.id).where(Business.owner_id == user.id)).all():
+        clear_store(db, biz_id)
+        db.execute(delete(Mandate).where(Mandate.business_id == biz_id))
+        db.execute(delete(AgentRun).where(AgentRun.business_id == biz_id))
+        db.execute(delete(Business).where(Business.id == biz_id))
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    db.execute(delete(EmailVerification).where(EmailVerification.user_id == user.id))
+    db.execute(delete(User).where(User.id == user.id))
+
+
+def purge_expired_demos(db: Session, now: datetime | None = None) -> int:
+    """Delete demo copies older than DEMO_LIFETIME; returns how many were removed."""
+    cutoff = (now or datetime.now(timezone.utc)) - DEMO_LIFETIME
+    expired = db.scalars(select(User).where(User.is_demo.is_(True), User.created_at < cutoff)).all()
+    for user in expired:
+        delete_demo_account(db, user)
+    if expired:
+        db.commit()
+    return len(expired)

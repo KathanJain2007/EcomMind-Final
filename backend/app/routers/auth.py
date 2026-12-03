@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -15,9 +15,9 @@ from ..config import settings
 from ..db import get_db
 from ..deps import SESSION_COOKIE, current_user
 from ..errors import ApiError
-from ..models import AuthSession, Business, EmailVerification, User
+from ..models import AuthSession, Business, EmailVerification, LoginAttempt, User
 from ..security import DUMMY_HASH, hash_password, new_token, token_hash, verify_password
-from ..seed import ensure_mandate, load_demo_business, refresh_demo_sales
+from ..seed import ensure_mandate, load_demo_business, purge_expired_demos, refresh_demo_sales
 from ..services import email_sender, google_auth, login_guard
 from ..validation.email import validate_gmail
 from ..validation.gstin import mask
@@ -28,6 +28,9 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 DEMO_EMAIL = "ecommind.demo.seller@gmail.com"
 DEMO_NAME = "John Doe"
+# Demo workspaces one network (IP) may open per hour; each one is a full copy of the sample data.
+DEMO_STARTS_PER_HOUR = 10
+DEMO_START_KEY = "demo:start"
 CODE_MINUTES = {"verify": 10, "reset": 15}
 CODE_RESEND_SECONDS = 60
 CODE_MAX_ATTEMPTS = 5
@@ -83,8 +86,8 @@ def _check_email(raw: str):
 
 
 def _refuse_demo_email(canonical: str) -> None:
-    """The demo Gmail is public (it's in the source). If someone claimed it first, Demo Login would
-    hand every visitor an account that person holds the password to."""
+    """The demo Gmail is public (it's in the source and shown in every demo workspace), so no real
+    account may use it: a squatter's account would look like the official demo."""
     if canonical == validate_gmail(DEMO_EMAIL).canonical:
         raise ApiError(409, "email_taken", "An account with this Gmail address already exists. Sign in instead.", field="email")
 
@@ -304,36 +307,47 @@ def google_sign_in(body: GoogleIn, response: Response, db: Session = Depends(get
 
 
 @router.post("/demo")
-def demo_login(response: Response, db: Session = Depends(get_db)):
-    res = validate_gmail(DEMO_EMAIL)
-    user = db.scalar(select(User).where(User.email_canonical == res.canonical))
-    if not user:
-        # Random, never-disclosed password: the demo account is reachable only through this button.
-        user = User(email=res.email, email_canonical=res.canonical, password_hash=hash_password(secrets.token_urlsafe(24)),
-                    name=DEMO_NAME, is_demo=True)
-        db.add(user)
-        db.flush()
-        biz = Business(owner_id=user.id, name="UrbanNest Living", category="Home & Kitchen", channel="Amazon",
-                       onboarded=True, location_text="Jaipur, Rajasthan, India", location_city="Jaipur",
-                       location_state="Rajasthan", location_country="India")
-        db.add(biz)
-        db.flush()
-        ensure_mandate(db, biz)
-        db.commit()
-    elif not user.is_demo:
-        # Someone registered the demo Gmail as a normal account; never open that for visitors.
-        log.warning("demo email belongs to a non-demo account id=%s; refusing demo login", user.id)
-        raise ApiError(503, "demo_unavailable", "The demo isn't available right now.")
-    elif user.name != DEMO_NAME:
-        # A demo account created under an earlier name keeps its sample data.
-        user.name = DEMO_NAME
-        db.commit()
-    biz = user.business or db.scalar(select(Business).where(Business.owner_id == user.id))
-    if not biz.demo_loaded:
-        load_demo_business(db, biz, user)
-    else:
-        refresh_demo_sales(db, biz)
-    _start_session(db, response, user)
+def demo_login(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Open a private copy of the UrbanNest Living sample business.
+
+    Every visitor gets their own copy, so nothing one visitor changes reaches another.
+    Pressing Demo Login again in the same browser keeps the copy already open; copies
+    are deleted DEMO_LIFETIME after they were made."""
+    try:
+        current = current_user(request, db)
+    except ApiError:
+        current = None
+    if current is not None and current.is_demo:
+        biz = db.scalar(select(Business).where(Business.owner_id == current.id))
+        if biz is not None:
+            refresh_demo_sales(db, biz)
+            return user_out(current, biz)
+
+    purge_expired_demos(db)
+    ip = login_guard.client_ip(request)
+    now = datetime.now(timezone.utc)
+    started = db.scalar(select(func.count()).select_from(LoginAttempt).where(
+        LoginAttempt.email_canonical == DEMO_START_KEY, LoginAttempt.ip == ip, LoginAttempt.at > now - timedelta(hours=1)))
+    if started >= DEMO_STARTS_PER_HOUR:
+        raise ApiError(429, "too_many_demos", "Too many demo workspaces were opened from this network. Try again in an hour.",
+                       headers={"Retry-After": "3600"})
+    db.add(LoginAttempt(email_canonical=DEMO_START_KEY, ip=ip, success=True, at=now))
+
+    # The canonical key is not an email address, so no sign-in, sign-up or reset can ever reach this account.
+    user = User(email=DEMO_EMAIL, email_canonical=f"demo:{secrets.token_hex(16)}", password_hash=hash_password(secrets.token_urlsafe(24)),
+                name=DEMO_NAME, is_demo=True)
+    db.add(user)
+    db.flush()
+    biz = Business(owner_id=user.id, name="UrbanNest Living", category="Home & Kitchen", channel="Amazon",
+                   onboarded=True, location_text="Jaipur, Rajasthan, India", location_city="Jaipur",
+                   location_state="Rajasthan", location_country="India")
+    db.add(biz)
+    db.flush()
+    ensure_mandate(db, biz)
+    db.commit()
+    load_demo_business(db, biz, user, with_deals=True)
+    # Session cookie only (no "remember me"): the copy itself is deleted within a day.
+    _start_session(db, response, user, remember=False)
     return user_out(user, biz)
 
 
