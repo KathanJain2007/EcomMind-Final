@@ -14,6 +14,7 @@ from ..db import get_db
 from ..deps import current_business
 from ..errors import ApiError
 from ..models import AgentRun, Business
+from ..seed import purge_expired_demos
 from ..services import agent_runner
 
 router = APIRouter(prefix="/api", tags=["agent"])
@@ -50,4 +51,6 @@ def cron_agent_runs(request: Request):
     sent = request.headers.get("authorization", "")
     if not hmac.compare_digest(sent.encode(), f"Bearer {settings.cron_secret}".encode()):
         raise ApiError(401, "unauthorized", "Invalid cron secret.")
-    return agent_runner.run_scheduled(dbmod.SessionLocal)
+    with dbmod.SessionLocal() as db:
+        demos_removed = purge_expired_demos(db)
+    return {**agent_runner.run_scheduled(dbmod.SessionLocal), "demosRemoved": demos_removed}

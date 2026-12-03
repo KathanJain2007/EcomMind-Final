@@ -23,8 +23,7 @@ def test_demo_login_carries_sales_up_to_today(client):
     _drop_recent_sales(bid, 21)
     assert client.get("/api/analytics/summary", params={"days": 7}).json()["revenue"] == 0
 
-    client.post("/api/auth/logout")
-    assert client.post("/api/auth/demo").status_code == 200
+    assert client.post("/api/auth/demo").status_code == 200  # same browser: the open copy is refreshed
     s7 = client.get("/api/analytics/summary", params={"days": 7}).json()
     assert s7["revenue"] > 0 and s7["orders"] > 0
     f = client.get("/api/analytics/forecast/EAR-001").json()

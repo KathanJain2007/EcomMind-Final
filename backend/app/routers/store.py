@@ -117,7 +117,7 @@ def edit_product(sku: str, body: ProductPatch, biz: Business = Depends(current_b
 
 @router.post("/demo/load")
 def demo_load(user: User = Depends(current_user), biz: Business = Depends(current_business), db: Session = Depends(get_db)):
-    load_demo_business(db, biz, user)
+    load_demo_business(db, biz, user, with_deals=user.is_demo)
     return {"loaded": True}
 
 
