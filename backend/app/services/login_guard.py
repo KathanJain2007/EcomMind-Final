@@ -1,14 +1,23 @@
-"""Locks out password guessing.
+"""Locks out password guessing without letting a stranger lock out the owner.
 
-Every password sign-in is recorded. After LOGIN_MAX_FAILURES wrong passwords
-for one Gmail address within the window, that address can't sign in with a
-password until the oldest failure ages out, even with the right password, so
-guessing gains nothing. A looser per-IP limit stops one machine trying many
-addresses. The records live in the database because serverless functions keep
-nothing in memory between requests.
+Every password sign-in is recorded. Three limits apply, all inside a sliding
+window (settings.login_window_minutes):
 
-Unknown and real addresses are counted the same way, so the lockout doesn't
-reveal which Gmail addresses have accounts.
+1. One address from one network (IP): after LOGIN_MAX_FAILURES wrong passwords,
+   that network can't try that address again until the oldest failure ages
+   out, even with the right password, so guessing gains nothing. Someone
+   guessing from their own connection only locks themselves out.
+2. One network, any addresses: a looser limit stops one machine trying many
+   accounts.
+3. One address, all networks: a much higher limit catches guessing spread over
+   many machines. It does not apply on a network where the account has signed in
+   successfully in the last KNOWN_NETWORK_DAYS days, so the owner's usual
+   connection keeps working while it is under attack. Google sign-in and
+   password reset stay open either way.
+
+The records live in the database because serverless functions keep nothing in
+memory between requests. Unknown and real addresses are counted the same way,
+so the lockout doesn't reveal which Gmail addresses have accounts.
 """
 from __future__ import annotations
 
@@ -17,12 +26,17 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Request
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..errors import ApiError
 from ..models import LoginAttempt
+
+# A successful sign-in from a network is remembered this long, so that network is trusted under limit 3.
+KNOWN_NETWORK_DAYS = 30
+# Marks a password reset: it proves inbox access, so every earlier failure for the address stops counting.
+RESET_IP = "reset"
 
 
 def client_ip(request: Request) -> str:
@@ -38,12 +52,9 @@ def _aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _blocked_for(db: Session, column, value: str, limit: int, since: datetime, reset_on_success: bool) -> float:
-    """Seconds until a new attempt is allowed, or 0. For an address, only failures after its last success count;
-    for an IP every failure counts, so signing in to one's own account can't reset it."""
-    last_ok = db.scalar(select(func.max(LoginAttempt.at)).where(column == value, LoginAttempt.success.is_(True))) if reset_on_success else None
-    start = max(since, _aware(last_ok)) if last_ok else since
-    fails = db.scalars(select(LoginAttempt.at).where(column == value, LoginAttempt.success.is_(False), LoginAttempt.at > start)
+def _wait_seconds(db: Session, where, limit: int, since: datetime) -> float:
+    """Seconds until the limit frees up, given failures matching `where` after `since`, or 0."""
+    fails = db.scalars(select(LoginAttempt.at).where(where, LoginAttempt.success.is_(False), LoginAttempt.at > since)
                        .order_by(LoginAttempt.at.desc()).limit(limit)).all()
     if len(fails) < limit:
         return 0
@@ -51,10 +62,30 @@ def _blocked_for(db: Session, column, value: str, limit: int, since: datetime, r
     return max(0.0, (unlock - datetime.now(timezone.utc)).total_seconds())
 
 
+def _last_success(db: Session, where) -> datetime | None:
+    last = db.scalar(select(func.max(LoginAttempt.at)).where(where, LoginAttempt.success.is_(True)))
+    return _aware(last) if last else None
+
+
 def ensure_allowed(db: Session, email_canonical: str, ip: str) -> None:
-    since = datetime.now(timezone.utc) - timedelta(minutes=settings.login_window_minutes)
-    wait = max(_blocked_for(db, LoginAttempt.email_canonical, email_canonical, settings.login_max_failures, since, True),
-               _blocked_for(db, LoginAttempt.ip, ip, settings.login_max_failures_per_ip, since, False))
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(minutes=settings.login_window_minutes)
+    for_email = LoginAttempt.email_canonical == email_canonical
+    reset = _last_success(db, and_(for_email, LoginAttempt.ip == RESET_IP))
+
+    def after(*moments: datetime | None) -> datetime:
+        return max([since, *[m for m in moments if m]])
+
+    # 1. This address from this network. A success here (or a reset) starts the count again.
+    pair = and_(for_email, LoginAttempt.ip == ip)
+    wait = _wait_seconds(db, pair, settings.login_max_failures, after(_last_success(db, pair), reset))
+    # 2. This network, any address. Every failure counts, so signing in to one's own account can't reset it.
+    wait = max(wait, _wait_seconds(db, LoginAttempt.ip == ip, settings.login_max_failures_per_ip, since))
+    # 3. This address, all networks, except on a network the owner has signed in from recently.
+    known = _last_success(db, pair)
+    if not (known and known > now - timedelta(days=KNOWN_NETWORK_DAYS)):
+        last_ok = _last_success(db, for_email)
+        wait = max(wait, _wait_seconds(db, for_email, settings.login_max_failures_per_account, after(last_ok)))
     if wait > 0:
         minutes = max(1, math.ceil(wait / 60))
         raise ApiError(429, "too_many_attempts",
@@ -65,10 +96,14 @@ def ensure_allowed(db: Session, email_canonical: str, ip: str) -> None:
 def record(db: Session, email_canonical: str, ip: str, success: bool) -> None:
     now = datetime.now(timezone.utc)
     db.add(LoginAttempt(email_canonical=email_canonical, ip=ip, success=success, at=now))
-    db.execute(delete(LoginAttempt).where(LoginAttempt.at < now - timedelta(days=1)))
+    # Failures only matter inside the window; successes are kept longer to recognise the owner's networks.
+    db.execute(delete(LoginAttempt).where(or_(
+        and_(LoginAttempt.success.is_(False), LoginAttempt.at < now - timedelta(days=1)),
+        LoginAttempt.at < now - timedelta(days=KNOWN_NETWORK_DAYS),
+    )))
     db.commit()
 
 
 def clear(db: Session, email_canonical: str) -> None:
     """A password reset proves inbox access, so earlier failures stop counting."""
-    db.add(LoginAttempt(email_canonical=email_canonical, ip="reset", success=True, at=datetime.now(timezone.utc)))
+    db.add(LoginAttempt(email_canonical=email_canonical, ip=RESET_IP, success=True, at=datetime.now(timezone.utc)))

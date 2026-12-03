@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from sqlalchemy import inspect, text
+from sqlalchemy import BigInteger, inspect, text
 from sqlalchemy.engine import Connection, Engine
 
 from . import models  # noqa: F401  (registers tables)
@@ -112,6 +112,22 @@ def _m9_auth_security(conn: Connection) -> None:
     )
 
 
+def _m10_bigint_money(conn: Connection) -> None:
+    # Money is paise, so a 32-bit INTEGER tops out at about ₹2.1 crore: a mandate budget, a big order or a
+    # year's revenue can exceed it. Every column the models declare as BigInteger is widened in place.
+    # SQLite's INTEGER is already 64-bit, so only Postgres needs this.
+    if conn.dialect.name != "postgresql":
+        return
+    insp = inspect(conn)
+    for table in Base.metadata.sorted_tables:
+        wide = {c.name for c in table.columns if isinstance(c.type, BigInteger)}
+        narrow = [c["name"] for c in insp.get_columns(table.name)
+                  if c["name"] in wide and not isinstance(c["type"], BigInteger)]
+        if narrow:
+            changes = ", ".join(f'ALTER COLUMN "{name}" TYPE BIGINT' for name in narrow)
+            conn.exec_driver_sql(f'ALTER TABLE "{table.name}" {changes}')
+
+
 # From this version on, migrations also run on Postgres: the live database
 # already exists there, so create_all alone can't add columns to it.
 ALL_DIALECTS_FROM = 9
@@ -126,6 +142,7 @@ MIGRATIONS: list[tuple[int, Callable[[Connection], None]]] = [
     (7, _m7_approvals),
     (8, _m8_imports),
     (9, _m9_auth_security),
+    (10, _m10_bigint_money),
 ]
 
 
