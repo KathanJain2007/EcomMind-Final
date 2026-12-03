@@ -13,9 +13,11 @@ const productionHeaders = Object.fromEntries(
 )
 
 // https://vite.dev/config/
-export default defineConfig({
+// The inspector stamps code-path="src/..." on every element; it's for local debugging only,
+// so production builds leave it out.
+export default defineConfig(({ command }) => ({
   base: './',
-  plugins: [inspectAttr(), react()],
+  plugins: [command === 'serve' && inspectAttr(), react()],
   server: {
     port: 3000,
     host: true,
@@ -33,9 +35,21 @@ export default defineConfig({
       '/api': { target: process.env.VITE_API_TARGET ?? 'http://127.0.0.1:8000', changeOrigin: true },
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // Libraries change far less often than the app, so browsers keep them cached between deploys.
+        manualChunks: (id) => {
+          if (/node_modules\/(react|react-dom|react-router|scheduler)\//.test(id)) return 'react-vendor'
+          if (/node_modules\/(framer-motion|motion-dom|motion-utils)\//.test(id)) return 'motion-vendor'
+          return undefined
+        },
+      },
+    },
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
     },
   },
-});
+}));

@@ -8,7 +8,7 @@ import { emailError } from '@/lib/validation/email'
 import { passwordError } from '@/lib/validation/password'
 import { AuthModeSwitch } from './AuthShell'
 import type { DemoRouteState } from '@/pages/landing/authCta'
-import { GoogleButton, OrDivider } from '@/components/auth/GoogleButton'
+import { GoogleSignIn, OrDivider } from '@/components/auth/GoogleButton'
 import { PasswordInput, PasswordStrength } from '@/components/auth/PasswordFields'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -100,10 +100,7 @@ export default function Login() {
       <h2 className="text-2xl font-bold tracking-tight">Welcome back</h2>
       <p className="mt-1 text-sm text-muted-foreground">Sign in to your autonomous commerce workspace.</p>
 
-      <div className="mt-6">
-        <GoogleButton mode="signin" remember={remember} onError={(msg) => setErrors({ form: msg })} />
-      </div>
-      <OrDivider />
+      <GoogleSignIn className="mt-6" mode="signin" remember={remember} onError={(msg) => setErrors({ form: msg })} />
 
       <form onSubmit={submit} className="space-y-4" noValidate>
         <div className="space-y-1.5">

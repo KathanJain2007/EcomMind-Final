@@ -40,24 +40,50 @@ function loadGis(): Promise<GoogleIdApi> {
   return gisLoading
 }
 
-let configRequest: Promise<{ enabled: boolean; clientId: string | null }> | null = null
+type GoogleConfig = { enabled: boolean; clientId: string | null }
+let configRequest: Promise<GoogleConfig> | null = null
 
-export function GoogleButton({ mode, remember = true, onError }: { mode: 'signin' | 'signup'; remember?: boolean; onError?: (msg: string) => void }) {
+/** The server's Google sign-in settings, fetched once per page load; null while loading. */
+function useGoogleConfig() {
+  const [config, setConfig] = useState<GoogleConfig | null>(null)
+  useEffect(() => {
+    let alive = true
+    configRequest ??= api<GoogleConfig>('/api/auth/google/config')
+      .catch(() => { configRequest = null; return { enabled: false, clientId: null } })
+    configRequest.then((c) => { if (alive) setConfig(c) })
+    return () => { alive = false }
+  }, [])
+  return config
+}
+
+type GoogleButtonProps = { mode: 'signin' | 'signup'; remember?: boolean; onError?: (msg: string) => void }
+
+/** The Google button followed by the "or" line, or nothing at all when Google sign-in is off. */
+export function GoogleSignIn(props: GoogleButtonProps & { className?: string }) {
+  const config = useGoogleConfig()
+  const { className, ...button } = props
+  // Keep the spacing above the email form, without a lone "or" line.
+  if (config && !config.enabled && !import.meta.env.DEV) return <div className={className} aria-hidden />
+  return (
+    <>
+      <div className={className}>
+        <GoogleButton {...button} />
+      </div>
+      <OrDivider />
+    </>
+  )
+}
+
+function GoogleButton({ mode, remember = true, onError }: GoogleButtonProps) {
   const { googleLogin } = useApp()
   const navigate = useNavigate()
   const holder = useRef<HTMLDivElement>(null)
-  const [config, setConfig] = useState<{ enabled: boolean; clientId: string | null } | null>(null)
+  const config = useGoogleConfig()
   const [loadError, setLoadError] = useState(false)
   const [busy, setBusy] = useState(false)
   // The Google callback is registered once; keep it reading the latest props.
   const latest = useRef({ remember, onError })
   latest.current = { remember, onError }
-
-  useEffect(() => {
-    configRequest ??= api<{ enabled: boolean; clientId: string | null }>('/api/auth/google/config')
-      .catch(() => { configRequest = null; return { enabled: false, clientId: null } })
-    configRequest.then(setConfig)
-  }, [])
 
   useEffect(() => {
     if (!config?.enabled || !config.clientId) return

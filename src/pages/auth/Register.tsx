@@ -5,7 +5,7 @@ import { useApp } from '@/store/AppContext'
 import { ApiError } from '@/lib/api'
 import { emailError } from '@/lib/validation/email'
 import { passwordError } from '@/lib/validation/password'
-import { GoogleButton, OrDivider } from '@/components/auth/GoogleButton'
+import { GoogleSignIn } from '@/components/auth/GoogleButton'
 import { PasswordInput, PasswordStrength } from '@/components/auth/PasswordFields'
 import { getExpectedCheckDigit, gstinLiveError, normalizeGstin, SAMPLE_GSTINS, validateGstin } from '@/lib/validation/gstin'
 import { EMPTY_PLACE, locationProblem, type PlaceValue } from '@/lib/place'
@@ -97,10 +97,7 @@ export default function Register() {
       <h2 className="text-2xl font-bold tracking-tight">Create your account</h2>
       <p className="mt-1 text-sm text-muted-foreground">Set up your autonomous selling workspace in minutes.</p>
 
-      <div className="mt-6">
-        <GoogleButton mode="signup" onError={(msg) => setErrors({ form: msg })} />
-      </div>
-      <OrDivider />
+      <GoogleSignIn className="mt-6" mode="signup" onError={(msg) => setErrors({ form: msg })} />
 
       <form onSubmit={submit} className="space-y-4" noValidate>
         {field('name', 'Seller name', 'text', 'Aarav Sharma')}
