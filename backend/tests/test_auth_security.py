@@ -140,6 +140,39 @@ def test_old_failures_are_pruned_but_recent_successes_kept(client):
     assert kept == [(False, False), (True, True)]  # the new failure, and the 10-day-old success
 
 
+def test_checking_which_gmails_are_registered_is_rate_limited(client, monkeypatch):
+    from app.routers import auth
+    monkeypatch.setattr(auth, "SIGNUP_TAKEN_PER_HOUR", 3)
+    _from(monkeypatch, "203.0.113.9")
+    assert reg(client).status_code == 201
+    client.post("/api/auth/logout")
+    for _ in range(3):
+        assert reg(client).json()["error"]["code"] == "email_taken"
+    r = reg(client, email="someone.else@gmail.com")  # even a free address is refused now
+    assert r.status_code == 429 and r.json()["error"]["code"] == "too_many_signups" and r.headers["Retry-After"] == "3600"
+    _from(monkeypatch, "198.51.100.7")  # other networks are unaffected
+    assert reg(client, email="someone.else@gmail.com").status_code == 201
+
+
+def test_signups_per_network_are_capped(client, monkeypatch):
+    from app.routers import auth
+    monkeypatch.setattr(auth, "SIGNUPS_PER_HOUR", 2)
+    for n in range(2):
+        assert reg(client, email=f"new.seller{n}@gmail.com").status_code == 201
+        client.post("/api/auth/logout")
+    assert reg(client, email="new.seller9@gmail.com").json()["error"]["code"] == "too_many_signups"
+
+
+def test_signup_counters_do_not_lock_sign_in(client, monkeypatch):
+    from app.routers import auth
+    monkeypatch.setattr(auth, "SIGNUP_TAKEN_PER_HOUR", 50)
+    assert reg(client).status_code == 201
+    client.post("/api/auth/logout")
+    for _ in range(40):  # more than the 30 failed sign-ins a network is allowed
+        reg(client)
+    assert _try(client, STRONG).status_code == 200
+
+
 def test_remember_me_controls_the_cookie(client):
     register(client)
     r = client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": STRONG, "remember": False})

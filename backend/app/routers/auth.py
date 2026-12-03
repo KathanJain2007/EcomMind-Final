@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -15,7 +15,7 @@ from ..config import settings
 from ..db import get_db
 from ..deps import SESSION_COOKIE, current_user
 from ..errors import ApiError
-from ..models import AuthSession, Business, EmailVerification, LoginAttempt, User
+from ..models import AuthSession, Business, EmailVerification, User
 from ..security import DUMMY_HASH, hash_password, new_token, token_hash, verify_password
 from ..seed import ensure_mandate, load_demo_business, purge_expired_demos, refresh_demo_sales
 from ..services import email_sender, google_auth, login_guard
@@ -38,6 +38,13 @@ CODE_MAX_ATTEMPTS = 5
 # brute-forcing a 6-digit code, and stops the resend button being used to flood someone's inbox.
 CODES_PER_DAY = 5
 WRONG_CODES_PER_DAY = 10
+# Per network, per hour. Sign-up has to say when a Gmail is already registered (until email codes are
+# required, a new account is signed in at once and an existing one can't be), so these limits stop it
+# being used to test long lists of addresses.
+SIGNUPS_PER_HOUR = 30
+SIGNUP_TAKEN_PER_HOUR = 10
+SIGNUP_KEY = "signup:attempt"
+SIGNUP_TAKEN_KEY = "signup:taken"
 
 
 class RegisterIn(BaseModel):
@@ -193,7 +200,7 @@ def _use_code(db: Session, user: User | None, purpose: str, code: str, invalid_m
 # --------------------------------------------------------------------------- sign up and sign in
 
 @router.post("/register", status_code=201)
-def register(body: RegisterIn, response: Response, db: Session = Depends(get_db)):
+def register(body: RegisterIn, request: Request, response: Response, db: Session = Depends(get_db)):
     from .business import _apply_gstin, _commit  # business.py imports this module
 
     email = _check_email(body.email)
@@ -203,7 +210,16 @@ def register(body: RegisterIn, response: Response, db: Session = Depends(get_db)
     if not body.business.strip():
         raise ApiError(422, "invalid_business", "Enter your business name.", field="business")
     _check_new_password(body.password, body.confirmPassword, name=body.name, email=email.email, business=body.business)
+    ip = login_guard.client_ip(request)
+    hour = timedelta(hours=1)
+    if (login_guard.count_recent(db, SIGNUP_KEY, ip, hour) >= SIGNUPS_PER_HOUR
+            or login_guard.count_recent(db, SIGNUP_TAKEN_KEY, ip, hour) >= SIGNUP_TAKEN_PER_HOUR):
+        raise ApiError(429, "too_many_signups", "Too many sign-up attempts from this network. Try again in an hour.",
+                       headers={"Retry-After": "3600"})
+    login_guard.note(db, SIGNUP_KEY, ip)
     if db.scalar(select(User.id).where(User.email_canonical == email.canonical)):
+        login_guard.note(db, SIGNUP_TAKEN_KEY, ip)
+        db.commit()
         raise ApiError(409, "email_taken", "An account with this Gmail address already exists. Sign in instead.", field="email")
     user = User(email=email.email, email_canonical=email.canonical, password_hash=hash_password(body.password), name=body.name.strip())
     db.add(user)
@@ -325,13 +341,10 @@ def demo_login(request: Request, response: Response, db: Session = Depends(get_d
 
     purge_expired_demos(db)
     ip = login_guard.client_ip(request)
-    now = datetime.now(timezone.utc)
-    started = db.scalar(select(func.count()).select_from(LoginAttempt).where(
-        LoginAttempt.email_canonical == DEMO_START_KEY, LoginAttempt.ip == ip, LoginAttempt.at > now - timedelta(hours=1)))
-    if started >= DEMO_STARTS_PER_HOUR:
+    if login_guard.count_recent(db, DEMO_START_KEY, ip, timedelta(hours=1)) >= DEMO_STARTS_PER_HOUR:
         raise ApiError(429, "too_many_demos", "Too many demo workspaces were opened from this network. Try again in an hour.",
                        headers={"Retry-After": "3600"})
-    db.add(LoginAttempt(email_canonical=DEMO_START_KEY, ip=ip, success=True, at=now))
+    login_guard.note(db, DEMO_START_KEY, ip)
 
     # The canonical key is not an email address, so no sign-in, sign-up or reset can ever reach this account.
     user = User(email=DEMO_EMAIL, email_canonical=f"demo:{secrets.token_hex(16)}", password_hash=hash_password(secrets.token_urlsafe(24)),
