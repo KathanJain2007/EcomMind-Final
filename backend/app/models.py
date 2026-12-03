@@ -1,11 +1,12 @@
-"""SQLAlchemy models. Money is stored as integer paise (₹1 = 100)."""
+"""SQLAlchemy models. Money is stored as integer paise (₹1 = 100), in 64-bit (BigInteger) columns:
+a 32-bit column on Postgres would overflow at about ₹2.1 crore."""
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from typing import Optional
 
 from sqlalchemy import (
-    JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint,
+    JSON, BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
@@ -140,9 +141,9 @@ class Product(Base):
     sku: Mapped[str] = mapped_column(String(40))
     name: Mapped[str] = mapped_column(String(160))
     category: Mapped[str] = mapped_column(String(80))
-    price: Mapped[int] = mapped_column(Integer)  # paise
-    cost: Mapped[int] = mapped_column(Integer)  # paise
-    stock: Mapped[int] = mapped_column(Integer)
+    price: Mapped[int] = mapped_column(BigInteger)  # paise
+    cost: Mapped[int] = mapped_column(BigInteger)  # paise
+    stock: Mapped[int] = mapped_column(BigInteger)
     avg_daily_sales: Mapped[float] = mapped_column(Float)
     return_rate: Mapped[float] = mapped_column(Float, default=0.05)
     icon: Mapped[str] = mapped_column(String(40), default="package")
@@ -158,9 +159,9 @@ class SalesDaily(Base):
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
     day: Mapped[date] = mapped_column(Date, index=True)
     sku: Mapped[str] = mapped_column(String(40))
-    units: Mapped[int] = mapped_column(Integer)
-    orders: Mapped[int] = mapped_column(Integer)
-    revenue: Mapped[int] = mapped_column(Integer)  # paise
+    units: Mapped[int] = mapped_column(BigInteger)
+    orders: Mapped[int] = mapped_column(BigInteger)
+    revenue: Mapped[int] = mapped_column(BigInteger)  # paise
 
 
 class ReturnStat(Base):
@@ -182,7 +183,7 @@ class CompetitorPrice(Base):
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
     sku: Mapped[str] = mapped_column(String(40))
     channel: Mapped[str] = mapped_column(String(40))
-    price: Mapped[int] = mapped_column(Integer)  # paise
+    price: Mapped[int] = mapped_column(BigInteger)  # paise
 
 
 # --------------------------------------------------------------------------- network (shared)
@@ -193,7 +194,7 @@ class LogisticsQuote(Base):
     id: Mapped[str] = mapped_column(String(20), primary_key=True)
     courier: Mapped[str] = mapped_column(String(60))
     service: Mapped[str] = mapped_column(String(60))
-    cost_per_500g: Mapped[int] = mapped_column(Integer)  # paise
+    cost_per_500g: Mapped[int] = mapped_column(BigInteger)  # paise
     eta_days: Mapped[int] = mapped_column(Integer)
     rating: Mapped[float] = mapped_column(Float)
     cod: Mapped[bool] = mapped_column(Boolean)
@@ -208,7 +209,7 @@ class ServiceAgent(Base):
     name: Mapped[str] = mapped_column(String(80))
     type: Mapped[str] = mapped_column(String(20))
     operation: Mapped[str] = mapped_column(String(40))
-    price_per_call: Mapped[int] = mapped_column(Integer)  # paise
+    price_per_call: Mapped[int] = mapped_column(BigInteger)  # paise
     unit: Mapped[str] = mapped_column(String(40))
     rating: Mapped[float] = mapped_column(Float)
     # Authoritative, network-wide count of successful executions.
@@ -243,11 +244,11 @@ class SupplierQuote(Base):
     id: Mapped[str] = mapped_column(String(20), primary_key=True)
     supplier_id: Mapped[str] = mapped_column(ForeignKey("suppliers.id"), index=True)
     sku: Mapped[str] = mapped_column(String(40))
-    unit_price: Mapped[int] = mapped_column(Integer)  # paise
-    floor_price: Mapped[int] = mapped_column(Integer)  # paise, private to the supplier agent
+    unit_price: Mapped[int] = mapped_column(BigInteger)  # paise
+    floor_price: Mapped[int] = mapped_column(BigInteger)  # paise, private to the supplier agent
     delivery_days: Mapped[int] = mapped_column(Integer)
-    moq: Mapped[int] = mapped_column(Integer)
-    available: Mapped[int] = mapped_column(Integer)
+    moq: Mapped[int] = mapped_column(BigInteger)
+    available: Mapped[int] = mapped_column(BigInteger)
     valid_till: Mapped[date] = mapped_column(Date)
     # NULL = the supplier agent's network quote; set = a quote the seller imported (private to them)
     business_id: Mapped[Optional[int]] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
@@ -261,10 +262,10 @@ class Mandate(Base):
     __tablename__ = "mandates"
 
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), primary_key=True)
-    daily_budget: Mapped[int] = mapped_column(Integer, default=75_000_00)
-    max_order_value: Mapped[int] = mapped_column(Integer, default=60_000_00)
-    max_per_call_cost: Mapped[int] = mapped_column(Integer, default=10_00)
-    wallet_daily_limit: Mapped[int] = mapped_column(Integer, default=1_000_00)
+    daily_budget: Mapped[int] = mapped_column(BigInteger, default=75_000_00)
+    max_order_value: Mapped[int] = mapped_column(BigInteger, default=60_000_00)
+    max_per_call_cost: Mapped[int] = mapped_column(BigInteger, default=10_00)
+    wallet_daily_limit: Mapped[int] = mapped_column(BigInteger, default=1_000_00)
     max_price_change_pct: Mapped[float] = mapped_column(Float, default=10)
     min_gross_margin_pct: Mapped[float] = mapped_column(Float, default=15)
     auto_pause_return_pct: Mapped[float] = mapped_column(Float, default=25)
@@ -290,7 +291,7 @@ class WalletTxn(Base):
     time: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
     counterparty: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(24))  # service_call | topup | logistics | escrow_lock | escrow_release | refund
-    amount: Mapped[int] = mapped_column(Integer)  # paise, negative = debit
+    amount: Mapped[int] = mapped_column(BigInteger)  # paise, negative = debit
     status: Mapped[str] = mapped_column(String(16))
     signature: Mapped[str] = mapped_column(String(80))
     memo: Mapped[str] = mapped_column(String(300))
@@ -298,7 +299,7 @@ class WalletTxn(Base):
     idempotency_key: Mapped[Optional[str]] = mapped_column(String(80))
     # Money moved by this entry when it differs from the wallet effect, e.g. an
     # escrow release pays the supplier from escrow (wallet effect 0).
-    gross_amount: Mapped[Optional[int]] = mapped_column(Integer)
+    gross_amount: Mapped[Optional[int]] = mapped_column(BigInteger)
 
 
 class Escrow(Base):
@@ -318,9 +319,9 @@ class Escrow(Base):
     supplier_name: Mapped[str] = mapped_column(String(120))
     sku: Mapped[str] = mapped_column(String(40))
     product_name: Mapped[str] = mapped_column(String(160))
-    quantity: Mapped[int] = mapped_column(Integer)
-    unit_price: Mapped[int] = mapped_column(Integer)  # paise
-    amount: Mapped[int] = mapped_column(Integer)  # paise
+    quantity: Mapped[int] = mapped_column(BigInteger)
+    unit_price: Mapped[int] = mapped_column(BigInteger)  # paise
+    amount: Mapped[int] = mapped_column(BigInteger)  # paise
     status: Mapped[str] = mapped_column(String(16), index=True)
     status_note: Mapped[Optional[str]] = mapped_column(String(300))
     courier: Mapped[Optional[str]] = mapped_column(String(80))
@@ -345,8 +346,8 @@ class PriceChange(Base):
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
     sku: Mapped[str] = mapped_column(String(40), index=True)
     product_name: Mapped[str] = mapped_column(String(160))
-    old_price: Mapped[int] = mapped_column(Integer)  # paise
-    new_price: Mapped[int] = mapped_column(Integer)  # paise
+    old_price: Mapped[int] = mapped_column(BigInteger)  # paise
+    new_price: Mapped[int] = mapped_column(BigInteger)  # paise
     pct_change: Mapped[float] = mapped_column(Float)
     margin_pct: Mapped[float] = mapped_column(Float)  # gross margin at the new price
     reason: Mapped[str] = mapped_column(String(300))
@@ -370,7 +371,7 @@ class MarketplaceListing(Base):
     channel: Mapped[str] = mapped_column(String(20))
     sku: Mapped[str] = mapped_column(String(40))
     title: Mapped[str] = mapped_column(String(200))
-    mrp: Mapped[Optional[int]] = mapped_column(Integer)  # paise
+    mrp: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise
     status: Mapped[str] = mapped_column(String(12), default="active")  # active | paused
     external_listing_id: Mapped[Optional[str]] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
@@ -388,15 +389,15 @@ class MarketplaceOrder(Base):
     listing_id: Mapped[str] = mapped_column(String(40))
     sku: Mapped[str] = mapped_column(String(40), index=True)
     product_name: Mapped[str] = mapped_column(String(160))
-    quantity: Mapped[int] = mapped_column(Integer)
-    unit_price: Mapped[int] = mapped_column(Integer)  # paise, the product price when ordered
-    unit_cost: Mapped[int] = mapped_column(Integer)
-    gross_amount: Mapped[int] = mapped_column(Integer)
-    commission: Mapped[int] = mapped_column(Integer)
-    shipping_cost: Mapped[int] = mapped_column(Integer)
-    packaging_cost: Mapped[int] = mapped_column(Integer)
-    tax_amount: Mapped[int] = mapped_column(Integer)  # GST included in the price
-    net_profit: Mapped[int] = mapped_column(Integer)
+    quantity: Mapped[int] = mapped_column(BigInteger)
+    unit_price: Mapped[int] = mapped_column(BigInteger)  # paise, the product price when ordered
+    unit_cost: Mapped[int] = mapped_column(BigInteger)
+    gross_amount: Mapped[int] = mapped_column(BigInteger)
+    commission: Mapped[int] = mapped_column(BigInteger)
+    shipping_cost: Mapped[int] = mapped_column(BigInteger)
+    packaging_cost: Mapped[int] = mapped_column(BigInteger)
+    tax_amount: Mapped[int] = mapped_column(BigInteger)  # GST included in the price
+    net_profit: Mapped[int] = mapped_column(BigInteger)
     status: Mapped[str] = mapped_column(String(12), index=True)  # confirmed | dispatched | delivered | cancelled | returned
     sale_day: Mapped[date] = mapped_column(Date)  # India date the sale was counted in sales_daily
     customer_city: Mapped[Optional[str]] = mapped_column(String(80))
@@ -423,7 +424,7 @@ class Approval(Base):
     agent_name: Mapped[str] = mapped_column(String(80))
     payload: Mapped[dict] = mapped_column(JSON)
     reasons: Mapped[list] = mapped_column(JSON)  # why it needs approval
-    financial_impact: Mapped[int] = mapped_column(Integer, default=0)  # paise
+    financial_impact: Mapped[int] = mapped_column(BigInteger, default=0)  # paise
     status: Mapped[str] = mapped_column(String(12), default="pending", index=True)  # pending | approved | rejected
     dedupe_key: Mapped[Optional[str]] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
@@ -465,8 +466,8 @@ class StockMovement(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
     sku: Mapped[str] = mapped_column(String(40), index=True)
-    delta: Mapped[int] = mapped_column(Integer)
-    resulting_stock: Mapped[int] = mapped_column(Integer)
+    delta: Mapped[int] = mapped_column(BigInteger)
+    resulting_stock: Mapped[int] = mapped_column(BigInteger)
     kind: Mapped[str] = mapped_column(String(24))  # restock_receipt | sale | adjustment | import | return
     channel: Mapped[Optional[str]] = mapped_column(String(40))
     reason: Mapped[str] = mapped_column(String(300))
@@ -487,7 +488,7 @@ class AgentCall(Base):
     product_name: Mapped[Optional[str]] = mapped_column(String(160))
     # pending | success | failed | rejected | timed_out
     status: Mapped[str] = mapped_column(String(16), index=True)
-    cost: Mapped[int] = mapped_column(Integer)  # paise; charged only when status == success
+    cost: Mapped[int] = mapped_column(BigInteger)  # paise; charged only when status == success
     idempotency_key: Mapped[Optional[str]] = mapped_column(String(80))
     error_code: Mapped[Optional[str]] = mapped_column(String(60))
     error_message: Mapped[Optional[str]] = mapped_column(String(300))
@@ -510,8 +511,8 @@ class RFQ(Base):
     supplier_name: Mapped[str] = mapped_column(String(120))
     sku: Mapped[str] = mapped_column(String(40))
     product_name: Mapped[str] = mapped_column(String(160))
-    quantity: Mapped[int] = mapped_column(Integer)
-    target_unit_price: Mapped[Optional[int]] = mapped_column(Integer)  # paise
+    quantity: Mapped[int] = mapped_column(BigInteger)
+    target_unit_price: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise
     delivery_location: Mapped[str] = mapped_column(String(300))
     delivery_days: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(32))
@@ -527,13 +528,13 @@ class Negotiation(Base):
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
     supplier_id: Mapped[str] = mapped_column(ForeignKey("suppliers.id"))
     sku: Mapped[str] = mapped_column(String(40))
-    quantity: Mapped[int] = mapped_column(Integer)
+    quantity: Mapped[int] = mapped_column(BigInteger)
     # quotation_requested | awaiting_supplier_response | negotiation_in_progress |
     # offer_received | agreed | declined | cancelled
     status: Mapped[str] = mapped_column(String(32))
-    latest_supplier_price: Mapped[Optional[int]] = mapped_column(Integer)
-    latest_buyer_price: Mapped[Optional[int]] = mapped_column(Integer)
-    agreed_unit_price: Mapped[Optional[int]] = mapped_column(Integer)
+    latest_supplier_price: Mapped[Optional[int]] = mapped_column(BigInteger)
+    latest_buyer_price: Mapped[Optional[int]] = mapped_column(BigInteger)
+    agreed_unit_price: Mapped[Optional[int]] = mapped_column(BigInteger)
     supplier_delivery_days: Mapped[Optional[int]] = mapped_column(Integer)
     rounds: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
@@ -549,7 +550,7 @@ class NegotiationMessage(Base):
     negotiation_id: Mapped[str] = mapped_column(ForeignKey("negotiations.id", ondelete="CASCADE"), index=True)
     sender: Mapped[str] = mapped_column(String(16))  # ecommind | seller | supplier | system
     kind: Mapped[str] = mapped_column(String(20))  # rfq | offer | counter | accept | decline | info
-    unit_price: Mapped[Optional[int]] = mapped_column(Integer)
+    unit_price: Mapped[Optional[int]] = mapped_column(BigInteger)
     text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
@@ -565,7 +566,7 @@ class ActivityEvent(Base):
     agent: Mapped[str] = mapped_column(String(80))
     action: Mapped[str] = mapped_column(String(200))
     product: Mapped[Optional[str]] = mapped_column(String(160))
-    amount: Mapped[Optional[int]] = mapped_column(Integer)  # paise
+    amount: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise
     status: Mapped[str] = mapped_column(String(12))  # success | info | warning | pending
     detail: Mapped[Optional[str]] = mapped_column(Text)
     ref: Mapped[Optional[str]] = mapped_column(String(40))

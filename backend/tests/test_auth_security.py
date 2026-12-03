@@ -71,6 +71,75 @@ def test_success_resets_the_failure_count(client):
         assert client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": "Wrong-Pass-99x"}).status_code == 401
 
 
+def _from(monkeypatch, ip):
+    from app.services import login_guard
+    monkeypatch.setattr(login_guard, "client_ip", lambda request: ip)
+
+
+def _try(client, password="Wrong-Pass-99x", email="seller.one@gmail.com"):
+    return client.post("/api/auth/login", json={"email": email, "password": password})
+
+
+def test_a_guesser_cannot_lock_the_owner_out(client, monkeypatch):
+    register(client)
+    client.post("/api/auth/logout")
+    _from(monkeypatch, "203.0.113.9")  # the attacker's network
+    for _ in range(5):
+        assert _try(client).status_code == 401
+    assert _try(client, STRONG).status_code == 429  # locked for the guesser, even with the right password
+    _from(monkeypatch, "198.51.100.7")  # the owner, somewhere else
+    assert _try(client, STRONG).status_code == 200
+
+
+def test_guessing_spread_over_many_networks_is_capped(client, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "login_max_failures_per_account", 6)
+    register(client)
+    client.post("/api/auth/logout")
+    _from(monkeypatch, "198.51.100.7")  # the owner's usual network
+    assert _try(client, STRONG).status_code == 200
+    client.post("/api/auth/logout")
+    for n in range(6):  # a botnet: a few guesses each from many networks
+        _from(monkeypatch, f"203.0.113.{n}")
+        assert _try(client).status_code == 401
+    _from(monkeypatch, "203.0.113.50")
+    assert _try(client, STRONG).status_code == 429  # a new network is refused
+    _from(monkeypatch, "198.51.100.7")
+    assert _try(client, STRONG).status_code == 200  # the owner's known network still works
+
+
+def test_a_password_reset_lifts_the_lock(client, monkeypatch):
+    from app.models import LoginAttempt
+    from app.services import login_guard
+    from app import db as dbmod
+    register(client)
+    client.post("/api/auth/logout")
+    for _ in range(5):
+        _try(client)
+    assert _try(client, STRONG).status_code == 429
+    with dbmod.SessionLocal() as db:
+        login_guard.clear(db, "sellerone@gmail.com")
+        db.commit()
+        assert db.query(LoginAttempt).filter_by(ip=login_guard.RESET_IP).count() == 1
+    assert _try(client, STRONG).status_code == 200
+
+
+def test_old_failures_are_pruned_but_recent_successes_kept(client):
+    from datetime import datetime, timedelta, timezone
+    from app.models import LoginAttempt
+    from app.services import login_guard
+    from app import db as dbmod
+    now = datetime.now(timezone.utc)
+    with dbmod.SessionLocal() as db:
+        db.add_all([LoginAttempt(email_canonical="a@gmail.com", ip="1.1.1.1", success=False, at=now - timedelta(days=2)),
+                    LoginAttempt(email_canonical="a@gmail.com", ip="1.1.1.1", success=True, at=now - timedelta(days=10)),
+                    LoginAttempt(email_canonical="a@gmail.com", ip="1.1.1.1", success=True, at=now - timedelta(days=40))])
+        db.commit()
+        login_guard.record(db, "a@gmail.com", "1.1.1.1", success=False)
+        kept = sorted((a.success, login_guard._aware(a.at) < now - timedelta(days=5)) for a in db.query(LoginAttempt))
+    assert kept == [(False, False), (True, True)]  # the new failure, and the 10-day-old success
+
+
 def test_remember_me_controls_the_cookie(client):
     register(client)
     r = client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": STRONG, "remember": False})
