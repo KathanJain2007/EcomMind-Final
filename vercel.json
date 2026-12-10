@@ -12,6 +12,18 @@
       "destination": "/api/index"
     }
   ],
+  "redirects": [
+    {
+      "source": "/negotiations/:id",
+      "destination": "/#/negotiations/:id",
+      "permanent": false
+    },
+    {
+      "source": "/:page(welcome|login|register|verify-email|onboarding|inventory|selling|festivals|analytics|insights|agents|suppliers|negotiations|activity|wallet|escrow|reports|settings|import)",
+      "destination": "/#/:page",
+      "permanent": false
+    }
+  ],
   "functions": {
     "api/index.py": {
       "maxDuration": 60,
