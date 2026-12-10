@@ -11,9 +11,10 @@ import Register from '@/pages/auth/Register'
 import Onboarding from '@/pages/auth/Onboarding'
 import VerifyEmail from '@/pages/auth/VerifyEmail'
 import Landing from '@/pages/landing/Landing'
-import Overview from '@/pages/Overview'
 import { Skeleton } from '@/components/ui/skeleton'
 
+// Overview pulls in the charts library, so it's split out too: landing-page visitors never download it.
+const Overview = lazy(() => import('@/pages/Overview'))
 const Inventory = lazy(() => import('@/pages/Inventory'))
 const Analytics = lazy(() => import('@/pages/Analytics'))
 const Insights = lazy(() => import('@/pages/Insights'))
@@ -78,7 +79,7 @@ function AppRoutes() {
       <Route path="/verify-email" element={auth.status === 'loading' ? <SessionLoader /> : !auth.loggedIn ? <Navigate to="/login" replace /> : auth.needsVerification ? <VerifyEmail /> : <Navigate to={auth.onboarded ? '/' : '/onboarding'} replace />} />
       <Route path="/onboarding" element={auth.status === 'loading' ? <SessionLoader /> : !auth.loggedIn ? <Navigate to="/login" replace /> : auth.needsVerification ? <Navigate to="/verify-email" replace /> : auth.onboarded ? <Navigate to="/" replace /> : <Onboarding />} />
       <Route element={<RequireAuth><AppLayout /></RequireAuth>}>
-        <Route index element={<Overview />} />
+        <Route index element={<Suspense fallback={<PageLoader />}><Overview /></Suspense>} />
         <Route path="inventory" element={<Suspense fallback={<PageLoader />}><Inventory /></Suspense>} />
         <Route path="selling" element={<Suspense fallback={<PageLoader />}><Selling /></Suspense>} />
         <Route path="festivals" element={<Suspense fallback={<PageLoader />}><Festivals /></Suspense>} />
