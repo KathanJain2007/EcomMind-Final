@@ -16,7 +16,7 @@
   - `/about`, `/contact`, `/privacy`, `/terms` and `/security` (Data & Security).
   - Privacy and Data & Security are written with India's DPDP Act in mind: purposes, consent, processors, retention, the seller's rights, grievances and breach notice.
   - A **What is simulated** note sits on Data & Security and in a new site footer on every public page.
-  - The contact address lives in one setting, `VITE_CONTACT_EMAIL` (`src/lib/siteConfig.ts`). Until it is set, the pages say the inbox is being set up.
+  - The contact address (kathan2007jain@gmail.com for now) lives in `src/lib/siteConfig.ts`; `VITE_CONTACT_EMAIL` overrides it at build time.
 - **Path routes.**
   - `BrowserRouter` replaces hash routes. `/` is the landing page and the dashboard moves to `/overview`.
   - Old `#/` links are rewritten before the app starts (`src/lib/hashRedirect.ts`), and `/welcome` redirects to `/`.

@@ -4,10 +4,11 @@
  */
 
 /**
- * The address people write to about accounts, data requests and grievances. Empty until the
- * team's inbox is set up: the pages then say so instead of showing an address nobody reads.
+ * The address people write to about accounts, data requests and grievances. VITE_CONTACT_EMAIL
+ * overrides it at build time (e.g. once a team inbox exists). If both are empty, the pages say
+ * the inbox is being set up instead of showing an address nobody reads.
  */
-export const CONTACT_EMAIL: string = (import.meta.env.VITE_CONTACT_EMAIL as string | undefined) ?? ''
+export const CONTACT_EMAIL: string = (import.meta.env.VITE_CONTACT_EMAIL as string | undefined) || 'kathan2007jain@gmail.com'
 
 /** Shown as "Last updated" on Privacy, Terms and Data & Security. */
 export const POLICIES_UPDATED = '10 December 2026'
