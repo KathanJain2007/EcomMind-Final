@@ -27,12 +27,12 @@ import zipfile
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..errors import ApiError
 from ..models import (
-    ImportBatch, LogisticsQuote, PriceChange, Product, ReturnStat, SalesDaily, Supplier, SupplierQuote,
+    ImportBatch, LogisticsQuote, PriceChange, Product, ReturnStat, SalesChannelDaily, SalesDaily, Supplier, SupplierQuote,
 )
 from ..security import new_id
 from . import pricing
@@ -46,7 +46,7 @@ MAX_ERRORS = 200
 DATASETS: dict[str, dict] = {
     "products": {"label": "Products", "required": ["sku", "name", "price", "cost", "stock"],
                  "optional": ["category", "avg_daily_sales", "return_rate"], "match": ["product", "inventory", "catalog"]},
-    "sales": {"label": "Sales history", "required": ["date", "sku", "units"], "optional": ["orders", "revenue"], "match": ["sales"]},
+    "sales": {"label": "Sales history", "required": ["date", "sku", "units"], "optional": ["orders", "revenue", "channel"], "match": ["sales"]},
     "returns": {"label": "Returns by pincode", "required": ["pincode", "sku", "orders", "returns"], "optional": ["city"],
                 "match": ["return"]},
     "supplier_quotes": {"label": "Supplier quotes", "required": ["supplier", "sku", "unit_price", "delivery_days"],
@@ -76,6 +76,7 @@ ALIASES = {
     "order_date": "date", "sale_date": "date", "sales_date": "date", "day": "date", "transaction_date": "date",
     "total_orders": "orders", "order_count": "orders", "no_of_orders": "orders",
     "sales": "revenue", "total_sales": "revenue", "gross_revenue": "revenue", "amount": "revenue", "order_value": "revenue",
+    "marketplace": "channel", "sales_channel": "channel", "platform": "channel",
     # Returns
     "pin": "pincode", "pin_code": "pincode", "postal_code": "pincode", "zip": "pincode", "zip_code": "pincode", "zipcode": "pincode",
     "return_count": "returns", "returned_units": "returns", "returned_orders": "returns", "total_returns": "returns",
@@ -338,7 +339,8 @@ def _products(ctx: Ctx, rows: list[dict], fail: Callable[[int, str], None]) -> N
         if p.price != price:
             ev = pricing.Evaluation(old_price=p.price, new_price=price,
                                     pct_change=round((price - p.price) / p.price * 100, 1) if p.price else 100.0,
-                                    margin_pct=pricing.gross_margin_pct(price, cost), min_margin_met=True, max_change_met=True,
+                                    margin_pct=pricing.gross_margin_pct(price, cost), gross_margin_pct=pricing.gross_margin_pct(price, cost),
+                                    worst_channel="", min_margin_met=True, max_change_met=True,
                                     max_discount_met=True, mode_allows=True, autonomy_allows=True, band_pct=0)
             ctx.db.add(PriceChange(id=new_id("PRC"), business_id=ctx.business_id, sku=sku, product_name=name,
                                    old_price=p.price, new_price=price, pct_change=ev.pct_change, margin_pct=ev.margin_pct,
@@ -366,11 +368,29 @@ def _products(ctx: Ctx, rows: list[dict], fail: Callable[[int, str], None]) -> N
             ctx.unchanged += 1
 
 
+CHANNEL_NAMES = {
+    "amazon": "amazon", "amazon_in": "amazon", "amazon_india": "amazon", "amazon_fba": "amazon",
+    "flipkart": "flipkart", "meesho": "meesho", "shopify": "shopify", "shopify_store": "shopify", "website": "shopify",
+    "instagram": "instagram", "instagram_shopping": "instagram", "insta": "instagram",
+    "unassigned": None, "unknown": None, "other": None, "": None,
+}
+
+
+def _channel(row: dict) -> Optional[str]:
+    raw = row.get("channel")
+    key = re.sub(r"[^a-z0-9]+", "_", str(raw or "").strip().lower()).strip("_")
+    if key not in CHANNEL_NAMES:
+        raise RowError(f"channel \"{str(raw)[:30]}\" isn't one of Amazon, Flipkart, Meesho, Shopify or Instagram (leave it empty for unassigned)")
+    return CHANNEL_NAMES[key]
+
+
 def _sales(ctx: Ctx, rows: list[dict], fail: Callable[[int, str], None]) -> None:
+    """Each (date, SKU) in the file replaces that day's sales for the SKU. With a channel column, rows for the
+    same date and SKU are added up for the day's total and stored per channel; rows without one are Unassigned."""
     cat = ctx.catalogue()
     today = datetime.now(IST).date()
     seen: set[tuple] = set()
-    existing = {(s.day, s.sku): s for s in ctx.db.scalars(select(SalesDaily).where(SalesDaily.business_id == ctx.business_id))}
+    groups: dict[tuple, dict] = {}
     for i, row in enumerate(rows, start=2):
         try:
             day = _date(row, "date")
@@ -386,25 +406,39 @@ def _sales(ctx: Ctx, rows: list[dict], fail: Callable[[int, str], None]) -> None
                 raise RowError("orders can't be more than units")
             revenue = _paise(row, "revenue", required=False, minimum=0)
             revenue = revenue if revenue is not None else units * p.price
-            key = (day, p.sku)
+            channel = _channel(row)
+            key = (day, p.sku, channel)
             if key in seen:
-                raise RowError(f"{p.sku} on {day.isoformat()} appears more than once in this file")
+                where = f" on {channel}" if channel else ""
+                raise RowError(f"{p.sku} on {day.isoformat()}{where} appears more than once in this file")
         except RowError as e:
             fail(i, str(e))
             continue
         seen.add(key)
         ctx.touched_skus.add(p.sku)
-        row_db = existing.get(key)
+        g = groups.setdefault((day, p.sku), {"units": 0, "orders": 0, "revenue": 0, "channels": {}})
+        g["units"] += units
+        g["orders"] += orders
+        g["revenue"] += revenue
+        if channel:
+            g["channels"][channel] = (units, orders, revenue)
+
+    existing = {(s.day, s.sku): s for s in ctx.db.scalars(select(SalesDaily).where(SalesDaily.business_id == ctx.business_id))}
+    for (day, sku), g in groups.items():
+        row_db = existing.get((day, sku))
         if row_db is None:
-            row_db = SalesDaily(business_id=ctx.business_id, day=day, sku=p.sku, units=units, orders=orders, revenue=revenue)
-            ctx.db.add(row_db)
-            existing[key] = row_db
+            ctx.db.add(SalesDaily(business_id=ctx.business_id, day=day, sku=sku, units=g["units"], orders=g["orders"], revenue=g["revenue"]))
             ctx.created += 1
-        elif (row_db.units, row_db.orders, row_db.revenue) != (units, orders, revenue):
-            row_db.units, row_db.orders, row_db.revenue = units, orders, revenue
+        elif (row_db.units, row_db.orders, row_db.revenue) != (g["units"], g["orders"], g["revenue"]):
+            row_db.units, row_db.orders, row_db.revenue = g["units"], g["orders"], g["revenue"]
             ctx.updated += 1
         else:
             ctx.unchanged += 1
+        # The file describes the whole day for this SKU, so its channel split replaces the old one.
+        ctx.db.execute(delete(SalesChannelDaily).where(SalesChannelDaily.business_id == ctx.business_id,
+                                                       SalesChannelDaily.day == day, SalesChannelDaily.sku == sku))
+        for ch, (u, o, r) in g["channels"].items():
+            ctx.db.add(SalesChannelDaily(business_id=ctx.business_id, day=day, sku=sku, channel=ch, units=u, orders=o, revenue=r))
     ctx.db.flush()
     # Coverage and forecasts use avg_daily_sales: recompute it from the last 28 days of sales.
     since = today - timedelta(days=27)

@@ -1,5 +1,7 @@
 import { LOGISTICS_QUOTES, PRODUCTS, RETURNS_BY_PINCODE, SUPPLIER_QUOTES, SUPPLIERS, salesInRange } from '@/data/demo'
 
+const SAMPLE_CHANNELS = ['Amazon', 'Flipkart', 'Meesho', 'Shopify', 'Instagram']
+
 /** Generates realistic sample rows for each importable dataset (used for samples + quick-fill). */
 export function downloadSampleRows(slotKey: string): Record<string, string>[] {
   switch (slotKey) {
@@ -9,7 +11,10 @@ export function downloadSampleRows(slotKey: string): Record<string, string>[] {
         cost: String(p.cost), stock: String(p.stock), avg_daily_sales: String(p.avgDailySales),
       }))
     case 'sales':
-      return salesInRange(14).slice(0, 70).map((r) => ({ date: r.date, sku: r.sku, units: String(r.units) }))
+      // One row per day, SKU and channel; the last rows leave channel blank to show how Unassigned works.
+      return salesInRange(14).slice(0, 70).map((r, i) => ({
+        date: r.date, sku: r.sku, units: String(r.units), channel: i >= 64 ? '' : SAMPLE_CHANNELS[i % SAMPLE_CHANNELS.length],
+      }))
     case 'returns':
       return RETURNS_BY_PINCODE.map((r) => ({
         pincode: r.pincode, sku: r.sku, orders: String(r.orders), returns: String(r.returns),

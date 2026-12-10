@@ -128,6 +128,15 @@ def _m10_bigint_money(conn: Connection) -> None:
             conn.exec_driver_sql(f'ALTER TABLE "{table.name}" {changes}')
 
 
+def _m11_one_source_of_truth(conn: Connection) -> None:
+    # sales_channel_daily and festival_events are new tables (created by create_all).
+    _add_column(conn, "mandates", "service_level_pct", "FLOAT DEFAULT 95")
+    _add_column(conn, "mandates", "min_net_margin_pct", "FLOAT DEFAULT 8")
+    _add_column(conn, "mandates", "charm_pricing", "BOOLEAN DEFAULT TRUE")
+    _add_column(conn, "negotiations", "strategy", "JSON")
+    _add_column(conn, "negotiations", "strategy_status", "VARCHAR(20) DEFAULT 'none'")
+
+
 # From this version on, migrations also run on Postgres: the live database
 # already exists there, so create_all alone can't add columns to it.
 ALL_DIALECTS_FROM = 9
@@ -143,6 +152,7 @@ MIGRATIONS: list[tuple[int, Callable[[Connection], None]]] = [
     (8, _m8_imports),
     (9, _m9_auth_security),
     (10, _m10_bigint_money),
+    (11, _m11_one_source_of_truth),
 ]
 
 

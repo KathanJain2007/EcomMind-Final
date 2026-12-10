@@ -52,7 +52,8 @@ def test_restock_tip_needs_something_to_order(seller):
     assert seller.post("/api/products/LED-005/stock-adjustments", json={"delta": 400, "reason": "Found pallet"}).status_code == 201
     assert seller.patch("/api/products/LED-005", json={"avgDailySales": 200}).json()["status"] == "Critical"
     recs = seller.get("/api/analytics/recommendations").json()["recommendations"]
-    assert {r["sku"] for r in recs if r["id"].startswith("restock")} == {"EAR-001"}
+    restock = {r["sku"] for r in recs if r["id"].startswith("restock")}
+    assert "LED-005" not in restock and "EAR-001" in restock
     for r in recs:
         assert "Order 0 units" not in r["action"]
 
@@ -61,23 +62,23 @@ def test_reorder_plan(seller):
     plan = seller.get("/api/analytics/reorder-plan").json()
     items = {i["sku"]: i for i in plan["items"]}
     assert set(items) == {"EAR-001", "YOG-002", "PHN-003", "BOT-004", "LED-005"}
+    # Earbuds: ~4.5 days of cover. Supplier C (₹189, 8 days) and A (₹198, 5 days) arrive after the stock runs
+    # out, so the faster valid quote from B (₹195, 3 days) wins despite the higher unit price.
     ear = items["EAR-001"]
-    assert ear["reorderQty"] > 0 and ear["urgency"] == "now"
-    assert ear["quote"]["supplierId"] == "SUP-C"  # cheapest valid EAR-001 quote (₹189)
-    assert ear["quote"]["quantity"] >= ear["quote"]["moq"]
-    assert ear["quote"]["total"] == ear["quote"]["unitPrice"] * ear["quote"]["quantity"]
-    assert ear["stockoutDate"] >= date.today().isoformat()
-    # Most urgent first; anything with nothing to order is "ok" and has no quote.
+    assert ear["bestQuote"]["supplierId"] == "SUP-B"
+    late = {a["supplierId"]: a for a in ear["alternatives"]}
+    assert not late["SUP-C"]["arrivesInTime"] and "after stock runs out" in late["SUP-C"]["rejectedBecause"][0]
+    # The lamp is below its reorder point: order now, at least the MOQ, priced at the quote.
+    led = items["LED-005"]
+    assert led["urgency"] == "now" and led["reorderQty"] >= led["quote"]["moq"]
+    assert led["quote"]["total"] == led["quote"]["unitPrice"] * led["quote"]["quantity"]
+    assert led["position"] <= led["reorderPoint"] and led["stockoutDate"] >= date.today().isoformat()
+    # Most urgent first; only "now" items carry an order quantity; every item explains itself.
     rank = {"now": 0, "soon": 1, "ok": 2}
     assert [rank[i["urgency"]] for i in plan["items"]] == sorted(rank[i["urgency"]] for i in plan["items"])
     for i in plan["items"]:
-        assert (i["reorderQty"] == 0) == (i["urgency"] == "ok")
-        if i["reorderQty"] == 0:
-            assert i["quote"] is None
-    planned = [i for i in plan["items"] if i["quote"] and not i["inProgress"]]
-    assert plan["totals"]["cost"] == sum(i["quote"]["total"] for i in planned)
-    assert plan["totals"]["dailyBudget"] > 0
-
+        assert (i["reorderQty"] > 0) == (i["urgency"] == "now" and i["quote"] is not None)
+        assert i["why"]["inputs"] and i["why"]["rule"] and i["why"]["decision"]
 
 def test_reorder_plan_skips_paused_products(seller):
     assert seller.patch("/api/products/EAR-001", json={"paused": True}).status_code == 200

@@ -78,7 +78,9 @@ def test_wallet_is_ledger_consistent(seller):
 
 def test_recommendations_and_wallet_daily(seller):
     recs = seller.get("/api/analytics/recommendations").json()["recommendations"]
-    assert {r["sku"] for r in recs if r["id"].startswith("restock")} == {"EAR-001", "LED-005"}
+    restock = {r["sku"]: r for r in recs if r["id"].startswith("restock")}
+    assert {"EAR-001", "LED-005"} <= set(restock) and restock["LED-005"]["priority"] == "High"
+    assert all(r["why"]["inputs"] and r["why"]["rule"] for r in restock.values())
     series = seller.get("/api/analytics/wallet-daily", params={"days": 7}).json()["series"]
     assert len(series) == 7 and sum(x["amount"] for x in series) == 6300 + 50000
 

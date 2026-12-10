@@ -142,7 +142,8 @@ def mandate_out(m: Mandate) -> dict:
             "minGrossMarginPct": m.min_gross_margin_pct, "autoPauseReturnPct": m.auto_pause_return_pct,
             "autoPurchasing": m.auto_purchasing, "autoNegotiation": m.auto_negotiation, "autoRepricing": m.auto_repricing,
             "approvalAboveLimit": m.approval_above_limit, "agentsPaused": m.agents_paused,
-            "maxDiscountPct": m.max_discount_pct, "pricingMode": m.pricing_mode, "autonomyLevel": m.autonomy_level}
+            "maxDiscountPct": m.max_discount_pct, "pricingMode": m.pricing_mode, "autonomyLevel": m.autonomy_level,
+            "minNetMarginPct": m.min_net_margin_pct, "serviceLevelPct": m.service_level_pct, "charmPricing": m.charm_pricing}
 
 
 class MandateIn(BaseModel):
@@ -161,6 +162,9 @@ class MandateIn(BaseModel):
     maxDiscountPct: Optional[float] = Field(default=None, ge=0, le=90)
     pricingMode: Optional[Literal["manual", "recommendation", "autonomous"]] = None
     autonomyLevel: Optional[int] = Field(default=None, ge=1, le=3)
+    minNetMarginPct: Optional[float] = Field(default=None, ge=0, lt=90)
+    serviceLevelPct: Optional[float] = Field(default=None, ge=50, le=99.9)
+    charmPricing: Optional[bool] = None
 
 
 class MandatePatch(BaseModel):
@@ -180,6 +184,9 @@ class MandatePatch(BaseModel):
     maxDiscountPct: Optional[float] = Field(default=None, ge=0, le=90)
     pricingMode: Optional[Literal["manual", "recommendation", "autonomous"]] = None
     autonomyLevel: Optional[int] = Field(default=None, ge=1, le=3)
+    minNetMarginPct: Optional[float] = Field(default=None, ge=0, lt=90)
+    serviceLevelPct: Optional[float] = Field(default=None, ge=50, le=99.9)
+    charmPricing: Optional[bool] = None
 
 
 _FIELDS = {"dailyBudget": "daily_budget", "maxOrderValue": "max_order_value", "maxPerCallCost": "max_per_call_cost",
@@ -187,7 +194,8 @@ _FIELDS = {"dailyBudget": "daily_budget", "maxOrderValue": "max_order_value", "m
            "minGrossMarginPct": "min_gross_margin_pct", "autoPauseReturnPct": "auto_pause_return_pct",
            "autoPurchasing": "auto_purchasing", "autoNegotiation": "auto_negotiation", "autoRepricing": "auto_repricing",
            "approvalAboveLimit": "approval_above_limit", "agentsPaused": "agents_paused",
-           "maxDiscountPct": "max_discount_pct", "pricingMode": "pricing_mode", "autonomyLevel": "autonomy_level"}
+           "maxDiscountPct": "max_discount_pct", "pricingMode": "pricing_mode", "autonomyLevel": "autonomy_level",
+           "minNetMarginPct": "min_net_margin_pct", "serviceLevelPct": "service_level_pct", "charmPricing": "charm_pricing"}
 
 
 def _apply_mandate(m: Mandate, biz: Business, values: dict) -> list[str]:
@@ -300,7 +308,13 @@ def product_intelligence(sku: str, days: int = Query(default=14, ge=7, le=60), b
     p = db.scalar(select(Product).where(Product.business_id == biz.id, Product.sku == sku.upper()))
     if not p:
         raise ApiError(404, "product_not_found", "Product not found.")
+    from ..services import replenishment
     m = get_mandate(db, biz.id)
+    plan = replenishment.plan_product(db, p, m)
+    f = intelligence.forecast(db, p, days)
+    f.pop("predictedDaily", None)
+    f.pop("historyDaily", None)
+    f["reorderQty"] = plan["reorderQty"]  # one engine decides how much to reorder
+    out = {"product": product_out(p), "forecast": f, "pricing": intelligence.price_suggestion(db, p, m), "replenishment": plan}
     db.commit()
-    return {"product": product_out(p), "forecast": intelligence.forecast(db, p, days),
-            "pricing": intelligence.price_suggestion(db, p, m)}
+    return out

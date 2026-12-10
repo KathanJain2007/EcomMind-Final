@@ -6,24 +6,20 @@
  * Backend-backed so far: product prices and price history (/api/products/{sku}/price,
  * /api/price-history), pricing rules (stored in the seller's mandate), the
  * catalogue, the autonomy level and the approval queue (/api/approvals),
- * activity logging and the emergency kill switch. Marketplace
- * listings, orders and stock movements live entirely on the backend and are read
- * by the Selling page directly. Festivals, supplier scoring and report history
- * still run in the browser on seeded demo data and move to the backend in
- * later phases.
+ * activity logging, the emergency kill switch and the festival calendar
+ * (/api/festivals). Marketplace listings, orders, stock movements and supplier
+ * history (/api/suppliers/performance) are read by their pages directly. Only
+ * the list of reports this browser exported is kept locally.
  */
 import { useCallback, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { type ActivityEvent, type Product } from '@/data/demo'
-import { api, ApiError, type ApiApproval, type ApiMandate, type ApiPriceChange } from '@/lib/api'
+import { api, ApiError, type ApiApproval, type ApiFestivalEvent, type ApiMandate, type ApiPriceChange } from '@/lib/api'
 import { useApiQuery, useDataStore } from '@/store/DataStore'
 import {
-  type PricingRuleConfig, type PriceChangeLog, type FestivalEvent,
-  type SupplierPurchaseRecord, type SupplierDeliveryRecord, type SupplierRelationshipRecord,
+  type PricingRuleConfig, type PriceChangeLog,
   type AutonomyLevel, type SignedMandate, type ApprovalQueueItem, type GeneratedReportRecord,
   DEFAULT_PRICING_RULES, INITIAL_SIGNED_MANDATE,
-  seedFestivalCalendar, seedSupplierHistory, seedReportHistory,
-  calculateSupplierScore,
 } from '@/data/models'
 
 const REPORT_HISTORY_KEY = 'ecommind.report_history'
@@ -51,7 +47,8 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
   const pricingRules = useMemo<PricingRuleConfig>(() => {
     const m = mandateQ.data?.mandate
     if (!m) return DEFAULT_PRICING_RULES
-    return { mode: m.pricingMode, minGrossMarginPct: m.minGrossMarginPct, maxDiscountPct: m.maxDiscountPct,
+    return { mode: m.pricingMode, minGrossMarginPct: m.minGrossMarginPct, minNetMarginPct: m.minNetMarginPct,
+      serviceLevelPct: m.serviceLevelPct, charmPricing: m.charmPricing, maxDiscountPct: m.maxDiscountPct,
       maxPriceChangePct: m.maxPriceChangePct, enabled: !m.agentsPaused, autoApproveWithinBand: m.pricingMode === 'autonomous' }
   }, [mandateQ.data])
   const priceHistory = useMemo<PriceChangeLog[]>(() => (historyQ.data?.changes ?? []).map((c) => {
@@ -61,19 +58,26 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
       id: c.id, timestamp: c.createdAt, sku: c.sku, productName: c.productName, oldPrice: rupees(c.oldPrice), newPrice: rupees(c.newPrice),
       pctChange: c.pctChange, agentResponsible: c.actor, reason: c.reason, status: c.sellerOverride ? 'approved' : 'executed',
       expectedProfitImpact: `${monthly >= 0 ? '+' : '−'}₹${Math.abs(monthly).toLocaleString('en-IN')}/month`,
-      safeguardsChecked: { minMarginMet: c.safeguards.minMarginMet, maxDiscountMet: c.safeguards.maxDiscountMet, maxChangeMet: c.safeguards.maxChangeMet, commissionsIncluded: false },
+      safeguardsChecked: { minMarginMet: c.safeguards.minMarginMet, maxDiscountMet: c.safeguards.maxDiscountMet, maxChangeMet: c.safeguards.maxChangeMet, commissionsIncluded: true },
       marginPct: c.marginPct, sellerOverride: c.sellerOverride, source: c.source,
     }
   }), [historyQ.data, catalog])
-  const [festivalEvents, setFestivalEvents] = useState<FestivalEvent[]>(seedFestivalCalendar())
-
-  const [supplierPurchases, setSupplierPurchases] = useState<SupplierPurchaseRecord[]>([])
-  const [supplierDeliveries, setSupplierDeliveries] = useState<SupplierDeliveryRecord[]>([])
-  const [supplierRelationships, setSupplierRelationships] = useState<Record<string, SupplierRelationshipRecord>>({})
+  // Festival calendar: dated events stored per seller (confirmed or estimated, editable).
+  const festivalsQ = useApiQuery<{ events: ApiFestivalEvent[] }>(enabled ? '/api/festivals' : null, ['festivals', 'products', 'mandate'])
+  const festivalEvents = useMemo(() => festivalsQ.data?.events ?? [], [festivalsQ.data])
 
   // Autonomy level lives in the mandate; the approval queue lives on the server.
   const autonomyLevel = (mandateQ.data?.mandate.autonomyLevel ?? 2) as AutonomyLevel
-  const [signedMandate, setSignedMandate] = useState<SignedMandate>(INITIAL_SIGNED_MANDATE)
+  // The mandate the agents work under, as stored on the server (limits in rupees).
+  const signedMandate = useMemo<SignedMandate>(() => {
+    const m = mandateQ.data?.mandate
+    if (!m) return INITIAL_SIGNED_MANDATE
+    return {
+      ...INITIAL_SIGNED_MANDATE, autonomyLevel: m.autonomyLevel as AutonomyLevel, revoked: m.agentsPaused,
+      spendingLimits: { maxPerTransaction: rupees(m.maxOrderValue), maxDailyBudget: rupees(m.dailyBudget), maxPerCallCost: rupees(m.maxPerCallCost),
+        minGrossMarginPct: m.minNetMarginPct, maxDiscountPct: m.maxDiscountPct, maxPriceChangePct: m.maxPriceChangePct },
+    }
+  }, [mandateQ.data])
   const approvalsQ = useApiQuery<{ approvals: ApiApproval[]; pendingCount: number }>(enabled ? '/api/approvals?limit=200' : null, ['approvals'])
   const approvalQueue = useMemo<ApprovalQueueItem[]>(() => (approvalsQ.data?.approvals ?? []).map((a) => {
     const details: Record<string, unknown> = {}
@@ -97,21 +101,14 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
     return []
   })
 
-  /** Load the demo commerce data (called when the demo business loads). */
+  /** Refresh server-backed commerce data after the demo business loads. */
   const seedCommerceDemo = useCallback(() => {
-    setFestivalEvents(seedFestivalCalendar())
-    const sup = seedSupplierHistory()
-    setSupplierPurchases(sup.purchases)
-    setSupplierDeliveries(sup.deliveries)
-    setSupplierRelationships(sup.relationships)
-    setReportHistory(seedReportHistory())
-    setSignedMandate(INITIAL_SIGNED_MANDATE)
-  }, [])
+    store.invalidate('festivals', 'mandate', 'approvals')
+  }, [store])
 
-  /** Clear per-seller commerce data on sign-out. */
+  /** Clear this browser's exported-report list on sign-out. */
   const resetCommerce = useCallback(() => {
-    setSupplierPurchases([]); setSupplierDeliveries([]); setSupplierRelationships({})
-    setSignedMandate(INITIAL_SIGNED_MANDATE)
+    setReportHistory([])
   }, [])
 
   // Feature 4: AI Dynamic Pricing with strict financial safeguards
@@ -119,6 +116,8 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
     const body: Partial<ApiMandate> = {}
     if (rules.mode) body.pricingMode = rules.mode
     if (rules.minGrossMarginPct !== undefined) body.minGrossMarginPct = rules.minGrossMarginPct
+    if (rules.minNetMarginPct !== undefined) body.minNetMarginPct = rules.minNetMarginPct
+    if (rules.charmPricing !== undefined) body.charmPricing = rules.charmPricing
     if (rules.maxDiscountPct !== undefined) body.maxDiscountPct = rules.maxDiscountPct
     if (rules.maxPriceChangePct !== undefined) body.maxPriceChangePct = rules.maxPriceChangePct
     try {
@@ -170,8 +169,7 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
         toast.warning('Campaign sent for approval', { description: res.approval.description })
         return { success: true, queued: true, message: 'Queued for seller authorization.' }
       }
-      store.invalidate('products', 'analytics', 'activity', 'orders')
-      setFestivalEvents((prev) => prev.map((f) => (f.id === festivalId ? { ...f, status: 'Active' } : f)))
+      store.invalidate('products', 'analytics', 'activity', 'orders', 'festivals')
       toast.success(`Campaign Activated: ${fest.name}`, { description: `${discountPct}% festive pricing applied to ${items.length} SKUs in your catalogue.` })
       return { success: true, message: 'Campaign activated successfully.' }
     } catch (e) {
@@ -180,44 +178,6 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
       return { success: false, message: msg }
     }
   }, [festivalEvents, catalog, store])
-
-  // Feature 6: Supplier Intelligence
-  const getSupplierPerformance = useCallback((supplierId: string) => {
-    const rel = supplierRelationships[supplierId]
-    if (!rel) return null
-    return calculateSupplierScore(rel)
-  }, [supplierRelationships])
-
-  const getAiSupplierRecommendation = useCallback((sku: string, urgency: 'low' | 'normal' | 'urgent', targetQty = 300) => {
-    const p = catalog.find((x) => x.sku === sku)
-    const pName = p ? p.name : sku
-    const candidateQuotes = [
-      { supplierId: 'SUP-A', name: 'Supplier A — NovaSource Traders', quote: 198, days: 5, onTime: 85, score: 86.4 },
-      { supplierId: 'SUP-B', name: 'Supplier B — Kedar Electronics', quote: 195, days: 3, onTime: 98, score: 94.2 },
-      { supplierId: 'SUP-C', name: 'Supplier C — Sona Wholesale', quote: 189, days: 8, onTime: 72, score: 77.8 },
-    ]
-
-    let bestId = 'SUP-B'
-    let reason = ''
-
-    if (urgency === 'urgent') {
-      bestId = 'SUP-B'
-      reason = `Supplier B is recommended for ${pName}: delivers in 3 days with a 98% on-time delivery rate. Fast dispatch protects against imminent stockout despite ₹6/unit premium over Supplier C.`
-    } else if (urgency === 'low' && targetQty >= 500) {
-      bestId = 'SUP-C'
-      reason = `Supplier C is recommended for bulk replenishment of ${pName}: lowest quoted price (₹189/unit) saves ₹1,800–₹2,700 on bulk order with sufficient 8-day delivery window.`
-    } else {
-      bestId = 'SUP-B'
-      reason = `Supplier B is recommended overall for ${pName}: highest supplier composite score (94.2/100), 0 quality disputes, and successful historical negotiation record (consistently settles at ₹180/unit).`
-    }
-
-    const comparison = candidateQuotes.map((c) => ({
-      ...c,
-      verdict: c.supplierId === bestId ? 'Recommended by AI' : c.days > 6 ? 'Delivery risk' : 'Higher cost',
-    }))
-
-    return { recommendedSupplierId: bestId, reason, comparison }
-  }, [catalog])
 
   // Feature 7 & 10: AI Autonomy & Approval Queue
   const setAutonomyLevel = useCallback(async (lvl: AutonomyLevel) => {
@@ -230,7 +190,6 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
       const res = await api<{ mandate: ApiMandate }>('/api/mandate', { method: 'PATCH', body: { autonomyLevel: lvl } })
       store.setData('/api/mandate', { ...(mandateQ.data ?? {}), mandate: res.mandate })
       store.invalidate('mandate', 'activity')
-      setSignedMandate((prev) => ({ ...prev, autonomyLevel: lvl }))
       toast.success(`Autonomy updated: ${labels[lvl]}`, { description: 'Saved to your mandate on the server.' })
     } catch (e) {
       toast.error('Autonomy level not saved', { description: e instanceof ApiError ? e.message : undefined })
@@ -242,9 +201,7 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
     try {
       const a = await api<ApiApproval>(`/api/approvals/${id}/approve`, { method: 'POST' })
       store.invalidate('approvals', 'products', 'analytics', 'activity', 'orders', 'negotiations', 'escrow', 'wallet')
-      if (a.actionType === 'bulk_price_change' && typeof a.payload.ref === 'string') {
-        setFestivalEvents((prev) => prev.map((f) => (f.id === a.payload.ref ? { ...f, status: 'Active' } : f)))
-      }
+      if (a.actionType === 'bulk_price_change') store.invalidate('festivals')
       toast.success('Approved and executed', { description: a.title })
     } catch (e) {
       store.invalidate('approvals')
@@ -264,7 +221,6 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
 
   const emergencyKillSwitch = useCallback(() => {
     void pauseAgents() // server-side pause: the backend then refuses every agent call
-    setSignedMandate((prev) => ({ ...prev, revoked: true }))
     addActivity({
       agent: 'Security System',
       action: 'EMERGENCY AI KILL-SWITCH TRIGGERED',
@@ -291,10 +247,9 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
 
 
   return {
-    pricingRules, priceHistory, festivalEvents, supplierPurchases, supplierDeliveries,
-    supplierRelationships, autonomyLevel, signedMandate, approvalQueue, reportHistory,
+    pricingRules, priceHistory, festivalEvents, autonomyLevel, signedMandate, approvalQueue, reportHistory,
     executeReprice, updatePricingRules, applyFestivalCampaign, setAutonomyLevel, approveQueuedAction,
-    rejectQueuedAction, emergencyKillSwitch, saveGeneratedReport, getSupplierPerformance, getAiSupplierRecommendation,
+    rejectQueuedAction, emergencyKillSwitch, saveGeneratedReport,
     seedCommerceDemo, resetCommerce,
   }
 }

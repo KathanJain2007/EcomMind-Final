@@ -18,36 +18,24 @@ from sqlalchemy.orm import Session
 
 from .models import (
     RFQ, ActivityEvent, AgentCall, AgentRun, Approval, AuthSession, EmailVerification, ImportBatch, Business, CompetitorPrice, Escrow, LogisticsQuote, Mandate, Negotiation,
-    MarketplaceListing, MarketplaceOrder, NegotiationMessage, PriceChange, Product, ReturnStat, SalesDaily, ServiceAgent, StockMovement, Supplier, SupplierQuote, User,
-    WalletTxn,
+    MarketplaceListing, MarketplaceOrder, NegotiationMessage, PriceChange, Product, ReturnStat, SalesChannelDaily, SalesDaily, ServiceAgent,
+    StockMovement, Supplier, SupplierQuote, User, WalletTxn, FestivalEvent,
 )
 from .security import new_id, sign
+from .services import registry
+from .services.metrics import ist_today
 
 IST = timezone(timedelta(hours=5, minutes=30))
+# The demo's stock history starts this long before today: opening stock first, then the sample deals.
+DEMO_HISTORY_START = timedelta(days=10)
 
 
 def rupees(x: float) -> int:
     return int(round(x * 100))
 
 
-SERVICE_AGENTS = [
-    dict(id="agent-forecast-01", name="Demand Forecast Agent", type="Compute", operation="demand_forecast", price_per_call=rupees(4), unit="per forecast",
-         rating=4.8, calls_served=12840, latency="~900ms", icon="trending-up",
-         capabilities=["30-day demand prediction", "Seasonality detection", "Reorder quantity"],
-         description="Predicts SKU-level demand for the next 7 and 30 days using your sales history and seasonal signals."),
-    dict(id="agent-price-02", name="Market Price Agent", type="Data", operation="market_price", price_per_call=rupees(2), unit="per query",
-         rating=4.6, calls_served=22110, latency="~600ms", icon="chart",
-         capabilities=["Competitor price tracking", "Suggested price", "Margin impact"],
-         description="Scans Amazon, Flipkart and Meesho for competitor pricing and suggests a price within your margin and repricing limits."),
-    dict(id="agent-return-03", name="Return Risk Agent", type="Data", operation="return_risk", price_per_call=rupees(1), unit="per score",
-         rating=4.5, calls_served=40213, latency="~400ms", icon="shield-alert",
-         capabilities=["Pincode RTO risk", "Product return risk", "High-risk regions"],
-         description="Scores return and RTO risk by product and pincode so you can act before returns eat your margin."),
-    dict(id="agent-logistics-04", name="Logistics Agent", type="Service", operation="logistics_quote", price_per_call=rupees(1), unit="per quote",
-         rating=4.7, calls_served=18330, latency="~700ms", icon="truck",
-         capabilities=["Courier cost estimates", "Delivery time", "Courier recommendation"],
-         description="Compares courier options on cost, speed and COD support, then recommends the best fit per order."),
-]
+# Specialist agents come from the shared registry (app/data/agents.json).
+SERVICE_AGENTS = registry.seed_rows()
 
 SUPPLIERS = [
     dict(id="SUP-A", name="Supplier A — NovaSource Traders", agent_id="sup-agent-a7", location="Delhi NCR", rating=4.4, reviews=312, verified=True, auto_respond=True),
@@ -98,11 +86,68 @@ DEMO_COMPETITORS = {
 }
 
 
+# Demo channel mix: where UrbanNest Living's sales come from. Instagram doesn't carry the lamp or bottle.
+DEMO_CHANNEL_MIX = {"amazon": 0.42, "flipkart": 0.27, "meesho": 0.16, "shopify": 0.08, "instagram": 0.07}
+NOT_ON_INSTAGRAM = ("LED-005", "BOT-004")
+
+
+def demo_channels(sku: str) -> list[str]:
+    return [c for c in DEMO_CHANNEL_MIX if not (c == "instagram" and sku in NOT_ON_INSTAGRAM)]
+
+
+def _split(total: int, weights: dict[str, float], rng: random.Random) -> dict[str, int]:
+    """Split a whole number across channels: proportional, remainders to the largest fractions."""
+    if total <= 0:
+        return {c: 0 for c in weights}
+    jittered = {c: w * (0.8 + rng.random() * 0.4) for c, w in weights.items()}
+    norm = sum(jittered.values())
+    raw = {c: total * w / norm for c, w in jittered.items()}
+    out = {c: int(v) for c, v in raw.items()}
+    for c in sorted(raw, key=lambda c: raw[c] - out[c], reverse=True)[: total - sum(out.values())]:
+        out[c] += 1
+    return out
+
+
+def split_demo_day(units: int, orders: int, weights: dict[str, float], rng: random.Random) -> dict[str, tuple[int, int]]:
+    """Split one day's units and orders across channels so both add up exactly and every channel
+    with units has between 1 and that many orders."""
+    u = _split(units, weights, rng)
+    live = sorted((c for c in u if u[c] > 0), key=lambda c: -u[c])
+    if orders < len(live):  # fewer orders than selling channels: fold the smallest channels into the largest
+        for c in live[orders:]:
+            u[live[0]] += u[c]
+            u[c] = 0
+        live = live[:orders]
+    o = {c: 1 for c in live}
+    left = orders - len(live)
+    while left > 0:
+        c = max((c for c in live if o[c] < u[c]), key=lambda c: (u[c] - o[c]) / u[c])
+        o[c] += 1
+        left -= 1
+    return {c: (u[c], o.get(c, 0)) for c in weights if u[c]}
+
+
+def add_demo_day(db: Session, bid: int, sku: str, day: date, units: int, orders: int, price: int) -> None:
+    """One day's demo sales: the total row plus its channel split."""
+    db.add(SalesDaily(business_id=bid, day=day, sku=sku, units=units, orders=orders, revenue=units * price))
+    if not units:
+        return
+    weights = {c: DEMO_CHANNEL_MIX[c] for c in demo_channels(sku)}
+    for c, (cu, co) in split_demo_day(units, orders, weights, random.Random(f"demo-channels:{sku}:{day.isoformat()}")).items():
+        db.add(SalesChannelDaily(business_id=bid, day=day, sku=sku, channel=c, units=cu, orders=co, revenue=cu * price))
+
+
 def seed_network(db: Session) -> None:
     """Insert shared network data once. Never overwrites call counters."""
     for a in SERVICE_AGENTS:
-        if not db.get(ServiceAgent, a["id"]):
-            db.add(ServiceAgent(availability="Online", **a))
+        existing = db.get(ServiceAgent, a["id"])
+        if existing:
+            # The registry is the source of truth for names, prices and copy; the call counter is kept.
+            for k, v in a.items():
+                setattr(existing, k, v)
+        else:
+            # calls_served counts real successful calls from here on; no invented starting number.
+            db.add(ServiceAgent(availability="Online", rating=0.0, calls_served=0, **a))
     for s in SUPPLIERS:
         existing = db.get(Supplier, s["id"])
         if existing:
@@ -155,7 +200,7 @@ def clear_store(db: Session, bid: int) -> None:
     # and escrow balances only make sense next to the ledger that funded them.
     neg_ids = select(Negotiation.id).where(Negotiation.business_id == bid)
     db.execute(delete(NegotiationMessage).where(NegotiationMessage.negotiation_id.in_(neg_ids)))
-    for model in (ImportBatch, Approval, Escrow, StockMovement, PriceChange, MarketplaceOrder, MarketplaceListing, Negotiation, RFQ, SalesDaily, ReturnStat, CompetitorPrice, WalletTxn,
+    for model in (ImportBatch, Approval, Escrow, StockMovement, PriceChange, MarketplaceOrder, MarketplaceListing, Negotiation, RFQ, SalesDaily, SalesChannelDaily, FestivalEvent, ReturnStat, CompetitorPrice, WalletTxn,
                   ActivityEvent, AgentCall, Product):
         db.execute(delete(model).where(model.business_id == bid))
     for model in (SupplierQuote, LogisticsQuote, Supplier):  # the seller's own imported network data
@@ -174,17 +219,15 @@ def load_demo_business(db: Session, business: Business, user: User, with_deals: 
         db.add(Product(business_id=bid, sku=p["sku"], name=p["name"], category=p["category"], price=rupees(p["price"]),
                        cost=rupees(p["cost"]), stock=p["stock"], avg_daily_sales=p["avg"], return_rate=p["rr"], icon=p["icon"]))
         db.add(StockMovement(business_id=bid, sku=p["sku"], delta=p["stock"], resulting_stock=p["stock"], kind="opening",
-                             reason="Opening stock (demo data)", created_at=_today_at(8, 0)))
+                             reason="Opening stock (demo data)", created_at=_today_at(8, 0) - DEMO_HISTORY_START))
         # Listed on every channel (Instagram only for small items); price and stock come from the product.
-        for channel in ("amazon", "flipkart", "meesho", "shopify", "instagram"):
-            if channel == "instagram" and p["sku"] in ("LED-005", "BOT-004"):
-                continue
+        for channel in demo_channels(p["sku"]):
             db.add(MarketplaceListing(id=f"LST-{channel[:3].upper()}-{p['sku']}-{bid}", business_id=bid, channel=channel,
                                       sku=p["sku"], title=p["name"], mrp=rupees(round(p["price"] * 1.35)), status="active"))
 
     # 90 days of daily sales: slow growth, weekly seasonality, fixed-seed noise.
     rng = random.Random(20261031)
-    today = date.today()
+    today = ist_today()
     for p in DEMO_PRODUCTS:
         trend = 0.75 + rng.random() * 0.15
         for d in range(89, -1, -1):
@@ -196,7 +239,7 @@ def load_demo_business(db: Session, business: Business, user: User, with_deals: 
             units = max(0, round(p["avg"] * growth * weekly * noise))
             # Most orders are single units; a share are multi-unit baskets.
             orders = units if units < 2 else max(1, round(units / (1.08 + rng.random() * 0.2)))
-            db.add(SalesDaily(business_id=bid, day=day, sku=p["sku"], units=units, orders=orders, revenue=units * rupees(p["price"])))
+            add_demo_day(db, bid, p["sku"], day, units, orders, rupees(p["price"]))
 
     for pin, city, sku, orders, rets in DEMO_RETURNS:
         db.add(ReturnStat(business_id=bid, pincode=pin, city=city, sku=sku, orders=orders, returns=rets))
@@ -280,6 +323,13 @@ def _seed_demo_deals(db: Session, business: Business, user: User) -> None:
                                              target_unit_price=rupees(target), delivery_location=business.location_text or "Jaipur",
                                              delivery_days=7, idempotency_key=f"demo-deal-{sku}")
             esc = None
+            if neg.strategy_status == "pending_approval":
+                # The sample deals show the seller approving EcomMind's negotiation plan.
+                from .models import Approval
+                from .services import approvals as approvals_svc
+                a = db.scalar(select(Approval).where(Approval.business_id == bid, Approval.dedupe_key == f"strategy:{neg.id}"))
+                if a:
+                    approvals_svc.approve(db, a, user)
             if outcome != "offer":
                 esc = neg_svc.accept_offer(db, neg, user.id)
                 if outcome in ("dispatched", "released"):
@@ -348,7 +398,7 @@ def refresh_demo_sales(db: Session, business: Business) -> int:
     SKUs are filled, and only on days that have no row yet."""
     avg = {p["sku"]: p["avg"] for p in DEMO_PRODUCTS}
     products = db.scalars(select(Product).where(Product.business_id == business.id, Product.sku.in_(list(avg)))).all()
-    today = date.today()
+    today = ist_today()
     added = 0
     for p in products:
         days = set(db.scalars(select(SalesDaily.day).where(SalesDaily.business_id == business.id, SalesDaily.sku == p.sku)).all())
@@ -358,7 +408,10 @@ def refresh_demo_sales(db: Session, business: Business) -> int:
         while day <= today:
             if day not in days:
                 units, orders = _demo_day_units(p.sku, avg[p.sku], day)
-                db.add(SalesDaily(business_id=business.id, day=day, sku=p.sku, units=units, orders=orders, revenue=units * p.price))
+                # A channel split left behind without its day total is replaced along with it.
+                db.execute(delete(SalesChannelDaily).where(SalesChannelDaily.business_id == business.id,
+                                                           SalesChannelDaily.sku == p.sku, SalesChannelDaily.day == day))
+                add_demo_day(db, business.id, p.sku, day, units, orders, p.price)
                 added += 1
             day += timedelta(days=1)
     if added:

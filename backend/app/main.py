@@ -12,7 +12,7 @@ from . import db as dbmod
 from . import errors
 from .config import settings
 from .migrations import migrate
-from .routers import activity, agent, analytics, approvals, auth, business, escrow, imports, marketplace, places, pricing, rfq, store
+from .routers import activity, agent, analytics, approvals, auth, business, escrow, festivals, imports, marketplace, places, pricing, reports, rfq, store
 from .seed import seed_network
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -61,7 +61,7 @@ def create_app() -> FastAPI:
     async def unexpected_error(request: Request, _exc: Exception):
         return _add_security_headers(request, PlainTextResponse("Internal Server Error", status_code=500))
 
-    for r in (auth.router, business.router, places.router, store.router, rfq.router, escrow.router, pricing.router, marketplace.router, approvals.router, imports.router, analytics.router, activity.router, agent.router):
+    for r in (auth.router, business.router, places.router, store.router, rfq.router, escrow.router, pricing.router, marketplace.router, approvals.router, imports.router, analytics.router, activity.router, agent.router, festivals.router, reports.router):
         app.include_router(r)
 
     @app.get("/api/health")

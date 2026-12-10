@@ -1,7 +1,9 @@
 """Repricing: the only way a product's selling price changes.
 
 Each request is checked against the seller's mandate:
-  * gross margin at the new price >= min_gross_margin_pct
+  * net margin at the new price >= min_net_margin_pct on every channel the
+    product sells on (after GST, commission, fixed fee, shipping, packaging and
+    expected returns: the Profit Calculator's fee model, services/unit_economics.py)
   * |change| <= max_price_change_pct (festival markdowns use max_discount_pct instead)
   * a markdown never exceeds max_discount_pct
 and, for agent-initiated changes, the pricing mode must be "autonomous".
@@ -43,7 +45,9 @@ class Evaluation:
     old_price: int
     new_price: int
     pct_change: float
-    margin_pct: float
+    margin_pct: float  # net margin on the weakest channel
+    gross_margin_pct: float
+    worst_channel: str
     min_margin_met: bool
     max_change_met: bool
     max_discount_met: bool
@@ -69,19 +73,24 @@ class Evaluation:
     def safeguards(self, m: Mandate) -> dict:
         return {"minMarginMet": self.min_margin_met, "maxChangeMet": self.max_change_met,
                 "maxDiscountMet": self.max_discount_met, "modeAllows": self.mode_allows,
-                "marginPct": self.margin_pct, "pctChange": self.pct_change,
-                "minGrossMarginPct": m.min_gross_margin_pct, "allowedChangePct": self.band_pct,
+                "marginPct": self.margin_pct, "netMarginPct": self.margin_pct, "grossMarginPct": self.gross_margin_pct,
+                "worstChannel": self.worst_channel, "pctChange": self.pct_change,
+                "minNetMarginPct": m.min_net_margin_pct, "allowedChangePct": self.band_pct, "commissionsIncluded": True,
                 "maxDiscountPct": m.max_discount_pct, "pricingMode": m.pricing_mode, "autonomyLevel": m.autonomy_level}
 
 
-def evaluate(p: Product, new_price: int, m: Mandate, source: str) -> Evaluation:
+def evaluate(p: Product, new_price: int, m: Mandate, source: str, channels: Optional[list] = None) -> Evaluation:
+    from ..integrations import marketplaces as mk
+    from . import unit_economics as ue
     pct = round((new_price - p.price) / p.price * 100, 1) if p.price else 100.0
-    margin = gross_margin_pct(new_price, p.cost)
+    w = ue.worst(p, new_price, channels or list(mk.CHANNELS.values()))
+    margin = round(w.margin_pct, 1)
     band = m.max_discount_pct if source == "festival" else m.max_price_change_pct
     discount = max(0.0, -pct)
     return Evaluation(
         old_price=p.price, new_price=new_price, pct_change=pct, margin_pct=margin,
-        min_margin_met=margin >= m.min_gross_margin_pct,
+        gross_margin_pct=gross_margin_pct(new_price, p.cost), worst_channel=w.channel,
+        min_margin_met=margin >= m.min_net_margin_pct,
         max_change_met=abs(pct) <= band,
         max_discount_met=discount <= m.max_discount_pct,
         mode_allows=source != "agent" or m.pricing_mode == "autonomous",
@@ -93,7 +102,7 @@ def evaluate(p: Product, new_price: int, m: Mandate, source: str) -> Evaluation:
 def _explain(ev: Evaluation, m: Mandate) -> str:
     parts = []
     if not ev.min_margin_met:
-        parts.append(f"gross margin would be {ev.margin_pct}% (floor {m.min_gross_margin_pct:g}%)")
+        parts.append(f"net margin on {ev.worst_channel.title()} would be {ev.margin_pct}% (floor {m.min_net_margin_pct:g}%)")
     if not ev.max_change_met:
         parts.append(f"a {ev.pct_change:+g}% move is outside the ±{ev.band_pct:g}% band")
     if not ev.max_discount_met:
@@ -134,7 +143,7 @@ def apply(db: Session, p: Product, ev: Evaluation, m: Mandate, *, reason: str, s
     log_activity(db, p.business_id, agent=actor[:80],
                  action=f"Repriced {p.name}: {inr(ev.old_price)} → {inr(ev.new_price)} ({ev.pct_change:+g}%)",
                  product=p.name, status="warning" if override else "success",
-                 detail=f"{reason} · gross margin {ev.margin_pct}%" + (" · approved by seller outside mandate limits" if override else ""),
+                 detail=f"{reason} · net margin {ev.margin_pct}% on {ev.worst_channel.title()}" + (" · approved by seller outside mandate limits" if override else ""),
                  ref=pc.id)
     return pc
 
@@ -154,7 +163,8 @@ def change_price(db: Session, business_id: int, sku: str, new_price: int, *, rea
     m = get_mandate(db, business_id)
     if source == "agent" and m.agents_paused:
         raise ApiError(403, "agents_paused", "All agents are paused. Resume EcomMind before agents change prices.")
-    ev = evaluate(p, new_price, m, source)
+    from . import unit_economics as ue
+    ev = evaluate(p, new_price, m, source, ue.selling_channels(db, p))
     if ev.violations and not approved:
         raise ApiError(409, "needs_approval", f"{p.name}: {_explain(ev, m)}. This change needs your approval.",
                        details={"sku": p.sku, "productName": p.name, "oldPrice": p.price, "newPrice": new_price,
@@ -197,3 +207,83 @@ def request_change(db: Session, business_id: int, sku: str, new_price: int, *, r
                      "source": source, "safeguards": d["safeguards"]},
             dedupe_key=f"price:{d['sku']}:{d['newPrice']}")
         return "queued", a
+
+
+# --------------------------------------------------------------------------- suggestions
+
+SCARCE_INCREASE_PCT = 3.0  # the most the agent nudges a price up when stock is short
+
+
+def suggest_price(db: Session, p: Product, m: Mandate) -> dict:
+    """Suggest a price from competitor prices, inside the net-margin floor and the repricing band.
+
+    Inventory comes first: when stock on hand covers fewer days than the supplier lead time plus the
+    safety-stock days, a price cut would only sell out faster. Then the price is held, or nudged up by
+    at most 3% (within the band) when the cheapest competitor is not below the current price.
+    Prices are whole rupees, ending in 9 when charm pricing is on."""
+    from ..models import CompetitorPrice
+    from . import replenishment, unit_economics as ue
+
+    rows = db.scalars(select(CompetitorPrice).where(CompetitorPrice.business_id == p.business_id,
+                                                    CompetitorPrice.sku == p.sku)).all()
+    competitors = [{"channel": r.channel, "price": r.price} for r in rows]
+    channels = ue.selling_channels(db, p)
+    floor = ue.net_margin_floor_price(p, channels, m.min_net_margin_pct)
+    band_low = round(p.price * (1 - m.max_price_change_pct / 100))
+    band_high = round(p.price * (1 + m.max_price_change_pct / 100))
+    lower = max(band_low, floor or 0)
+
+    plan = replenishment.plan_product(db, p, m)
+    on_hand_cover = replenishment.cover_days(p.stock, replenishment.intelligence.forecast(db, p)["predictedDaily"])
+    daily = plan["forecastDaily"] or 0
+    safety_days = round(plan["safetyStock"] / daily, 1) if daily else 0.0
+    needed = plan["leadTimeDays"] + safety_days
+    scarce = on_hand_cover is not None and on_hand_cover < needed
+    inventory = {"coverDays": on_hand_cover, "leadTimeDays": plan["leadTimeDays"], "safetyDays": safety_days,
+                 "neededDays": round(needed, 1), "scarce": scarce}
+
+    def margins(price: int) -> dict:
+        w = ue.worst(p, price, channels)
+        return {"netPct": round(w.margin_pct, 1), "worstChannel": w.channel, "grossPct": gross_margin_pct(price, p.cost)}
+
+    base = {"competitors": competitors, "marginFloor": floor, "minNetMarginPct": m.min_net_margin_pct, "inventory": inventory,
+            "band": {"low": band_low, "high": band_high, "pct": m.max_price_change_pct}, "charmPricing": m.charm_pricing,
+            "marginNowPct": margins(p.price)["netPct"], "netByChannel": [e.out() for e in ue.by_channel(p, p.price, channels)]}
+    if not competitors:
+        return {**base, "suggestedPrice": None, "lowestCompetitor": None, "limitedBy": None,
+                "reason": "No competitor prices on file for this product."}
+    lowest = min(c["price"] for c in competitors)
+    target = lowest * 1.02  # ~2% above the cheapest channel
+    limited_by = None
+    if scarce:
+        if lowest >= p.price:
+            up = min(SCARCE_INCREASE_PCT, m.max_price_change_pct)
+            suggested = ue.whole_rupees(p.price * (1 + up / 100), charm=m.charm_pricing, at_least=p.price, at_most=band_high)
+            if suggested <= p.price:
+                suggested = p.price
+            reason = (f"Stock covers {on_hand_cover} days, less than the {needed:g} days until a reorder arrives "
+                      f"(lead time {plan['leadTimeDays']} + {safety_days:g} safety days). No price cut; a small increase is within your band "
+                      f"because the cheapest competitor is {inr(lowest)}.")
+        else:
+            suggested = p.price
+            reason = (f"Stock covers {on_hand_cover} days, less than the {needed:g} days until a reorder arrives "
+                      f"(lead time {plan['leadTimeDays']} + {safety_days:g} safety days). Holding the price instead of matching "
+                      f"the cheapest competitor at {inr(lowest)}.")
+        limited_by = "inventory"
+    else:
+        suggested = ue.whole_rupees(min(max(target, lower), band_high), charm=m.charm_pricing, at_least=lower, at_most=band_high)
+        if floor and suggested < floor:
+            suggested = ue.whole_rupees(floor, charm=m.charm_pricing, at_least=floor)
+            limited_by = "net margin floor"
+        elif target < lower:
+            limited_by = "net margin floor" if floor and floor >= band_low else "repricing limit"
+        elif target > band_high:
+            limited_by = "repricing limit"
+        reason = f"Cheapest competitor is {inr(lowest)}; aiming about 2% above it"
+        if limited_by:
+            reason += f", limited by your {limited_by}"
+        reason += "."
+    at = margins(suggested)
+    return {**base, "lowestCompetitor": lowest, "suggestedPrice": suggested, "limitedBy": limited_by, "reason": reason,
+            "marginAtSuggestedPct": at["netPct"], "grossMarginAtSuggestedPct": at["grossPct"], "worstChannel": at["worstChannel"],
+            "netByChannelAtSuggested": [e.out() for e in ue.by_channel(p, suggested, channels)]}

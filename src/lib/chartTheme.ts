@@ -16,6 +16,8 @@ export const GRID_STROKE = 'hsl(var(--border))'
 /** GET /api/analytics/summary — money in paise. */
 export interface Summary {
   days: number
+  window: import('@/lib/api').MetricWindow
+  limits: import('@/lib/api').ApiLimits
   revenue: number; orders: number; units: number; profit: number; avgOrderValue: number; grossMarginPct: number | null
   deltas: { revenue: number | null; orders: number | null; units: number | null; profit: number | null }
   productCount: number; needsAttention: number; inventoryValue: number

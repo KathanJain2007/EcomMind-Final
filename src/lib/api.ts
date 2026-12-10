@@ -175,7 +175,23 @@ export interface ApiMandate {
   maxDiscountPct: number
   pricingMode: 'manual' | 'recommendation' | 'autonomous'
   autonomyLevel: 1 | 2 | 3
+  /** Pricing guardrail on channel net margin (after GST, fees, shipping, packaging and returns). */
+  minNetMarginPct: number
+  /** Replenishment service level (sets safety stock). */
+  serviceLevelPct: number
+  /** Suggested prices end in 9. */
+  charmPricing: boolean
 }
+
+/** One reason line in a "Why" panel. */
+export interface WhyInput { label: string; value: string }
+export interface Why { inputs: WhyInput[]; rule: string; decision: string }
+
+/** The shared window every sales metric uses. */
+export interface MetricWindow { start: string; end: string; days: number; label: string }
+
+export interface LimitLine { limit: number; used: number; remaining: number; label: string; covers: string }
+export interface ApiLimits { dailyBudget: LimitLine; walletMicro: LimitLine; perCall: number; maxOrderValue: number; resetsAt: string }
 
 export interface ApiPriceChange {
   id: string
@@ -302,6 +318,8 @@ export interface ApiSupplierQuote {
   moq: number
   available: number
   validTill: string
+  /** Past its valid-till date: shown as Expired and never marked best. */
+  expired?: boolean
 }
 
 export interface ApiSupplier {
@@ -341,6 +359,11 @@ export interface ApiNegotiationMessage {
   createdAt: string
 }
 
+export interface ApiNegotiationStrategy {
+  offer: number; target: number; opening: number; walkAway: number; steps: number[]; quantity: number; summary: string
+  competing: { supplierId: string; supplierName: string; unitPrice: number; deliveryDays: number; validTill: string; verified: boolean }[]
+}
+
 export interface ApiNegotiation {
   id: string
   rfqId: string
@@ -356,6 +379,8 @@ export interface ApiNegotiation {
   agreedUnitPrice: number | null
   supplierDeliveryDays: number | null
   rounds: number
+  strategy: ApiNegotiationStrategy | null
+  strategyStatus: 'none' | 'proposed' | 'pending_approval' | 'approved' | 'running' | 'done' | 'rejected'
   createdAt: string
   updatedAt: string
   rfq: ApiRFQ
@@ -445,4 +470,64 @@ export interface ApiAgentRun {
 export interface ApiAgentRunsResponse {
   runs: ApiAgentRun[]
   schedule: { cron: string; label: string; enabled: boolean }
+}
+
+/* ------------------------------------------------------------------ replenishment engine */
+
+export interface ApiQuoteOption {
+  quoteId: string; supplierId: string; supplierName: string; supplierShort: string; verified: boolean
+  unitPrice: number; deliveryDays: number; moq: number; available: number | null; validTill: string; expired: boolean
+  quantity: number; landedCost: number; stockoutCost: number; expectedCost: number; arrivesInTime: boolean
+  shortfallDays: number; eligible: boolean; chosen: boolean; rejectedBecause: string[]
+}
+
+export interface ApiPlannedQuote {
+  quoteId: string; supplierId: string; supplierName: string; verified: boolean; unitPrice: number; quantity: number
+  moq: number; deliveryDays: number; total: number; validTill: string; stockoutCost: number
+}
+
+export interface ApiReplenishment {
+  sku: string; name: string; category: string; icon: string; status: string
+  stock: number; inbound: number; inboundOrders: { escrowId: string; quantity: number; status: string; supplierName: string }[]
+  position: number; forecastDaily: number; demand30: number; coverDays: number | null; stockoutDate: string | null
+  leadTimeDays: number; safetyStock: number; reorderPoint: number; orderUpTo: number; serviceLevelPct: number
+  reorderQty: number; plannedQty: number; daysToReorderPoint: number | null; urgency: 'now' | 'soon' | 'ok'; paused: boolean
+  quote: ApiPlannedQuote | null; bestQuote: ApiPlannedQuote | null; unverifiedSupplier: boolean
+  alternatives: ApiQuoteOption[]; referenceQuantity: number; why: Why
+  inProgress?: string | null
+}
+
+/* ------------------------------------------------------------------ ledger-derived supplier history */
+
+export interface ApiPurchaseOrder {
+  id: string; negotiationId: string; rfqId: string; orderDate: string; supplierId: string; supplierName: string
+  sku: string; productName: string; quantity: number; quotedPrice: number; finalPrice: number; total: number; savings: number
+  status: string; statusLabel: string; promisedDays: number | null; actualDays: number | null; onTime: boolean | null
+  rounds: number; deliveredAt: string | null
+}
+
+export interface ApiSupplierScore {
+  deliveryScore: number | null; fulfilmentScore: number | null; priceScore: number | null; negotiationScore: number | null
+  overallScore: number | null; basedOn: number; weights: Record<string, number>; missing: string[]
+}
+
+export interface ApiSupplierPerformance {
+  purchaseOrders: ApiPurchaseOrder[]
+  suppliers: { supplierId: string; name: string; location: string; verified: boolean; orders: number; completedOrders: number
+    openOrders: number; spend: number; unitsBought: number; savings: number; lastOrderAt: string | null; score: ApiSupplierScore | null }[]
+  notifications: { id: string; kind: string; title: string; body: string; ref: string; time: string }[]
+  totals: { spend: number; savings: number; orders: number; units: number }
+  method: string
+}
+
+/* ------------------------------------------------------------------ festival calendar */
+
+export interface ApiFestivalEvent {
+  id: string; dbId: number; name: string; kind: 'festival' | 'sale' | 'season' | 'occasion'
+  category: 'Major Festival' | 'Mega Sale Event' | 'Seasonal Promotion'
+  startDate: string; endDate: string; regions: string[]; categories: string[]; expectedDemandMultiplier: number
+  impactRating: 'Extreme' | 'High' | 'Medium'; source: string; confirmed: boolean; dateStatus: 'Confirmed' | 'Estimated'
+  editedBySeller: boolean; status: 'Upcoming' | 'Active' | 'Completed'; daysUntil: number; durationDays: number
+  suggestedSkus: string[]; suggestedDiscountPct: number; stockBufferNeeded: number; aiRecommendation: string
+  description: string; campaignAppliedAt: string | null
 }

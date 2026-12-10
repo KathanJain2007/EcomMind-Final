@@ -3,7 +3,7 @@ randomised or hard-coded. The frontend uses these for KPI cards and charts."""
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import or_, func, select
@@ -11,8 +11,9 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import current_business
-from ..models import Business, Product, SalesDaily, ServiceAgent, Supplier
-from ..services import intelligence
+from ..models import Business, Product, Supplier
+from ..services import intelligence, metrics, registry
+from ..services.ledger import limits_out
 from ..services.ledger import budget_consumed_today, get_mandate, wallet_balance
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
@@ -20,99 +21,59 @@ router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 Days = Query(default=30, ge=1, le=365)
 
 
-def _products(db: Session, biz: Business, category: str | None) -> dict[str, Product]:
-    rows = db.scalars(select(Product).where(Product.business_id == biz.id)).all()
-    return {p.sku: p for p in rows if not category or category == "All" or p.category == category}
-
-
-def _window(days: int, offset: int = 0) -> tuple[date, date]:
-    end = date.today() - timedelta(days=offset)
-    return end - timedelta(days=days - 1), end
-
-
-def _totals(db: Session, biz: Business, products: dict[str, Product], days: int, offset: int = 0) -> dict:
-    start, end = _window(days, offset)
-    rows = db.execute(select(SalesDaily.sku, func.sum(SalesDaily.units), func.sum(SalesDaily.orders), func.sum(SalesDaily.revenue))
-                      .where(SalesDaily.business_id == biz.id, SalesDaily.day >= start, SalesDaily.day <= end)
-                      .group_by(SalesDaily.sku)).all()
-    units = orders = revenue = profit = 0
-    for sku, u, o, r in rows:
-        if sku not in products:
-            continue
-        p = products[sku]
-        units, orders, revenue = units + (u or 0), orders + (o or 0), revenue + (r or 0)
-        profit += (u or 0) * (p.price - p.cost)
-    return {"units": units, "orders": orders, "revenue": revenue, "profit": profit}
-
-
-def _delta(cur: float, prev: float) -> float | None:
-    return round((cur - prev) / prev * 100, 1) if prev else None
-
-
 @router.get("/summary")
 def summary(days: int = Days, category: str | None = None, biz: Business = Depends(current_business), db: Session = Depends(get_db)):
-    products = _products(db, biz, category)
-    cur = _totals(db, biz, products, days)
-    prev = _totals(db, biz, products, days, offset=days)
-    statuses = [intelligence.stock_status(p) for p in products.values()]
+    products = [p for p in db.scalars(select(Product).where(Product.business_id == biz.id)).all()
+                if not category or category == "All" or p.category == category]
+    m = metrics.summary(db, biz.id, days, category=category)
+    statuses = [intelligence.stock_status(p) for p in products]
     mandate = get_mandate(db, biz.id)
-    online = db.scalar(select(func.count()).select_from(ServiceAgent).where(ServiceAgent.availability == "Online")) or 0
-    suppliers = db.scalar(select(func.count()).select_from(Supplier)) or 0
+    online = len(registry.service_agents())
+    suppliers = db.scalar(select(func.count()).select_from(Supplier).where(
+        or_(Supplier.business_id.is_(None), Supplier.business_id == biz.id))) or 0
     agents_running = biz.agent_status == "active" and not mandate.agents_paused
     db.commit()
     return {
-        "days": days, "category": category or "All",
-        "revenue": cur["revenue"], "orders": cur["orders"], "units": cur["units"], "profit": cur["profit"],
-        "avgOrderValue": round(cur["revenue"] / cur["orders"]) if cur["orders"] else 0,
-        "grossMarginPct": round(cur["profit"] / cur["revenue"] * 100, 1) if cur["revenue"] else None,
-        "deltas": {k: _delta(cur[k], prev[k]) for k in ("revenue", "orders", "units", "profit")},
+        "days": days, "category": category or "All", "window": m["window"],
+        "revenue": m["revenue"], "orders": m["orders"], "units": m["units"], "profit": m["grossProfit"], "cogs": m["cogs"],
+        "avgOrderValue": m["avgOrderValue"], "grossMarginPct": m["grossMarginPct"],
+        "deltas": {"revenue": m["deltas"]["revenue"], "orders": m["deltas"]["orders"], "units": m["deltas"]["units"],
+                   "profit": m["deltas"]["grossProfit"], "avgOrderValue": m["deltas"]["avgOrderValue"]},
         "productCount": len(products),
         "needsAttention": sum(s in ("Critical", "Low Stock", "Out of Stock") for s in statuses),
-        "inventoryValue": sum(p.stock * p.cost for p in products.values()),
-        # EcomMind itself + online service agents, when not paused.
+        "inventoryValue": sum(p.stock * p.cost for p in products),
+        # The EcomMind core agent + the specialist agents in the registry, when not paused.
         "activeAgents": (online + 1) if agents_running else 0,
         "agentsDiscovered": online + suppliers,
         "walletBalance": wallet_balance(db, biz.id),
         "budget": {"daily": mandate.daily_budget, "consumedToday": budget_consumed_today(db, biz.id)},
+        "limits": limits_out(db, biz.id, mandate),
     }
 
 
 @router.get("/daily")
 def daily(days: int = Days, category: str | None = None, biz: Business = Depends(current_business), db: Session = Depends(get_db)):
-    products = _products(db, biz, category)
-    start, end = _window(days)
-    rows = db.execute(select(SalesDaily.day, SalesDaily.sku, SalesDaily.units, SalesDaily.orders, SalesDaily.revenue)
-                      .where(SalesDaily.business_id == biz.id, SalesDaily.day >= start, SalesDaily.day <= end)).all()
-    by_day: dict[date, dict] = {start + timedelta(days=i): {"revenue": 0, "orders": 0, "units": 0} for i in range(days)}
-    for d, sku, u, o, r in rows:
-        if sku in products:
-            b = by_day[d]
-            b["units"] += u
-            b["orders"] += o
-            b["revenue"] += r
-    has_data = any(v["units"] for v in by_day.values())
-    return {"days": days, "series": [{"date": d.isoformat(), **v} for d, v in sorted(by_day.items())] if has_data else []}
+    w = metrics.window(days)
+    series = metrics.daily(db, biz.id, w, category=category)
+    return {"days": days, "window": w.out(), "series": series if any(d["units"] for d in series) else []}
 
 
 @router.get("/products")
 def by_product(days: int = Days, category: str | None = None, biz: Business = Depends(current_business), db: Session = Depends(get_db)):
-    products = _products(db, biz, category)
-    start, end = _window(days)
-    rows = db.execute(select(SalesDaily.sku, func.sum(SalesDaily.units), func.sum(SalesDaily.orders), func.sum(SalesDaily.revenue))
-                      .where(SalesDaily.business_id == biz.id, SalesDaily.day >= start, SalesDaily.day <= end)
-                      .group_by(SalesDaily.sku)).all()
-    agg = {sku: (u or 0, o or 0, r or 0) for sku, u, o, r in rows}
-    out = []
-    for p in products.values():
-        u, o, r = agg.get(p.sku, (0, 0, 0))
-        out.append({"sku": p.sku, "name": p.name, "category": p.category, "icon": p.icon, "units": u, "orders": o,
-                    "revenue": r, "profit": u * (p.price - p.cost),
-                    "marginPct": round((p.price - p.cost) / p.price * 100, 1) if p.price else None})
+    w = metrics.window(days)
+    out = metrics.by_product(db, biz.id, w, category=category)
     by_cat: dict[str, int] = defaultdict(int)
     for row in out:
         by_cat[row["category"]] += row["revenue"]
-    return {"days": days, "products": sorted(out, key=lambda x: -x["revenue"]),
+    return {"days": days, "window": w.out(), "products": out,
             "categories": [{"name": k, "revenue": v} for k, v in sorted(by_cat.items(), key=lambda kv: -kv[1])]}
+
+
+@router.get("/channels")
+def by_channel(days: int = Days, category: str | None = None, biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    w = metrics.window(days)
+    return {"days": days, "window": w.out(), "channels": metrics.by_channel(db, biz.id, w, category=category),
+            "total": metrics.totals(db, biz.id, w, category=category)}
 
 
 @router.get("/inventory")
@@ -128,7 +89,10 @@ def forecast(sku: str, days: int = Query(default=14, ge=7, le=60), biz: Business
     if not p:
         from ..errors import ApiError
         raise ApiError(404, "product_not_found", "Product not found.")
-    return intelligence.forecast(db, p, days)
+    f = intelligence.forecast(db, p, days)
+    f.pop("predictedDaily", None)
+    f.pop("historyDaily", None)
+    return f
 
 
 @router.get("/returns")
@@ -148,27 +112,34 @@ def logistics(biz: Business = Depends(current_business), db: Session = Depends(g
 
 @router.get("/recommendations")
 def recommendations(biz: Business = Depends(current_business), db: Session = Depends(get_db)):
-    """Recommendations derived from current stock, forecasts and return data."""
-    from ..models import SupplierQuote
+    """Restock recommendations from the replenishment engine, plus high-return pincodes."""
+    from ..services import replenishment
+    from ..services.agent_runner import restock_in_progress
 
     out = []
     rows = db.scalars(select(Product).where(Product.business_id == biz.id).order_by(Product.id)).all()
-    for p in rows:
-        status = intelligence.stock_status(p)
-        if status not in ("Critical", "Low Stock", "Out of Stock"):
+    for item in replenishment.plan(db, biz.id):
+        soon = item["urgency"] == "soon" and item["bestQuote"] and item["plannedQty"] > 0
+        if not soon and (item["urgency"] != "now" or item["reorderQty"] <= 0):
             continue
-        f = intelligence.forecast(db, p)
-        if f["reorderQty"] <= 0:
-            continue  # forecast demand is already covered; "order 0 units" isn't a recommendation
-        quote = db.scalar(select(SupplierQuote).where(SupplierQuote.sku == p.sku, or_(SupplierQuote.business_id.is_(None),
-                          SupplierQuote.business_id == biz.id)).order_by(SupplierQuote.unit_price))
-        lost = max(0, f["demand30"] - p.stock) * p.price
+        q = item["quote"] or item["bestQuote"]
+        busy = restock_in_progress(db, biz.id, item["sku"])
+        if soon and busy:  # a restock is already under way; planning another now would double-order
+            continue
+        cover = item["coverDays"]
+        lost = 0
+        if q and cover is not None and q["deliveryDays"] > cover:
+            lost = q["stockoutCost"]
         out.append({
-            "id": f"restock-{p.sku}", "priority": "High" if status != "Low Stock" else "Medium", "sku": p.sku,
-            "title": f"Restock {p.name}",
-            "reason": f"{p.stock} units left, about {intelligence.coverage_days(p)} days of cover against forecast demand of {f['demand30']} units over 30 days.",
-            "impactValue": lost, "impact": "Protects sales that current stock can't cover." if lost else "Keeps a safety buffer in stock.",
-            "action": f"Order {f['reorderQty']} units" + (f" — best quote ₹{quote.unit_price / 100:,.0f}/unit." if quote else "."),
+            "id": f"restock-{item['sku']}",
+            "priority": "Medium" if soon else "High" if cover is not None and cover <= item["leadTimeDays"] + 2 else "Medium",
+            "sku": item["sku"], "title": f"Restock {item['name']}",
+            "reason": item["why"]["decision"],
+            "impactValue": lost or None,
+            "impact": "Margin at risk from selling out before the delivery arrives." if lost else "Keeps stock above the safety level until the next delivery.",
+            "action": (f"{'Plan' if soon else 'Order'} {(item['plannedQty'] if soon else item['reorderQty']):,} units from {q['supplierName'].split('—')[0].strip()} at {_inr(q['unitPrice'])}/unit"
+                       if q else f"Request quotes for {item['reorderQty']:,} units") + (f" · already in progress ({busy})" if busy else ""),
+            "why": item["why"], "unverifiedSupplier": item["unverifiedSupplier"],
         })
     risk = intelligence.return_risk(db, biz.id)
     names = {p.sku: p.name for p in rows}
@@ -179,44 +150,30 @@ def recommendations(biz: Business = Depends(current_business), db: Session = Dep
             "reason": f"Return rate {r['returnRate'] * 100:.0f}% in pincode {r['pincode']} ({r['returns']} of {r['orders']} orders).",
             "impactValue": None, "impact": "Cuts reverse-logistics cost on high-risk orders.",
             "action": "Require prepaid or confirmation calls for this pincode.",
+            "why": {"inputs": [{"label": "Orders to this pincode", "value": f"{r['orders']:,}"},
+                               {"label": "Returns", "value": f"{r['returns']:,}"},
+                               {"label": "Return rate", "value": f"{r['returnRate'] * 100:.1f}%"},
+                               {"label": "High-risk threshold", "value": f"{risk['threshold'] * 100:.0f}%"}],
+                    "rule": "Pincodes whose return rate is at or above the high-risk threshold are flagged.",
+                    "decision": "Flagged for prepaid-only or confirmation calls."},
         })
     return {"recommendations": out}
 
 
+def _inr(paise: int) -> str:
+    r = paise / 100
+    return f"₹{r:,.0f}" if r == int(r) else f"₹{r:,.2f}"
+
+
 @router.get("/reorder-plan")
 def reorder_plan(biz: Business = Depends(current_business), db: Session = Depends(get_db)):
-    """What to reorder now: forecast need per product, the cheapest valid supplier
-    quote that covers it, and the total against the seller's daily budget."""
-    from ..services.agent_runner import best_quote, restock_in_progress
+    """What to reorder now, from the replenishment engine, with the total against the seller's limits."""
+    from ..services import replenishment
+    from ..services.agent_runner import restock_in_progress
 
-    today = date.today()
-    items = []
-    for p in db.scalars(select(Product).where(Product.business_id == biz.id).order_by(Product.id)).all():
-        if p.paused:
-            continue
-        f = intelligence.forecast(db, p)
-        daily = f["demand30"] / 30 if f["demand30"] else 0.0
-        cover = round(p.stock / daily, 1) if daily > 0 else None
-        stockout = (today + timedelta(days=int(p.stock // daily))).isoformat() if daily > 0 else None
-        need = f["reorderQty"]
-        quote = None
-        if need > 0:
-            found = best_quote(db, biz.id, p.sku, need)
-            if found:
-                q, qty = found
-                supplier = db.get(Supplier, q.supplier_id)
-                quote = {"quoteId": q.id, "supplierId": q.supplier_id, "supplierName": supplier.name if supplier else q.supplier_id,
-                         "unitPrice": q.unit_price, "quantity": qty, "moq": q.moq, "deliveryDays": q.delivery_days,
-                         "total": q.unit_price * qty, "validTill": q.valid_till.isoformat()}
-        urgency = "now" if need > 0 and (cover is None or cover <= 7) else "soon" if need > 0 else "ok"
-        items.append({
-            "sku": p.sku, "name": p.name, "category": p.category, "icon": p.icon, "stock": p.stock,
-            "status": intelligence.stock_status(p), "forecastDaily": round(daily, 1), "coverDays": cover,
-            "stockoutDate": stockout, "demand30": f["demand30"], "reorderQty": need, "urgency": urgency,
-            "inProgress": restock_in_progress(db, biz.id, p.sku), "quote": quote,
-        })
-    order = {"now": 0, "soon": 1, "ok": 2}
-    items.sort(key=lambda i: (order[i["urgency"]], i["coverDays"] if i["coverDays"] is not None else 10**6))
+    items = replenishment.plan(db, biz.id)
+    for i in items:
+        i["inProgress"] = restock_in_progress(db, biz.id, i["sku"])
     planned = [i for i in items if i["quote"] and not i["inProgress"]]
     m = get_mandate(db, biz.id)
     db.commit()
@@ -225,8 +182,51 @@ def reorder_plan(biz: Business = Depends(current_business), db: Session = Depend
         "totals": {"products": len([i for i in items if i["reorderQty"] > 0]), "units": sum(i["quote"]["quantity"] for i in planned),
                    "cost": sum(i["quote"]["total"] for i in planned), "dailyBudget": m.daily_budget,
                    "maxOrderValue": m.max_order_value},
-        "method": "Forecast demand for 30 days plus a 5-day safety buffer, minus stock on hand; priced at the cheapest valid quote that meets its minimum order.",
+        "serviceLevelPct": m.service_level_pct,
+        "method": replenishment.RULE.format(review=replenishment.REVIEW_DAYS),
     }
+
+
+@router.get("/replenishment/{sku}")
+def replenishment_for(sku: str, biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    """The engine's decision for one product: every supplier quote, scored, with the reasons."""
+    from ..errors import ApiError
+    from ..services import replenishment
+
+    p = db.scalar(select(Product).where(Product.business_id == biz.id, Product.sku == sku.upper()))
+    if not p:
+        raise ApiError(404, "product_not_found", "Product not found.")
+    out = replenishment.plan_product(db, p)
+    db.commit()
+    return out
+
+
+@router.get("/notifications")
+def notifications(biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    """Alerts derived from stored records: purchase orders that need a step, reorders due now,
+    approvals waiting and high-return pincodes. Nothing here is written by hand."""
+    from ..models import Approval
+    from ..services import replenishment, supplier_ledger
+
+    out = []
+    for n in supplier_ledger.performance(db, biz.id)["notifications"]:
+        out.append({"id": n["id"], "title": n["title"], "body": n["body"], "time": n["time"], "route": "/escrow",
+                    "tone": "success" if n["kind"] == "delivered" else "info"})
+    for i in replenishment.plan(db, biz.id):
+        if i["urgency"] == "now":
+            out.append({"id": f"reorder-{i['sku']}", "title": f"Reorder point reached: {i['name']}",
+                        "body": i["why"]["decision"], "time": None, "route": f"/inventory?q={i['sku']}", "tone": "warning"})
+    pending = db.scalars(select(Approval).where(Approval.business_id == biz.id, Approval.status == "pending")
+                         .order_by(Approval.created_at.desc())).all()
+    for a in pending[:5]:
+        out.append({"id": f"approval-{a.id}", "title": "Waiting for your approval", "body": a.title,
+                    "time": a.created_at.isoformat(), "route": "/activity", "tone": "warning"})
+    for r in intelligence.return_risk(db, biz.id)["highRisk"][:2]:
+        out.append({"id": f"returns-{r['pincode']}-{r['sku']}", "title": "High return risk detected",
+                    "body": f"{r['sku']} returns at {r['returnRate'] * 100:.0f}% in pincode {r['pincode']}.", "time": None,
+                    "route": "/insights", "tone": "warning"})
+    db.commit()
+    return {"notifications": out}
 
 
 @router.get("/wallet-daily")

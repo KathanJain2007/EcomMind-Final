@@ -1,14 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { SEED_NOTIFICATIONS, type ActivityEvent, type AppNotification, type Product } from '@/data/demo'
+import { type ActivityEvent, type AppNotification, type Product } from '@/data/demo'
 import { api, ApiError, type ApiBusiness, type ApiEvent, type ApiProduct, type MeResponse } from '@/lib/api'
 import { useApiQuery, useDataStore } from '@/store/DataStore'
 import { useCommerce, type CommerceState } from '@/store/commerce'
+import { CORE_AGENT } from '@/lib/agentRegistry'
 
 /* ------------------------------------------------------------------ */
-/* Session, business, agent status and escrow come from the backend.   */
-/* Notifications are still front-end demo state (not yet migrated).    */
+/* Session, business, agent status, escrow and notifications come from */
+/* the backend. Only which notifications were read is kept locally.    */
 /* ------------------------------------------------------------------ */
+
+const READ_KEY = 'ecommind.read_notifications'
 
 export type AgentStatus = 'active' | 'idle' | 'paused'
 
@@ -88,9 +91,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const data = useDataStore()
   const [me, setMeState] = useState<MeResponse | null>(null)
   const [loading, setLoading] = useState(true)
-  const [notifications, setNotifications] = useState<AppNotification[]>(SEED_NOTIFICATIONS)
+  const [readIds, setReadIds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem(READ_KEY) ?? '[]') as string[] } catch { return [] }
+  })
   const [importedDatasets, setImportedDatasets] = useState<string[]>([])
   const signedIn = !!me
+  // Alerts derived on the server from purchase orders, reorder points, approvals and returns.
+  const notesQ = useApiQuery<{ notifications: { id: string; title: string; body: string; time: string | null; route: string; tone: AppNotification['tone'] }[] }>(
+    signedIn && me?.business ? '/api/analytics/notifications' : null, ['products', 'escrow', 'approvals', 'negotiations'])
+  const notifications = useMemo<AppNotification[]>(() => (notesQ.data?.notifications ?? []).map((n) => ({
+    id: n.id, title: n.title, body: n.body, time: n.time ?? new Date().toISOString(), route: n.route, tone: n.tone,
+    read: readIds.includes(n.id),
+  })), [notesQ.data, readIds])
 
   // Shared reads for the browser-side commerce features.
   const productsQ = useApiQuery<{ products: ApiProduct[] }>(signedIn && me?.business ? '/api/products' : null, ['products'])
@@ -236,13 +248,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await refreshMe()
       data.invalidate('analytics', 'activity')
       if (s === 'paused') toast.warning('EcomMind paused', { description: 'All autonomous actions are on hold.' })
-      else toast.success('EcomMind started', { description: 'Agent ecommind-01 is working within your mandate.' })
+      else toast.success('EcomMind started', { description: `Agent ${CORE_AGENT.id} is working within your mandate.` })
     } catch (e) {
       toast.error('Couldn’t change agent status', { description: e instanceof ApiError ? e.message : undefined })
     }
   }, [refreshMe, data])
 
-  const markNotificationsRead = useCallback(() => setNotifications((n) => n.map((x) => ({ ...x, read: true }))), [])
+  const markNotificationsRead = useCallback(() => {
+    const ids = Array.from(new Set([...readIds, ...notifications.map((n) => n.id)])).slice(-200)
+    setReadIds(ids)
+    try { localStorage.setItem(READ_KEY, JSON.stringify(ids)) } catch { /* private mode */ }
+  }, [readIds, notifications])
   const setAnalysisRun = useCallback(() => data.invalidate('analytics'), [data])
   const markDatasetImported = useCallback((key: string) => setImportedDatasets((d) => (d.includes(key) ? d : [...d, key])), [])
   const resetImported = useCallback(() => setImportedDatasets([]), [])

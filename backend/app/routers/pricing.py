@@ -100,8 +100,19 @@ def change_prices(body: BulkIn, user: User = Depends(current_user), biz: Busines
                             dedupe_key=f"bulk:{body.ref or ''}:" + ",".join(f"{c['sku']}={c['newPrice']}" for c in changes)[:100])
         db.commit()
         return JSONResponse(status_code=202, content={"changes": [], "approval": approvals.out(a)})
+    if body.source == "festival" and body.ref:
+        _mark_campaign(db, biz.id, body.ref)
     db.commit()
     return {"changes": [svc.out(pc) for pc in applied], "approval": None}
+
+
+def _mark_campaign(db: Session, business_id: int, key: str) -> None:
+    """Record on the festival event that its campaign prices were applied."""
+    from datetime import datetime, timezone
+    from ..models import FestivalEvent
+    e = db.scalar(select(FestivalEvent).where(FestivalEvent.business_id == business_id, FestivalEvent.key == key))
+    if e:
+        e.campaign_applied_at = datetime.now(timezone.utc)
 
 
 @router.get("/price-history")

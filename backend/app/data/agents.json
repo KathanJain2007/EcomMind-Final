@@ -1,0 +1,40 @@
+{
+  "_comment": "The one list of EcomMind agents. The backend seeds and prices agent calls from it; the landing page, Overview and Agent Marketplace read the same file. pricePerCall is in paise.",
+  "core": {
+    "id": "ecommind-01",
+    "name": "EcomMind",
+    "role": "Orchestrator",
+    "description": "Runs the daily check: restocks with the replenishment engine, negotiates with supplier agents and proposes prices inside your mandate.",
+    "icon": "bot"
+  },
+  "specialists": [
+    {
+      "id": "agent-forecast-01", "name": "Demand Forecast Agent", "short": "Forecast demand", "type": "Compute", "operation": "demand_forecast",
+      "pricePerCall": 400, "unit": "per forecast", "latency": "~900ms", "icon": "trending-up",
+      "capabilities": ["30-day demand prediction", "Seasonality detection", "Reorder quantity"],
+      "description": "Predicts SKU-level demand for the next 7 and 30 days using your sales history and seasonal signals.",
+      "event": "Forecast ready"
+    },
+    {
+      "id": "agent-price-02", "name": "Market Price Agent", "short": "Suggest prices", "type": "Data", "operation": "market_price",
+      "pricePerCall": 200, "unit": "per query", "latency": "~600ms", "icon": "chart",
+      "capabilities": ["Competitor price tracking", "Suggested price", "Net margin impact"],
+      "description": "Compares competitor prices on Amazon, Flipkart and Meesho and suggests a price within your net-margin and repricing limits.",
+      "event": "Suggested price updated"
+    },
+    {
+      "id": "agent-return-03", "name": "Return Risk Agent", "short": "Score return risk", "type": "Data", "operation": "return_risk",
+      "pricePerCall": 100, "unit": "per score", "latency": "~400ms", "icon": "shield-alert",
+      "capabilities": ["Pincode RTO risk", "Product return risk", "High-risk regions"],
+      "description": "Scores return and RTO risk by product and pincode so you can act before returns eat your margin.",
+      "event": "Risk assessment completed"
+    },
+    {
+      "id": "agent-logistics-04", "name": "Logistics Agent", "short": "Compare couriers", "type": "Service", "operation": "logistics_quote",
+      "pricePerCall": 100, "unit": "per quote", "latency": "~700ms", "icon": "truck",
+      "capabilities": ["Courier cost estimates", "Delivery time", "Courier recommendation"],
+      "description": "Compares courier options on cost, speed and COD support, then recommends the best fit per order.",
+      "event": "Courier quote compared"
+    }
+  ]
+}

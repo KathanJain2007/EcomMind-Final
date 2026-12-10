@@ -14,6 +14,7 @@ import {
 import { SidebarContent } from './AppSidebar'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { MOD_KEY, openCommandPalette } from '@/lib/commandPalette'
+import { CORE_AGENT } from '@/lib/agentRegistry'
 
 const ROUTE_TITLES: Record<string, string> = {
   '/': 'Overview', '/inventory': 'Inventory', '/analytics': 'Sales Analytics', '/insights': 'AI Insights',
@@ -74,13 +75,13 @@ export function AppHeader() {
           'hidden items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium xl:flex',
           agentStatus === 'active' ? 'border-success/30 bg-success/10 text-success' : agentStatus === 'paused' ? 'border-danger/30 bg-danger/10 text-danger' : 'border-warning/30 bg-warning/10 text-warning',
         )}
-        title={`EcomMind agent ecommind-01 is ${agentStatus}`}
+        title={`EcomMind agent ${CORE_AGENT.id} is ${agentStatus}`}
       >
         <span className="relative flex h-2 w-2">
           {agentStatus === 'active' && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />}
           <span className={cx('relative inline-flex h-2 w-2 rounded-full', agentStatus === 'active' ? 'bg-success' : agentStatus === 'paused' ? 'bg-danger' : 'bg-warning')} />
         </span>
-        ecommind-01 {agentStatus === 'active' ? 'online' : agentStatus}
+        {CORE_AGENT.id} {agentStatus === 'active' ? 'online' : agentStatus}
       </div>
 
       {/* Load demo */}

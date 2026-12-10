@@ -207,7 +207,8 @@ def test_demo_workspace_has_sample_deals(client):
     assert s["byStatus"]["released"]["count"] == 1
     assert s["byStatus"]["dispatched"]["count"] == 1
     assert s["byStatus"]["locked"]["count"] == 1
-    assert s["held"] == (150 * 182 + 50 * 590) * 100
+    # Agreed through the negotiation strategy: earbuds at Supplier B's ₹180 floor, the lamp at ₹580.
+    assert s["held"] == (150 * 180 + 50 * 580) * 100
 
     w = client.get("/api/wallet").json()
     assert w["balance"] >= 0

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..deps import current_business, current_user, idempotency_key
 from ..errors import ApiError
-from ..models import RFQ, Business, Escrow, Negotiation, NegotiationMessage, Product, Supplier, SupplierQuote, User
+from ..models import RFQ, Approval, Business, Escrow, Negotiation, NegotiationMessage, Product, Supplier, SupplierQuote, User
 from ..security import new_id
 from fastapi.responses import JSONResponse
 
@@ -18,6 +18,8 @@ from ..services import approvals
 from ..services import escrow as escrow_svc
 from ..services import negotiation as svc
 from ..services.ledger import log_activity
+from ..services.metrics import ist_today
+from ..services import supplier_ledger
 
 router = APIRouter(prefix="/api", tags=["rfq"])
 
@@ -36,6 +38,7 @@ def quote_out(q: SupplierQuote) -> dict:
     # floor_price is the supplier agent's private limit and is never exposed.
     return {"id": q.id, "supplierId": q.supplier_id, "sku": q.sku, "unitPrice": q.unit_price, "deliveryDays": q.delivery_days,
             "moq": q.moq, "available": q.available, "validTill": q.valid_till.isoformat(),
+            "expired": q.valid_till < ist_today(),  # an expired quote is shown as Expired and never marked best
             "source": q.source or "network", "imported": q.business_id is not None}
 
 
@@ -55,6 +58,12 @@ def suppliers(biz: Business = Depends(current_business), db: Session = Depends(g
     sups = db.scalars(select(Supplier).where(_visible(Supplier, biz)).order_by(Supplier.id)).all()
     quotes = db.scalars(select(SupplierQuote).where(_visible(SupplierQuote, biz)).order_by(SupplierQuote.id)).all()
     return {"suppliers": [supplier_out(s, [q for q in quotes if q.supplier_id == s.id]) for s in sups]}
+
+
+@router.get("/suppliers/performance")
+def supplier_performance(biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    """Purchase orders and supplier scores, derived from this seller's negotiation and escrow records."""
+    return supplier_ledger.performance(db, biz.id)
 
 
 @router.get("/supplier-quotes")
@@ -93,6 +102,7 @@ def neg_out(db: Session, n: Negotiation, with_messages: bool = True) -> dict:
            "statusLabel": STATUS_LABELS.get(n.status, n.status), "latestSupplierPrice": n.latest_supplier_price,
            "latestBuyerPrice": n.latest_buyer_price, "agreedUnitPrice": n.agreed_unit_price,
            "supplierDeliveryDays": n.supplier_delivery_days, "rounds": n.rounds,
+           "strategy": n.strategy, "strategyStatus": n.strategy_status or "none",
            "createdAt": n.created_at.isoformat(), "updatedAt": n.updated_at.isoformat(), "rfq": rfq_out(rfq)}
     esc = db.scalar(select(Escrow).where(Escrow.negotiation_id == n.id))
     out["escrow"] = ({"id": esc.id, "status": esc.status, "statusLabel": escrow_svc.LABELS[esc.status],
@@ -161,6 +171,22 @@ def accept(neg_id: str, user: User = Depends(current_user), biz: Business = Depe
     db.refresh(n)
     if result == "queued":
         return JSONResponse(status_code=202, content={**neg_out(db, n), "approval": approvals.out(obj)})
+    return neg_out(db, n)
+
+
+@router.post("/negotiations/{neg_id}/strategy/start")
+def start_strategy(neg_id: str, user: User = Depends(current_user), biz: Business = Depends(current_business),
+                   db: Session = Depends(get_db)):
+    """Approve and run EcomMind's negotiation plan (resolves its approval request too)."""
+    n = _own_negotiation(db, biz, neg_id)
+    pending = db.scalar(select(Approval).where(Approval.business_id == biz.id, Approval.dedupe_key == f"strategy:{n.id}",
+                                               Approval.status == "pending"))
+    if pending:
+        approvals.approve(db, pending, user)
+    else:
+        svc.start_strategy(db, n)
+    db.commit()
+    db.refresh(n)
     return neg_out(db, n)
 
 

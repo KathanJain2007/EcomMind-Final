@@ -28,7 +28,7 @@ const LEVELS = [
 ]
 
 const SAFEGUARDS = [
-  'Daily budget', 'Per-order limit', 'Per-call limit', 'Daily wallet limit', 'Minimum gross margin',
+  'Daily budget', 'Per-order limit', 'Per-call limit', 'Daily wallet limit', 'Minimum net margin',
   'Maximum unapproved price change', 'Automatic pause when returns exceed the threshold', 'Approval queue', 'Complete activity log', 'Emergency kill-switch',
 ]
 

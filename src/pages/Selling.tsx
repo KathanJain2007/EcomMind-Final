@@ -9,7 +9,7 @@ import {
 import { toast } from 'sonner'
 import { useApp } from '@/store/AppContext'
 import { useApiQuery, useDataStore } from '@/store/DataStore'
-import { api, ApiError, newIdempotencyKey } from '@/lib/api'
+import { api, ApiError, newIdempotencyKey, type MetricWindow } from '@/lib/api'
 import { cx, formatINR, formatDate, formatDateTime, formatNum, formatPaise } from '@/lib/format'
 import { EmptyState, PageHeader, PanelError } from '@/components/common'
 import { Button } from '@/components/ui/button'
@@ -30,7 +30,7 @@ type ChannelId = 'amazon' | 'flipkart' | 'meesho' | 'shopify' | 'instagram'
 interface ApiMarketplace {
   id: ChannelId; name: string; commissionPct: number; fixedFee: number
   connection: 'connected' | 'credentials_only' | 'not_connected'; connectionNote: string
-  listings: number; revenue: number; pendingOrders: number
+  listings: number; revenue: number; orders: number; units: number; pendingOrders: number
 }
 interface ApiListing {
   id: string; channel: ChannelId; channelName: string; sku: string; productName: string; title: string
@@ -69,7 +69,7 @@ export default function Selling() {
   } = useApp()
 
   const allProducts = catalog
-  const marketsQ = useApiQuery<{ marketplaces: ApiMarketplace[] }>('/api/marketplaces', ['orders', 'products'])
+  const marketsQ = useApiQuery<{ marketplaces: ApiMarketplace[]; window: MetricWindow; unassigned: { revenue: number; orders: number; units: number } }>('/api/marketplaces?days=30', ['orders', 'products', 'analytics'])
   const listingsQ = useApiQuery<{ listings: ApiListing[] }>('/api/listings', ['orders', 'products'])
   const ordersQ = useApiQuery<{ orders: ApiOrder[] }>('/api/orders?limit=200', ['orders'])
   const summaryQ = useApiQuery<ApiOrderSummary>('/api/orders/summary', ['orders'])
@@ -202,7 +202,7 @@ export default function Selling() {
 
   const [repricing, setRepricing] = useState(false)
   // Slider positions while dragging; saved to the mandate when released.
-  const [ruleDraft, setRuleDraft] = useState<Partial<Pick<PricingRuleConfig, 'minGrossMarginPct' | 'maxDiscountPct' | 'maxPriceChangePct'>>>({})
+  const [ruleDraft, setRuleDraft] = useState<Partial<Pick<PricingRuleConfig, 'minNetMarginPct' | 'maxDiscountPct' | 'maxPriceChangePct'>>>({})
   const handleTriggerReprice = async () => {
     if (!repriceModal || repricing) return
     const priceNum = Number(newPriceInput)
@@ -298,13 +298,32 @@ export default function Selling() {
               <div className="pt-1">
                 <p className="tabular text-base font-bold text-foreground">{money(m.revenue)}</p>
                 <p className="text-[10px] text-muted-foreground">
-                  {m.listings} listings · {m.commissionPct}% commission{m.pendingOrders ? ` · ${m.pendingOrders} open orders` : ''}
+                  {formatNum(m.orders)} orders · {m.listings} listings · {m.commissionPct}% commission{m.pendingOrders ? ` · ${m.pendingOrders} open` : ''}
                 </p>
               </div>
             </CardContent>
           </Card>
         ))}
+        {(marketsQ.data?.unassigned.orders ?? 0) > 0 && (
+          <Card className="card-surface border-dashed">
+            <CardContent className="p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-xs font-bold text-foreground">Unassigned</span>
+                <Badge variant="outline" className="text-[9px] px-1.5 py-0 text-muted-foreground border-border">No channel</Badge>
+              </div>
+              <div className="pt-1">
+                <p className="tabular text-base font-bold text-foreground">{money(marketsQ.data?.unassigned.revenue ?? 0)}</p>
+                <p className="text-[10px] text-muted-foreground">
+                  {formatNum(marketsQ.data?.unassigned.orders ?? 0)} orders imported without a channel column
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+        )}
       </div>
+      {marketsQ.data?.window && (
+        <p className="-mt-3 text-[11px] text-muted-foreground">Channel revenue and orders: {marketsQ.data.window.label}</p>
+      )}
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
         <TabsList className="h-auto min-h-10 flex-wrap justify-start bg-secondary/60 p-1">
@@ -540,19 +559,19 @@ export default function Selling() {
                   <div className="grid grid-cols-1 gap-4 pt-2 sm:grid-cols-3">
                     <div className="rounded-xl border border-border bg-secondary/30 p-3.5 space-y-2">
                       <div className="flex justify-between items-center text-xs">
-                        <span className="font-medium text-foreground">Min Gross Margin Floor</span>
-                        <strong className="text-brand-soft font-mono">{ruleDraft.minGrossMarginPct ?? pricingRules.minGrossMarginPct}%</strong>
+                        <span className="font-medium text-foreground">Min Net Margin Floor</span>
+                        <strong className="text-brand-soft font-mono">{ruleDraft.minNetMarginPct ?? pricingRules.minNetMarginPct}%</strong>
                       </div>
                       <Slider
-                        value={[ruleDraft.minGrossMarginPct ?? pricingRules.minGrossMarginPct]}
-                        min={5}
-                        max={40}
+                        value={[ruleDraft.minNetMarginPct ?? pricingRules.minNetMarginPct]}
+                        min={0}
+                        max={30}
                         step={1}
-                        onValueChange={([v]) => setRuleDraft((d) => ({ ...d, minGrossMarginPct: v }))}
-                        onValueCommit={([v]) => { void updatePricingRules({ minGrossMarginPct: v }).then(() => setRuleDraft((d) => ({ ...d, minGrossMarginPct: undefined }))) }}
+                        onValueChange={([v]) => setRuleDraft((d) => ({ ...d, minNetMarginPct: v }))}
+                        onValueCommit={([v]) => { void updatePricingRules({ minNetMarginPct: v }).then(() => setRuleDraft((d) => ({ ...d, minNetMarginPct: undefined }))) }}
                       />
                       <p className="text-[10px] text-muted-foreground">
-                        Gross margin on cost price, (price − cost) ÷ price. Saved to your mandate.
+                        Net margin on the worst channel you sell on, after GST, fees, shipping, packaging and returns. Saved to your mandate.
                       </p>
                     </div>
 
@@ -651,7 +670,7 @@ export default function Selling() {
                     <Sparkles className="h-4 w-4 text-brand-soft" /> AI Price Testing Simulator
                   </div>
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    Test how our backend policy engine validates an aggressive price change against your {pricingRules.minGrossMarginPct}% margin floor.
+                    Test how our backend policy engine validates an aggressive price change against your {pricingRules.minNetMarginPct}% net margin floor.
                   </p>
 
                   <div className="space-y-3 pt-2">
@@ -891,7 +910,8 @@ export default function Selling() {
 
                 <div className="rounded-lg border border-border bg-card/60 p-2.5 text-[11px] text-muted-foreground space-y-1">
                   <p className="font-semibold text-foreground">Backend Guardrail Check:</p>
-                  <p>• Minimum Gross Margin Floor: {pricingRules.minGrossMarginPct}%</p>
+                  <p>• Minimum Net Margin Floor: {pricingRules.minNetMarginPct}% (every channel)</p>
+                  <p>• Suggested prices: whole rupees{pricingRules.charmPricing ? ', ending in 9' : ''}</p>
                   <p>• Max Single Price Movement: ±{pricingRules.maxPriceChangePct}%</p>
                   <p>• Max Discount: {pricingRules.maxDiscountPct}%</p>
                   <p className="text-[10px]">Checked on the server against your mandate. Changes outside it go to the Approval Queue; nothing changes until you approve.</p>

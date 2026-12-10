@@ -1,6 +1,6 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
-import { ArrowDownLeft, ArrowUpRight, Landmark, Loader2, Plus, ReceiptText, Wallet as WalletIcon, Zap } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, ChevronRight, Landmark, Loader2, Plus, ReceiptText, Wallet as WalletIcon, Zap } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { toast } from 'sonner'
 import { useApiQuery, useDataStore } from '@/store/DataStore'
@@ -16,6 +16,46 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
+/** Repeated pay-per-call charges from one agent, next to each other in the ledger, shown as one row. */
+interface TxnGroup { key: string; label: string; total: number; items: ApiTxn[] }
+
+function groupMicroCalls(items: ApiTxn[]): TxnGroup[] {
+  const out: TxnGroup[] = []
+  for (const t of items) {
+    const label = t.counterparty
+    const last = out[out.length - 1]
+    if (t.kind === 'service_call' && last && last.items[0].kind === 'service_call' && last.label === label) {
+      last.items.push(t)
+      last.total += t.amount
+    } else {
+      out.push({ key: t.id, label, total: t.amount, items: [t] })
+    }
+  }
+  return out
+}
+
+function TxnRow({ t, nested = false }: { t: ApiTxn; nested?: boolean }) {
+  return (
+    <TableRow className={cx('border-border', nested && 'bg-secondary/30')}>
+      <TableCell className={cx('whitespace-nowrap font-mono text-xs text-muted-foreground', nested && 'pl-8')}>{t.id}</TableCell>
+      <TableCell className="tabular whitespace-nowrap text-muted-foreground">{formatDateTime(t.time)}</TableCell>
+      <TableCell className="whitespace-nowrap font-medium">{t.counterparty}</TableCell>
+      <TableCell className="max-w-56"><span className="line-clamp-1 text-muted-foreground">{t.memo}</span></TableCell>
+      <TableCell className={cx('tabular whitespace-nowrap font-semibold', t.amount < 0 ? 'text-danger' : t.amount > 0 ? 'text-success' : 'text-foreground')}>
+        {t.amount === 0 && t.grossAmount ? (
+          <span title="Paid from escrow; wallet balance unchanged">{money(t.grossAmount)} <span className="font-normal text-muted-foreground">from escrow</span></span>
+        ) : (
+          <span className="inline-flex items-center gap-1">
+            {t.amount < 0 ? <ArrowDownLeft className="h-3 w-3" aria-hidden /> : <ArrowUpRight className="h-3 w-3" aria-hidden />}
+            {money(Math.abs(t.amount))}
+          </span>
+        )}
+      </TableCell>
+      <TableCell><StatusBadge label={t.status} tone={t.status === 'Completed' || t.status === 'Released' ? 'success' : t.status === 'Locked' ? 'warning' : 'info'} /></TableCell>
+    </TableRow>
+  )
+}
+
 interface WalletInfo { balance: number; spentToday: number; dailyLimit: number; budgetConsumedToday: number; dailyBudget: number; inEscrow: number }
 interface Overview { totalCalls: number; successfulCalls: number; totalSpend: number; byAgent: { agent: string; calls: number; spend: number }[] }
 
@@ -27,7 +67,9 @@ export default function Wallet() {
   const wallet = useApiQuery<WalletInfo>('/api/wallet', ['wallet', 'mandate'])
   const today = useApiQuery<Overview>('/api/activity/overview?days=1', ['activity', 'wallet'])
   const daily = useApiQuery<{ series: { date: string; amount: number }[] }>('/api/analytics/wallet-daily?days=7', ['wallet'])
-  const txns = useApiQuery<Paged<ApiTxn>>('/api/activity/transactions?pageSize=15', ['wallet'])
+  const txns = useApiQuery<Paged<ApiTxn>>('/api/activity/transactions?pageSize=100', ['wallet'])
+  const groups = useMemo(() => groupMicroCalls(txns.data?.items ?? []).slice(0, 15), [txns.data])
+  const [openGroup, setOpenGroup] = useState<string | null>(null)
   const [topUpOpen, setTopUpOpen] = useState(false)
   const [amount, setAmount] = useState('')
   const [amountError, setAmountError] = useState<string>()
@@ -159,25 +201,21 @@ export default function Wallet() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(txns.data?.items ?? []).map((t) => (
-              <TableRow key={t.id} className="border-border">
-                <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">{t.id}</TableCell>
-                <TableCell className="tabular whitespace-nowrap text-muted-foreground">{formatDateTime(t.time)}</TableCell>
-                <TableCell className="whitespace-nowrap font-medium">{t.counterparty}</TableCell>
-                <TableCell className="max-w-56"><span className="line-clamp-1 text-muted-foreground">{t.memo}</span></TableCell>
-                <TableCell className={cx('tabular whitespace-nowrap font-semibold', t.amount < 0 ? 'text-danger' : t.amount > 0 ? 'text-success' : 'text-foreground')}>
-                  {t.amount === 0 && t.grossAmount ? (
-                    <span title="Paid from escrow; wallet balance unchanged">{money(t.grossAmount)} <span className="font-normal text-muted-foreground">from escrow</span></span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1">
-                      {t.amount < 0 ? <ArrowDownLeft className="h-3 w-3" aria-hidden /> : <ArrowUpRight className="h-3 w-3" aria-hidden />}
-                      {money(Math.abs(t.amount))}
-                    </span>
-                  )}
-                </TableCell>
-                <TableCell><StatusBadge label={t.status} tone={t.status === 'Completed' || t.status === 'Released' ? 'success' : t.status === 'Locked' ? 'warning' : 'info'} /></TableCell>
-              </TableRow>
-            ))}
+            {groups.flatMap((g) => g.items.length === 1 ? [<TxnRow key={g.key} t={g.items[0]} />] : [
+                <TableRow key={g.key} className="cursor-pointer border-border" onClick={() => setOpenGroup(openGroup === g.key ? null : g.key)} aria-expanded={openGroup === g.key}>
+                  <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1"><ChevronRight className={cx('h-3 w-3 transition-transform', openGroup === g.key && 'rotate-90')} aria-hidden />{g.items.length} calls</span>
+                  </TableCell>
+                  <TableCell className="tabular whitespace-nowrap text-muted-foreground">{formatDateTime(g.items[g.items.length - 1].time)} to {formatDateTime(g.items[0].time).split(', ').pop()}</TableCell>
+                  <TableCell className="whitespace-nowrap font-medium">{g.items[0].counterparty}</TableCell>
+                  <TableCell className="max-w-56"><span className="line-clamp-1 text-muted-foreground">{g.items.length} × {g.label} call · {money(Math.abs(g.total))} in all</span></TableCell>
+                  <TableCell className="tabular whitespace-nowrap font-semibold text-danger">
+                    <span className="inline-flex items-center gap-1"><ArrowDownLeft className="h-3 w-3" aria-hidden />{money(Math.abs(g.total))}</span>
+                  </TableCell>
+                  <TableCell><StatusBadge label={g.items.every((t) => t.status === 'Completed') ? 'Completed' : 'Mixed'} tone="success" /></TableCell>
+                </TableRow>,
+                ...(openGroup === g.key ? g.items.map((t) => <TxnRow key={t.id} t={t} nested />) : []),
+            ])}
             {txns.data && txns.data.items.length === 0 && (
               <TableRow className="hover:bg-transparent"><TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">No transactions yet.</TableCell></TableRow>
             )}

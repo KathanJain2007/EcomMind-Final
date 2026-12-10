@@ -3,8 +3,9 @@
 It runs once a day from Vercel Cron (``GET /api/cron/agent-runs``) and whenever
 the seller presses "Run check now". Each pass:
 
-* restocks products that are Critical, Low Stock or Out of Stock, using the
-  demand forecast for the quantity and the cheapest valid supplier quote;
+* restocks products whose stock position (on hand + inbound) is at or below
+  the reorder point, with the quantity and supplier chosen by the replenishment
+  engine (services/replenishment.py);
 * reprices products whose competitor-based price suggestion differs from the
   current price by at least 1%, unless pricing is set to manual.
 
@@ -38,7 +39,7 @@ from ..models import (
     AgentRun, Approval, Business, CompetitorPrice, Escrow, Negotiation, Product, Supplier, SupplierQuote, User,
 )
 from ..security import new_id
-from . import approvals, intelligence, negotiation, pricing
+from . import approvals, intelligence, negotiation, pricing, replenishment
 from .ledger import get_mandate, log_activity
 
 log = logging.getLogger(__name__)
@@ -48,7 +49,6 @@ REJECT_COOLDOWN = timedelta(days=7)
 # The cron call is daily; this stops a retried or doubled call from running a business twice.
 SCHEDULE_MIN_GAP = timedelta(hours=20)
 MIN_PRICE_MOVE_PCT = 1.0
-RESTOCK_STATUSES = ("Critical", "Low Stock", "Out of Stock")
 OPEN_NEGOTIATION = ("quotation_requested", "awaiting_supplier_response", "negotiation_in_progress", "offer_received")
 INCOMING_ESCROW = ("pending", "locked", "dispatched")
 
@@ -86,20 +86,6 @@ def restock_in_progress(db: Session, business_id: int, sku: str) -> Optional[str
                                              Escrow.status.in_(INCOMING_ESCROW)).limit(1))
 
 
-def best_quote(db: Session, business_id: int, sku: str, wanted: int) -> Optional[tuple[SupplierQuote, int]]:
-    """Cheapest quote that is still valid and can supply at least its minimum order; returns (quote, quantity)."""
-    quotes = db.scalars(select(SupplierQuote).join(Supplier, Supplier.id == SupplierQuote.supplier_id).where(
-        SupplierQuote.sku == sku, SupplierQuote.valid_till >= date.today(), SupplierQuote.available > 0,
-        or_(SupplierQuote.business_id.is_(None), SupplierQuote.business_id == business_id),
-        or_(Supplier.business_id.is_(None), Supplier.business_id == business_id),
-    ).order_by(SupplierQuote.unit_price, SupplierQuote.delivery_days)).all()
-    for q in quotes:
-        qty = min(max(wanted, q.moq), q.available)
-        if qty >= q.moq:
-            return q, qty
-    return None
-
-
 class _Run:
     def __init__(self, db: Session, biz: Business, run: AgentRun):
         self.db, self.biz, self.run = db, biz, run
@@ -122,28 +108,22 @@ class _Run:
 
 # --------------------------------------------------------------------------- steps
 
-def _restock(r: _Run, p: Product, level: int) -> None:
+def _restock(r: _Run, p: Product, level: int, item: dict) -> None:
+    """Act on the replenishment engine's decision for one product (``item`` from replenishment.plan_product)."""
     db, biz = r.db, r.biz
     m = get_mandate(db, biz.id)
-    status = intelligence.stock_status(p)
     busy = restock_in_progress(db, biz.id, p.sku)
     if busy:
-        r.add("restock", p, "skipped", f"{status}: a restock is already under way ({busy}).", busy)
+        r.add("restock", p, "skipped", f"Below its reorder point, but a restock is already under way ({busy}).", busy)
         return
-    f = intelligence.forecast(db, p)
-    if f["reorderQty"] <= 0:
+    q = item["quote"]
+    if not q:
+        r.add("restock", p, "skipped", f"{item['why']['decision']} Import or request quotes.")
         return
-    found = best_quote(db, biz.id, p.sku, f["reorderQty"])
-    if not found:
-        r.add("restock", p, "skipped", f"{status}: no valid supplier quote covers this product. Import or request quotes.")
-        return
-    q, qty = found
-    supplier = db.get(Supplier, q.supplier_id)
-    sname = supplier.name.split("—")[0].strip()
-    total = q.unit_price * qty
-    target = round(q.unit_price * 0.95) if m.auto_negotiation else None
-    why = (f"{p.stock} units left (~{intelligence.coverage_days(p)} days of cover); forecast {f['demand30']} units "
-           f"over 30 days. Best quote: {sname} at {inr(q.unit_price)}/unit, {q.delivery_days}-day delivery.")
+    qty, total = q["quantity"], q["total"]
+    sname = q["supplierName"].split("—")[0].strip()
+    target = round(q["unitPrice"] * 0.95) if m.auto_negotiation else None
+    why = item["why"]["decision"]
     key = f"restock:{p.sku}"
     location = biz.location_text or "Seller warehouse"
 
@@ -160,28 +140,30 @@ def _restock(r: _Run, p: Product, level: int) -> None:
         r.add("restock", p, "waiting", "A restock for this product is already waiting for your approval.", existing.id)
         return
 
-    if level >= 3 and m.auto_purchasing:
+    # An unverified supplier always needs the seller's approval, whatever the autonomy level.
+    if level >= 3 and m.auto_purchasing and q["verified"]:
         user = db.get(User, biz.owner_id)
-        _, neg, _ = negotiation.create_rfq(db, biz.id, user.id, supplier_id=q.supplier_id, sku=p.sku, quantity=qty,
+        _, neg, _ = negotiation.create_rfq(db, biz.id, user.id, supplier_id=q["supplierId"], sku=p.sku, quantity=qty,
                                            target_unit_price=target, delivery_location=location,
-                                           delivery_days=q.delivery_days, idempotency_key=f"agent-{r.run.id}-{p.sku}"[:80],
+                                           delivery_days=q["deliveryDays"], idempotency_key=f"agent-{r.run.id}-{p.sku}"[:80],
                                            requested_by=AGENT_NAME)
         if neg.status != "offer_received":
             r.add("restock", p, "rfq_sent", f"Requested {qty} units from {sname}; waiting for the supplier.", neg.id)
             return
         result, obj = negotiation.request_accept(db, neg, user.id, agent_name=AGENT_NAME)
-        deal = f"{qty} units from {sname} at {inr(neg.latest_supplier_price or q.unit_price)}/unit"
+        deal = f"{qty} units from {sname} at {inr(neg.latest_supplier_price or q['unitPrice'])}/unit"
         if result == "accepted":
             r.add("restock", p, "purchased", f"Agreed {deal}. Escrow {obj.id}: {obj.status}.", neg.id)
         else:
             r.add("restock", p, "queued", f"Offer for {deal} is above your limits and is waiting for approval.", obj.id)
         return
 
+    reasons = ["autonomy_level" if level < 3 else "auto_purchasing_off" if not m.auto_purchasing else "unverified_supplier"]
     a = approvals.queue(db, biz.id, action_type="restock", agent_name=AGENT_NAME,
                         title=f"Restock {qty} × {p.name} from {sname} (~{inr(total)})", description=why,
-                        reasons=["autonomy_level" if level < 3 else "auto_purchasing_off"], financial_impact=-total,
-                        payload={"supplierId": q.supplier_id, "sku": p.sku, "quantity": qty, "targetUnitPrice": target,
-                                 "deliveryLocation": location, "deliveryDays": q.delivery_days},
+                        reasons=reasons, financial_impact=-total,
+                        payload={"supplierId": q["supplierId"], "sku": p.sku, "quantity": qty, "targetUnitPrice": target,
+                                 "deliveryLocation": location, "deliveryDays": q["deliveryDays"], "why": item["why"]},
                         dedupe_key=key)
     r.add("restock", p, "queued", f"Sent for your approval: order {qty} units from {sname} for about {inr(total)}.", a.id)
 
@@ -194,7 +176,7 @@ def _reprice(r: _Run, p: Product, level: int) -> None:
     if not new or not p.price or abs(new - p.price) / p.price * 100 < MIN_PRICE_MOVE_PCT:
         return
     move = f"{inr(p.price)} → {inr(new)}"
-    reason = f"Cheapest competitor is {inr(s['lowestCompetitor'])}; margin at the new price {s['marginAtSuggestedPct']}%."
+    reason = f"{s['reason']} Net margin at the new price {s['marginAtSuggestedPct']}% on the weakest channel."
     if level <= 1:
         log_activity(db, biz.id, agent=AGENT_NAME, action=f"Recommends repricing {p.name}: {move}", product=p.name,
                      status="info", detail=reason)
@@ -261,8 +243,9 @@ def run_for_business(db: Session, biz: Business, trigger: str) -> AgentRun:
                           .order_by(Product.id)).all()
     priced = set(db.scalars(select(CompetitorPrice.sku).where(CompetitorPrice.business_id == biz.id)).all())
     for p in products:
-        if intelligence.stock_status(p) in RESTOCK_STATUSES:
-            r.step("restock", p, lambda p=p: _restock(r, p, level))
+        item = replenishment.plan_product(db, p, m)
+        if item["urgency"] == "now" and item["reorderQty"] > 0:
+            r.step("restock", p, lambda p=p, item=item: _restock(r, p, level, item))
     if m.pricing_mode != "manual":
         for p in products:
             if p.sku in priced:

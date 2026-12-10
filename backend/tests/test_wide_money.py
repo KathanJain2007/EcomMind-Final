@@ -63,4 +63,4 @@ def test_sqlite_needs_no_change():
     conn = _Conn({})
     conn.dialect.name = "sqlite"
     _m10_bigint_money(conn)
-    assert conn.sql == [] and MIGRATIONS[-1] == (10, _m10_bigint_money)
+    assert conn.sql == [] and (10, _m10_bigint_money) in MIGRATIONS

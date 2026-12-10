@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { motion } from 'framer-motion'
-import { AlertCircle, BrainCircuit, Factory, Handshake, Info, Loader2, Send, User, X } from 'lucide-react'
+import { AlertCircle, BrainCircuit, Factory, Handshake, Info, Loader2, Play, Send, Target, User, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApiQuery, useDataStore } from '@/store/DataStore'
 import { api, ApiError, type ApiApproval, type ApiNegotiation } from '@/lib/api'
@@ -77,7 +77,7 @@ function NegotiationDetail({ id }: { id: string }) {
   const navigate = useNavigate()
   const q = useApiQuery<ApiNegotiation>(`/api/negotiations/${id}`, ['negotiations'])
   const [counter, setCounter] = useState('')
-  const [busy, setBusy] = useState<null | 'counter' | 'accept' | 'cancel'>(null)
+  const [busy, setBusy] = useState<null | 'counter' | 'accept' | 'cancel' | 'strategy'>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const n = q.data
@@ -115,6 +115,22 @@ function NegotiationDetail({ id }: { id: string }) {
       }
     } catch (e) {
       setActionError(e instanceof ApiError ? e.message : 'That action didn’t go through. Try again.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const startStrategy = async () => {
+    if (busy) return
+    setBusy('strategy')
+    setActionError(null)
+    try {
+      const res = await api<ApiNegotiation>(`/api/negotiations/${n.id}/strategy/start`, { method: 'POST' })
+      store.setData(`/api/negotiations/${n.id}`, res)
+      store.invalidate('negotiations', 'activity', 'approvals')
+      toast.success('Negotiation strategy running', { description: res.latestSupplierPrice ? `Latest supplier price ${formatPaise(res.latestSupplierPrice)}/unit.` : undefined })
+    } catch (e) {
+      setActionError(e instanceof ApiError ? e.message : 'The strategy didn’t start. Try again.')
     } finally {
       setBusy(null)
     }
@@ -164,6 +180,8 @@ function NegotiationDetail({ id }: { id: string }) {
               <p className="text-center text-xs text-muted-foreground"><Loader2 className="mr-1 inline h-3 w-3 animate-spin" aria-hidden />Awaiting the supplier’s response. Nothing is sent on their behalf.</p>
             )}
           </div>
+
+          {n.strategy && <StrategyPanel n={n} busy={busy === 'strategy'} onStart={startStrategy} closed={closed} />}
 
           {!closed && (
             <div className="mt-4 space-y-3">
@@ -223,6 +241,63 @@ function NegotiationDetail({ id }: { id: string }) {
           )}
         </CardContent>
       </Card>
+    </div>
+  )
+}
+
+const STRATEGY_STATUS: Record<ApiNegotiation['strategyStatus'], { label: string; tone: 'success' | 'warning' | 'info' | 'neutral' | 'danger' }> = {
+  none: { label: 'No plan', tone: 'neutral' },
+  proposed: { label: 'Proposed', tone: 'info' },
+  pending_approval: { label: 'Waiting for your approval', tone: 'warning' },
+  approved: { label: 'Approved', tone: 'info' },
+  running: { label: 'Running', tone: 'info' },
+  done: { label: 'Finished', tone: 'success' },
+  rejected: { label: 'Declined', tone: 'neutral' },
+}
+
+/** EcomMind's negotiation plan: open below target, concede in planned steps, never past the walk-away price. */
+function StrategyPanel({ n, busy, onStart, closed }: { n: ApiNegotiation; busy: boolean; onStart: () => void; closed: boolean }) {
+  const st = n.strategy!
+  const status = STRATEGY_STATUS[n.strategyStatus]
+  const canStart = !closed && (n.strategyStatus === 'proposed' || n.strategyStatus === 'pending_approval') && n.status === 'offer_received'
+  return (
+    <div className="mt-4 rounded-xl border border-brand/30 bg-brand/5 p-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 font-semibold text-foreground"><Target className="h-3.5 w-3.5 text-brand-soft" aria-hidden /> Negotiation strategy</p>
+        <StatusBadge label={status.label} tone={status.tone} />
+      </div>
+      <p className="mt-2 leading-relaxed text-muted-foreground">{st.summary}</p>
+      <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {[
+          { l: 'Supplier offer', v: st.offer },
+          { l: 'Open at', v: st.opening },
+          { l: 'Target', v: st.target },
+          { l: 'Walk away above', v: st.walkAway },
+        ].map((x) => (
+          <div key={x.l} className="rounded-lg border border-border bg-card/60 px-2.5 py-2">
+            <dt className="text-[10px] text-muted-foreground">{x.l}</dt>
+            <dd className="tabular font-semibold text-foreground">{formatPaise(x.v)}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-3 text-muted-foreground">
+        Planned steps: <span className="tabular text-foreground">{st.steps.map((v) => formatPaise(v)).join(' → ')}</span>
+      </p>
+      {st.competing.length > 0 && (
+        <p className="mt-1 text-muted-foreground">
+          Competing valid quotes it can cite: {st.competing.map((c) => `${c.supplierName.split('—')[0].trim()} ${formatPaise(c.unitPrice)} (${c.deliveryDays} days${c.verified ? '' : ', unverified'})`).join(' · ')}
+        </p>
+      )}
+      {canStart && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] text-muted-foreground">
+            {n.strategyStatus === 'pending_approval' ? 'At autonomy level 2 the plan waits for you. Starting it also approves the request in your queue.' : 'At autonomy level 1 EcomMind only proposes the plan.'}
+          </p>
+          <Button size="sm" className="btn-glow border-0 text-white" onClick={onStart} disabled={busy}>
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Play className="h-3.5 w-3.5" aria-hidden />} Start strategy
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

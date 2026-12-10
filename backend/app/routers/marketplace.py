@@ -13,6 +13,7 @@ from ..deps import current_business, idempotency_key
 from ..errors import ApiError
 from ..integrations import marketplaces as mk
 from ..models import Business, MarketplaceListing, MarketplaceOrder, Product, StockMovement
+from ..services import metrics
 from ..services import orders as svc
 from ..services.ledger import log_activity
 
@@ -23,27 +24,28 @@ ORDER_STATUSES = ("confirmed", "dispatched", "delivered", "cancelled", "returned
 
 
 @router.get("/marketplaces")
-def marketplaces(biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+def marketplaces(days: int = Query(default=30, ge=1, le=365), biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    """Channels with their listings, open orders and sales over the shared metrics window
+    (the same numbers as Sales Analytics). Sales with no channel are reported as Unassigned."""
     listings = db.execute(select(MarketplaceListing.channel, func.count()).where(MarketplaceListing.business_id == biz.id)
                           .group_by(MarketplaceListing.channel)).all()
     lc = dict(listings)
-    orders = db.execute(select(MarketplaceOrder.channel, MarketplaceOrder.status, func.count(), func.coalesce(func.sum(MarketplaceOrder.gross_amount), 0))
-                        .where(MarketplaceOrder.business_id == biz.id).group_by(MarketplaceOrder.channel, MarketplaceOrder.status)).all()
-    rev: dict[str, int] = {}
-    pending: dict[str, int] = {}
-    for ch, status, n, gross in orders:
-        if status != "cancelled":
-            rev[ch] = rev.get(ch, 0) + int(gross)
-        if status in ("confirmed", "dispatched"):
-            pending[ch] = pending.get(ch, 0) + int(n)
+    pending = dict(db.execute(select(MarketplaceOrder.channel, func.count()).where(
+        MarketplaceOrder.business_id == biz.id, MarketplaceOrder.status.in_(("confirmed", "dispatched")))
+        .group_by(MarketplaceOrder.channel)).all())
+    w = metrics.window(days)
+    sales = {c["channel"]: c for c in metrics.by_channel(db, biz.id, w)}
     out = []
     for ch in mk.CHANNELS.values():
         status, note = mk.connection_status(ch)
+        c = sales.get(ch.id, {"revenue": 0, "orders": 0, "units": 0})
         out.append({"id": ch.id, "name": ch.name, "commissionPct": ch.commission_pct, "fixedFee": ch.fixed_fee,
                     "connection": status, "connectionNote": note, "credentialsRequired": list(ch.credential_env),
-                    "apiDocs": ch.docs, "listings": int(lc.get(ch.id, 0)), "revenue": rev.get(ch.id, 0),
-                    "pendingOrders": pending.get(ch.id, 0)})
-    return {"marketplaces": out}
+                    "apiDocs": ch.docs, "listings": int(lc.get(ch.id, 0)), "revenue": c["revenue"], "orders": c["orders"],
+                    "units": c["units"], "pendingOrders": int(pending.get(ch.id, 0))})
+    u = sales.get(metrics.UNASSIGNED, {"revenue": 0, "orders": 0, "units": 0})
+    return {"marketplaces": out, "window": w.out(),
+            "unassigned": {"revenue": u["revenue"], "orders": u["orders"], "units": u["units"]}}
 
 
 @router.get("/listings")

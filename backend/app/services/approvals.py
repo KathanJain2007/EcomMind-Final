@@ -21,7 +21,7 @@ from ..models import Approval, Escrow, Negotiation, User
 from ..security import new_id
 from .ledger import log_activity
 
-ACTION_TYPES = ("price_change", "bulk_price_change", "purchase", "restock", "escrow_lock")
+ACTION_TYPES = ("price_change", "bulk_price_change", "purchase", "restock", "escrow_lock", "negotiation_strategy")
 AUTONOMY_LABELS = {1: "Level 1 · Advisory", 2: "Level 2 · Approval-based", 3: "Level 3 · Restricted autonomous"}
 
 
@@ -98,6 +98,13 @@ def _execute(db: Session, a: Approval, user: User) -> dict:
                                              delivery_days=int(p.get("deliveryDays") or 7), idempotency_key=f"approval-{a.id}",
                                              requested_by=a.agent_name)
         return {"rfqId": rfq.id, "negotiationId": neg.id, "negotiationStatus": neg.status}
+    if a.action_type == "negotiation_strategy":
+        from . import negotiation
+        neg = db.get(Negotiation, p["negotiationId"])
+        if not neg or neg.business_id != a.business_id:
+            raise ApiError(404, "negotiation_not_found", "The negotiation for this strategy no longer exists.")
+        negotiation.start_strategy(db, neg)
+        return {"negotiationId": neg.id, "negotiationStatus": neg.status, "latestSupplierPrice": neg.latest_supplier_price}
     if a.action_type == "escrow_lock":
         from . import escrow
         e = db.get(Escrow, p["escrowId"])
@@ -150,6 +157,10 @@ def reject(db: Session, a: Approval, user: User, reason: str) -> Approval:
         e = db.get(Escrow, a.payload.get("escrowId"))
         if e and e.status == "pending":
             e.status_note = "You declined locking funds for this escrow. Lock it from the Escrow page when ready."
+    if a.action_type == "negotiation_strategy":
+        neg = db.get(Negotiation, a.payload.get("negotiationId"))
+        if neg and neg.strategy_status == "pending_approval":
+            neg.strategy_status = "rejected"
     log_activity(db, a.business_id, agent=f"Seller · {user.name}"[:80], action=f"Declined: {a.title}"[:200], status="info",
                  detail=reason[:2000], ref=a.id)
     return a

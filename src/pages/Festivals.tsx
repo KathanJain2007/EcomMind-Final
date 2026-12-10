@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { CheckCircle2, Play, ShieldAlert, Sparkles } from 'lucide-react'
+import { CheckCircle2, Pencil, Play, ShieldAlert, Sparkles } from 'lucide-react'
 import { useApp } from '@/store/AppContext'
 import { cx, formatINR, formatNum, formatDate } from '@/lib/format'
 import { EmptyState, PageHeader } from '@/components/common'
@@ -9,7 +9,13 @@ import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
-import { daysUntil, localDay, rollFestivalDates, type FestivalEvent } from '@/data/models'
+import { Switch } from '@/components/ui/switch'
+import { toast } from 'sonner'
+import { daysUntil, localDay } from '@/data/models'
+import { api, ApiError, type ApiFestivalEvent } from '@/lib/api'
+import { useDataStore } from '@/store/DataStore'
+
+type FestivalEvent = ApiFestivalEvent
 
 export default function Festivals() {
   const {
@@ -18,15 +24,37 @@ export default function Festivals() {
   } = useApp()
 
   const allProducts = catalog
+  const store = useDataStore()
+  const [editing, setEditing] = useState<FestivalEvent | null>(null)
+  const [draft, setDraft] = useState({ startDate: '', endDate: '', demandMultiplier: '', confirmed: false })
+  const [saving, setSaving] = useState(false)
+  const openEdit = (f: FestivalEvent) => {
+    setEditing(f)
+    setDraft({ startDate: f.startDate, endDate: f.endDate, demandMultiplier: String(f.expectedDemandMultiplier), confirmed: f.confirmed })
+  }
+  const saveEdit = async () => {
+    if (!editing || saving) return
+    setSaving(true)
+    try {
+      await api(`/api/festivals/${editing.id}`, { method: 'PATCH', body: {
+        startDate: draft.startDate, endDate: draft.endDate, demandMultiplier: Number(draft.demandMultiplier), confirmed: draft.confirmed } })
+      store.invalidate('festivals')
+      toast.success(`${editing.name} updated`, { description: draft.confirmed ? 'Dates marked as confirmed.' : 'Dates saved as an estimate.' })
+      setEditing(null)
+    } catch (e) {
+      toast.error('Dates not saved', { description: e instanceof ApiError ? e.message : undefined })
+    } finally {
+      setSaving(false)
+    }
+  }
 
   const [selectedFestival, setSelectedFestival] = useState<FestivalEvent | null>(null)
   const [discountOverride, setDiscountOverride] = useState('')
 
-  // Ended events have already moved to their next date (rollFestivalDates), so
-  // every card is either running now or still ahead.
+  // The server lists events that are running or still ahead, sorted by start date.
   const festivalsWithCountdown = useMemo(() => {
     const today = new Date()
-    return rollFestivalDates(festivalEvents, today).map((f) => {
+    return festivalEvents.map((f) => {
       const daysRemaining = daysUntil(f.startDate, today)
       const isLive = daysRemaining === 0
       return {
@@ -41,7 +69,7 @@ export default function Festivals() {
 
   const soon = festivalsWithCountdown.filter((f) => f.daysRemaining <= 90)
   const upcomingCount = soon.length
-  const activeCount = festivalsWithCountdown.filter((f) => f.status === 'Active').length
+  const activeCount = festivalsWithCountdown.filter((f) => !!f.campaignAppliedAt).length
   const next = festivalsWithCountdown[0]
   const surge = soon.length ? soon.map((f) => f.expectedDemandMultiplier) : null
 
@@ -147,7 +175,7 @@ export default function Festivals() {
       {/* Festival Event Cards Grid */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {festivalsWithCountdown.map((fest) => {
-          const isActive = fest.status === 'Active'
+          const isActive = !!fest.campaignAppliedAt
           const productsAffected = allProducts.filter((p) => fest.suggestedSkus.includes(p.sku))
 
           return (
@@ -180,6 +208,14 @@ export default function Festivals() {
                         {fest.category}
                       </Badge>
 
+                      <Badge
+                        variant="outline"
+                        className={cx('text-[10px]', fest.confirmed ? 'border-success/40 text-success' : 'border-warning/40 text-warning')}
+                        title={fest.source}
+                      >
+                        {fest.dateStatus}{fest.editedBySeller ? ' · edited by you' : ''}
+                      </Badge>
+
                       {isActive && (
                         <Badge className="bg-success text-white text-[10px]">
                           Campaign Active
@@ -188,7 +224,14 @@ export default function Festivals() {
                     </div>
 
                     <h3 className="text-base font-bold text-foreground pt-1">{fest.name}</h3>
+                    <p className="text-xs text-muted-foreground">
+                      {formatDate(localDay(fest.startDate))}{fest.endDate !== fest.startDate && ` to ${formatDate(localDay(fest.endDate))}`}
+                      {' · '}{fest.regions.join(', ')}
+                    </p>
                     <p className="text-xs text-muted-foreground">{fest.description}</p>
+                    <button type="button" onClick={() => openEdit(fest)} className="inline-flex items-center gap-1 pt-0.5 text-[11px] font-medium text-brand-soft hover:underline">
+                      <Pencil className="h-3 w-3" aria-hidden /> {fest.confirmed ? 'Edit dates' : 'Confirm or edit dates'}
+                    </button>
                   </div>
 
                   {/* Countdown Badge */}
@@ -286,6 +329,58 @@ export default function Festivals() {
         })}
       </div>
 
+      {/* Edit or confirm an event's dates */}
+      <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
+        <DialogContent className="border-border bg-popover sm:max-w-md">
+          {editing && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="text-base">{editing.name}</DialogTitle>
+              </DialogHeader>
+              <div className="space-y-4 py-2 text-xs">
+                <p className="text-muted-foreground leading-relaxed">
+                  {editing.confirmed
+                    ? 'These dates are confirmed. Change them if your marketplace announced different ones.'
+                    : 'These dates are an estimate. Marketplaces announce sale dates a few weeks ahead: set the real ones and mark them confirmed.'}
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="fest-start">Starts</Label>
+                    <Input id="fest-start" type="date" value={draft.startDate} onChange={(e) => setDraft((d) => ({ ...d, startDate: e.target.value }))} className="h-9 text-xs" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="fest-end">Ends</Label>
+                    <Input id="fest-end" type="date" value={draft.endDate} onChange={(e) => setDraft((d) => ({ ...d, endDate: e.target.value }))} className="h-9 text-xs" />
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="fest-mult">Expected demand vs a normal day (×)</Label>
+                  <Input id="fest-mult" type="number" step="0.1" min="1" max="10" value={draft.demandMultiplier}
+                    onChange={(e) => setDraft((d) => ({ ...d, demandMultiplier: e.target.value }))} className="h-9 text-xs font-mono" />
+                </div>
+                <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-secondary/30 p-3">
+                  <span>
+                    <span className="block font-medium text-foreground">Dates confirmed</span>
+                    <span className="text-muted-foreground">Turn on once the festival or marketplace has announced them.</span>
+                  </span>
+                  <Switch checked={draft.confirmed} onCheckedChange={(v) => setDraft((d) => ({ ...d, confirmed: v }))} />
+                </label>
+                {draft.endDate && draft.startDate && draft.endDate < draft.startDate && (
+                  <p className="text-[11px] text-warning">The end date is before the start date.</p>
+                )}
+              </div>
+              <DialogFooter>
+                <Button variant="outline" size="sm" onClick={() => setEditing(null)}>Cancel</Button>
+                <Button size="sm" onClick={saveEdit} disabled={saving || !draft.startDate || !draft.endDate || draft.endDate < draft.startDate}
+                  className="btn-glow border-0 text-white">
+                  {saving ? 'Saving…' : 'Save dates'}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
       {/* Launch Campaign Confirmation Dialog */}
       <Dialog open={!!selectedFestival} onOpenChange={(o) => !o && setSelectedFestival(null)}>
         <DialogContent className="border-border bg-popover sm:max-w-md">
@@ -299,7 +394,7 @@ export default function Festivals() {
 
               <div className="space-y-4 py-2 text-xs">
                 <p className="text-muted-foreground leading-relaxed">
-                  Prepare automated promotional pricing for the upcoming demand wave. All prices will strictly respect your {pricingRules.minGrossMarginPct}% minimum profit margin floor.
+                  Prepare automated promotional pricing for the upcoming demand wave. Any price that leaves less than your {pricingRules.minNetMarginPct}% net margin on a channel (after GST, fees, shipping, packaging and returns) goes to your approval queue instead.
                 </p>
 
                 <div className="space-y-1">
