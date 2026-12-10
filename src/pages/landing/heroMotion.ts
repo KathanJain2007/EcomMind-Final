@@ -144,15 +144,3 @@ export function useCenterOf(ref: RefObject<HTMLElement | null>) {
     return center.current
   }
 }
-
-/** False while the full-screen logo intro is still covering the page. */
-export function useIntroCleared() {
-  const [cleared, setCleared] = useState(() => !document.getElementById('intro-splash'))
-  useEffect(() => {
-    if (cleared) return
-    const onDone = () => setCleared(true)
-    window.addEventListener('ecommind:intro-done', onDone, { once: true })
-    return () => window.removeEventListener('ecommind:intro-done', onDone)
-  }, [cleared])
-  return cleared
-}

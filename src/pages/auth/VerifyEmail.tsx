@@ -8,15 +8,17 @@ import { AuthShell } from './AuthShell'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useDocumentMeta } from '@/lib/useDocumentMeta'
 
 const RESEND_SECONDS = 60
 
 /**
- * Proves the person owns the Gmail they signed up with: we email a 6-digit code and
+ * Proves the person owns the email address they signed up with: we email a 6-digit code and
  * the workspace stays locked until it's entered. (Google sign-in skips this, since
  * Google has already confirmed the address.)
  */
 export default function VerifyEmail() {
+  useDocumentMeta({ title: 'Verify your email · EcomMind', noindex: true })
   const { auth, refreshMe, logout } = useApp()
   const navigate = useNavigate()
   const location = useLocation()
@@ -56,7 +58,7 @@ export default function VerifyEmail() {
       await api('/api/auth/verification/confirm', { body: { code } })
       const me = await refreshMe()
       toast.success('Email verified', { description: auth.email })
-      navigate(me?.business?.onboarded ? '/' : '/onboarding', { replace: true })
+      navigate(me?.business?.onboarded ? '/overview' : '/onboarding', { replace: true })
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Couldn’t check the code. Try again.')
       setCode('')
@@ -70,7 +72,7 @@ export default function VerifyEmail() {
       <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-brand/15 text-brand-soft">
         <MailCheck className="h-5 w-5" aria-hidden />
       </div>
-      <h2 className="text-2xl font-bold tracking-tight">Verify your Gmail</h2>
+      <h2 className="text-2xl font-bold tracking-tight">Verify your email</h2>
       <p className="mt-1 text-sm text-muted-foreground">
         {codeSent ? 'We sent a 6-digit code to ' : 'Send a 6-digit code to '}
         <span className="font-medium text-foreground">{auth.email}</span>. Enter it below to open your workspace.

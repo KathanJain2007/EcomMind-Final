@@ -7,7 +7,7 @@ and the API give the same answer. A password is accepted when it:
 2. mixes at least three of: lowercase, UPPERCASE, numbers, symbols;
 3. isn't a common password, even with digits/symbols added or letters swapped
    for look-alikes (P@ssw0rd123 counts as "password");
-4. doesn't contain the person's name, Gmail username or business name;
+4. doesn't contain the person's name, email username or business name;
 5. avoids simple patterns: 4+ repeated characters (aaaa), runs (abcd, 1234,
    4321) or keyboard rows (qwer, asdf).
 
@@ -27,7 +27,7 @@ MESSAGES = {
     "too_long": f"Use at most {MAX_LENGTH} characters.",
     "variety": "Mix at least three of: lowercase, UPPERCASE, numbers and symbols.",
     "common": "This is a common password that's easy to guess.",
-    "personal": "Don't use your name, Gmail username or business name in your password.",
+    "personal": "Don't use your name, email username or business name in your password.",
     "pattern": "Avoid simple patterns like aaaa, abcd, 1234 or qwerty.",
 }
 

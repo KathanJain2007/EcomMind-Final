@@ -1,5 +1,60 @@
 # Changelog
 
+## Phase 2: landing page, public pages, path routes, SEO and sign-up (2026-12-10)
+
+### Added
+- **New hero.**
+  - Outcome headline: "Restock before you run out. Price for real profit."
+  - A subhead that says what the agent does.
+  - Two calls to action: **Try the live demo** (opens the demo in one click) and **Create free account**.
+  - A real screenshot of the Overview from the demo workspace (640/1280/1920 px WebP).
+- **Pricing.**
+  - The **Growth Plan** is ₹0 during early access.
+  - Specialist-agent prices per call come from the agent registry (`backend/app/data/agents.json`), the same file the wallet charges from.
+  - Shown on the landing page and at `/pricing`. The FAQ price range is computed from the registry too.
+- **Public pages.**
+  - `/about`, `/contact`, `/privacy`, `/terms` and `/security` (Data & Security).
+  - Privacy and Data & Security are written with India's DPDP Act in mind: purposes, consent, processors, retention, the seller's rights, grievances and breach notice.
+  - A **What is simulated** note sits on Data & Security and in a new site footer on every public page.
+  - The contact address lives in one setting, `VITE_CONTACT_EMAIL` (`src/lib/siteConfig.ts`). Until it is set, the pages say the inbox is being set up.
+- **Path routes.**
+  - `BrowserRouter` replaces hash routes. `/` is the landing page and the dashboard moves to `/overview`.
+  - Old `#/` links are rewritten before the app starts (`src/lib/hashRedirect.ts`), and `/welcome` redirects to `/`.
+  - `vercel.json` rewrites app routes to the app and public pages to their prerendered HTML.
+  - Unknown paths get the 404 page, both static and in-app.
+- **SEO.**
+  - Per-route titles, descriptions, canonical URLs, Open Graph and Twitter tags (`src/lib/routeMeta.ts`).
+  - The build writes a static `<head>` for every public route plus `sitemap.xml` (`scripts/seoPlugin.ts`).
+  - `robots.txt` points to the sitemap, and `/og-image.png` is a 1200×630 image built from the real Overview.
+  - SoftwareApplication JSON-LD sits on the home page.
+  - Signed-in pages and the sign-in forms are `noindex`.
+- **Sign-up.**
+  - Any email domain is accepted. The emailed 6-digit code proves ownership.
+  - Gmail keeps its dot and +tag rules, and googlemail.com counts as the same inbox. Reserved test domains (example.com, .test, .invalid) are refused.
+  - Google sign-in accepts any account whose email Google has verified.
+- **"I'll add it later"** for the GSTIN in onboarding; it can be added any time in Settings → Business profile.
+
+### Changed
+- **Intro splash removed.** The full-screen video, its boot script and the three intro videos (about 11 MB) are gone.
+- **Logo artwork.** The auth panel's logo is drawn as markup with the "EcomMind" casing, replacing the video that read "ECommind".
+- **Landing page speed (Lighthouse mobile, local production build).**
+  - Performance 86 → 99, Accessibility 93 → 100, Best Practices 100, SEO 100. FCP 0.9 s, LCP 2.1 s, CLS 0.
+  - How it was done:
+    - Fonts are self-hosted.
+    - The first screen is written into `index.html` at build time, so it paints before any JavaScript.
+    - The app shell and the auth forms load on demand.
+    - An inline script, allowed by its hash in the CSP, applies the saved theme before first paint.
+- The password strength meter on sign-up and password reset (already present) now refers to your email, not your Gmail.
+- Sample GSTINs appear only in development builds and the demo; the GSTIN placeholders no longer show a real-looking number.
+- Header links to Pricing, Data & Security and About. Signed-in visitors see **Open dashboard** instead of **Sign in**.
+- Every page sets its own browser-tab title.
+
+### Still simulated
+- All money: the wallet, top-ups, escrow, agent payments and supplier payouts. No real funds are held or moved.
+- Marketplace connections (none is live), the supplier network and its replies, and the demo workspace's figures.
+- Verification emails need SMTP settings on the server. Production has none yet, so new accounts there are not sent a code until `SMTP_HOST`/`SMTP_FROM` are set and `EMAIL_VERIFICATION=required` is turned on.
+- No testimonials, customer logos or usage numbers are shown.
+
 ## Phase 1: one source of truth (2026-12-10)
 
 Every number now traces to stored records. Pages share one metrics window, one replenishment engine, one fee model and one agent registry. See `docs/phase1-data-map.md` for the page-by-page map.

@@ -271,7 +271,7 @@ export default function ImportData() {
               <p className="text-xs text-muted-foreground">Analytics, inventory, return risk and supplier recommendations read your imported data straight away.</p>
             </div>
           </div>
-          <Button className="btn-glow border-0 text-white" onClick={() => navigate('/')}>
+          <Button className="btn-glow border-0 text-white" onClick={() => navigate('/overview')}>
             Open my dashboard <ArrowRight className="h-4 w-4" aria-hidden />
           </Button>
         </CardContent>

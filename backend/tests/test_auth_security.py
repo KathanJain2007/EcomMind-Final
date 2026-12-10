@@ -297,8 +297,8 @@ def test_demo_login_never_hands_out_an_account_on_the_demo_gmail(client):
     from app.models import User
     from app.routers.auth import DEMO_EMAIL
     from app.security import hash_password
-    from app.validation.email import validate_gmail
-    res = validate_gmail(DEMO_EMAIL)
+    from app.validation.email import validate_email
+    res = validate_email(DEMO_EMAIL)
     with dbmod.SessionLocal() as s:  # e.g. claimed before the demo Gmail was blocked
         squatter = User(email=res.email, email_canonical=res.canonical, password_hash=hash_password(STRONG), name="Squatter")
         s.add(squatter)
@@ -310,8 +310,9 @@ def test_demo_login_never_hands_out_an_account_on_the_demo_gmail(client):
 
 
 def test_google_refusals(client, google):
-    google["tok-workspace-00000000001"] = {"sub": "g-3", "email": "asha@company.in", "email_verified": True}
-    assert client.post("/api/auth/google", json={"credential": "tok-workspace-00000000001"}).json()["error"]["code"] == "unsupported_email_domain"
+    # Unverified Google emails are refused by the real verifier (test_real_google_tokens_are_checked_against_googles_keys).
+    google["tok-reserved-00000000001"] = {"sub": "g-3", "email": "asha@example.com", "email_verified": True}
+    assert client.post("/api/auth/google", json={"credential": "tok-reserved-00000000001"}).json()["error"]["code"] == "unsupported_email_domain"
     assert client.post("/api/auth/google", json={"credential": "tok-forged-000000000000001"}).status_code == 401
     client.post("/api/auth/demo")
     client.post("/api/auth/logout")
@@ -465,3 +466,11 @@ def test_verification_resend_has_a_daily_limit(client, mail, monkeypatch):
 def test_forgot_password_without_email_provider_says_so(client):
     r = client.post("/api/auth/password/forgot", json={"email": "seller.one@gmail.com"})
     assert r.status_code == 503 and "no email provider" in r.json()["error"]["message"]
+
+
+def test_google_sign_in_accepts_verified_workspace_email(client, google):
+    google["tok-workspace-00000000001"] = {"sub": "g-9", "email": "Asha@Company.in", "email_verified": True}
+    r = client.post("/api/auth/google", json={"credential": "tok-workspace-00000000001"})
+    assert r.status_code == 200, r.text
+    assert r.json()["user"]["email"] == "asha@company.in"
+    assert r.json()["user"]["emailVerified"] is True

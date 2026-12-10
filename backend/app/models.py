@@ -79,7 +79,7 @@ class EmailVerification(Base):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     consumed: Mapped[bool] = mapped_column(Boolean, default=False)
-    # "verify" proves the Gmail inbox at sign-up; "reset" is a forgot-password code.
+    # "verify" proves the inbox at sign-up; "reset" is a forgot-password code.
     purpose: Mapped[str] = mapped_column(String(12), default="verify")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 

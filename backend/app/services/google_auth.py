@@ -9,7 +9,7 @@ The server trusts it only after checking, with Google's published keys, that:
 * it hasn't expired;
 * Google has verified the email address.
 
-That proves the person controls the Gmail inbox, without a password.
+That proves the person controls the inbox, without a password.
 """
 from __future__ import annotations
 

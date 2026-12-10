@@ -45,7 +45,7 @@ export default function Login() {
     try {
       const me = await login(email.trim(), password, remember)
       toast.success('Welcome back', { description: 'Signed in to EcomMind.' })
-      navigate(me.user.needsVerification ? '/verify-email' : me.business?.onboarded ? '/' : '/onboarding')
+      navigate(me.user.needsVerification ? '/verify-email' : me.business?.onboarded ? '/overview' : '/onboarding')
     } catch (err) {
       if (err instanceof ApiError && err.field === 'email') setErrors({ email: err.message })
       else setErrors({ form: err instanceof ApiError ? err.message : 'Sign-in failed. Try again.' })
@@ -60,7 +60,7 @@ export default function Login() {
     setDemoRunning(true)
     try {
       await demoLogin()
-      navigate('/')
+      navigate('/overview')
     } catch (err) {
       setErrors({ form: err instanceof ApiError ? err.message : 'Demo login failed.' })
     } finally {
@@ -109,14 +109,14 @@ export default function Login() {
         <div className="space-y-1.5">
           <Label htmlFor="email">Email</Label>
           <Input
-            id="email" type="email" autoComplete="username" placeholder="you@gmail.com" value={email}
+            id="email" type="email" autoComplete="username" placeholder="you@yourbusiness.in" value={email}
             onChange={(e) => { setEmail(e.target.value); if (emailTouched) setErrors((x) => ({ ...x, email: emailError(e.target.value), form: undefined })) }}
             onBlur={() => { setEmailTouched(true); if (email) setErrors((x) => ({ ...x, email: emailError(email) })) }}
             aria-invalid={!!errors.email} aria-describedby={errors.email ? 'email-error' : 'email-hint'}
           />
           {errors.email
             ? <p id="email-error" className="text-xs text-danger">{errors.email}</p>
-            : <p id="email-hint" className="text-xs text-muted-foreground">Use your Gmail address (ending in @gmail.com).</p>}
+            : <p id="email-hint" className="text-xs text-muted-foreground">The email address you signed up with.</p>}
         </div>
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
@@ -154,7 +154,7 @@ export default function Login() {
   )
 }
 
-/** Forgot password: email a 6-digit code to the Gmail, then set a new strong password with it. */
+/** Forgot password: email a 6-digit code to the address, then set a new strong password with it. */
 function ForgotPassword({ initialEmail, remember, onBack }: { initialEmail: string; remember: boolean; onBack: () => void }) {
   const { resetPassword } = useApp()
   const navigate = useNavigate()
@@ -197,7 +197,7 @@ function ForgotPassword({ initialEmail, remember, onBack }: { initialEmail: stri
     try {
       const me = await resetPassword({ email: email.trim(), code, password, confirmPassword: confirm, remember })
       toast.success('Password changed', { description: 'You’re signed in, and signed out everywhere else.' })
-      navigate(me.business?.onboarded ? '/' : '/onboarding')
+      navigate(me.business?.onboarded ? '/overview' : '/onboarding')
     } catch (err) {
       if (err instanceof ApiError && err.field === 'code') setErrors({ code: err.message })
       else if (err instanceof ApiError && err.field === 'password') setErrors({ password: err.message })
@@ -214,14 +214,14 @@ function ForgotPassword({ initialEmail, remember, onBack }: { initialEmail: stri
       </button>
       <h2 className="text-2xl font-bold tracking-tight">Reset your password</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        {step === 'email' ? 'We’ll email a 6-digit code to your Gmail to prove it’s you.' : notice}
+        {step === 'email' ? 'We’ll email a 6-digit code to your address to prove it’s you.' : notice}
       </p>
 
       {step === 'email' ? (
         <form onSubmit={sendCode} className="mt-6 space-y-4" noValidate>
           <div className="space-y-1.5">
-            <Label htmlFor="reset-email">Gmail address</Label>
-            <Input id="reset-email" type="email" autoComplete="username" placeholder="you@gmail.com" value={email}
+            <Label htmlFor="reset-email">Email address</Label>
+            <Input id="reset-email" type="email" autoComplete="username" placeholder="you@yourbusiness.in" value={email}
               onChange={(e) => setEmail(e.target.value)} aria-invalid={!!errors.email} />
             {errors.email && <p className="text-xs text-danger">{errors.email}</p>}
           </div>

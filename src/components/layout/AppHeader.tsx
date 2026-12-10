@@ -15,14 +15,8 @@ import { SidebarContent } from './AppSidebar'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { MOD_KEY, openCommandPalette } from '@/lib/commandPalette'
 import { CORE_AGENT } from '@/lib/agentRegistry'
+import { ROUTE_TITLES } from './routeTitles'
 
-const ROUTE_TITLES: Record<string, string> = {
-  '/': 'Overview', '/inventory': 'Inventory', '/analytics': 'Sales Analytics', '/insights': 'AI Insights',
-  '/selling': 'Selling & Marketplaces', '/festivals': 'Festival Intelligence',
-  '/agents': 'Agent Marketplace', '/suppliers': 'Supplier Marketplace', '/negotiations': 'Negotiations',
-  '/activity': 'Agent Activity', '/wallet': 'Wallet & Transactions', '/escrow': 'Escrow',
-  '/settings': 'Settings', '/import': 'Import Data',
-}
 
 export function AppHeader() {
   const { agentStatus, demoLoaded, loadDemoBusiness, notifications, markNotificationsRead, auth, logout } = useApp()

@@ -17,13 +17,28 @@ def test_register_and_login_with_gmail(client):
     assert client.get("/api/auth/me").json()["user"]["email"] == "seller.one@gmail.com"
 
 
-def test_register_rejects_non_gmail_even_without_frontend(client):
-    for email in ["asha@yahoo.com", "asha@outlook.com", "asha@hotmail.com", "asha@urbannest.in"]:
+def test_register_accepts_any_email_domain(client):
+    for i, email in enumerate(["asha@yahoo.com", "Asha.Rao@UrbanNest.in", "asha+orders@company.co.in"]):
         r = register(client, email=email)
-        assert r.status_code == 422
-        err = r.json()["error"]
-        assert err == {"code": "unsupported_email_domain", "field": "email",
-                       "message": "Only Gmail addresses ending in @gmail.com are accepted."}
+        assert r.status_code == 201, r.text
+        assert r.json()["user"]["email"] == email.lower()
+        client.post("/api/auth/logout")
+
+
+def test_register_rejects_reserved_domains_even_without_frontend(client):
+    r = register(client, email="asha@example.com")
+    assert r.status_code == 422
+    assert r.json()["error"] == {"code": "unsupported_email_domain", "field": "email",
+                                 "message": "That domain can't receive email. Use an address you can open."}
+
+
+def test_non_gmail_duplicates_match_case_insensitively(client):
+    assert register(client, email="asha@urbannest.in").status_code == 201
+    client.post("/api/auth/logout")
+    r = register(client, email="ASHA@UrbanNest.IN")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "email_taken"
+    client.post("/api/auth/logout")
+    assert register(client, email="asha+x@urbannest.in").status_code == 201  # a different inbox elsewhere
 
 
 def test_register_rejects_bad_format(client):
@@ -45,8 +60,10 @@ def test_duplicate_registration_by_normalised_email(client):
 def test_login_uses_same_rules(client):
     register(client)
     client.post("/api/auth/logout")
-    r = client.post("/api/auth/login", json={"email": "seller.one@yahoo.com", "password": "Tr4de-Desk-Mumbai"})
+    r = client.post("/api/auth/login", json={"email": "seller.one@example.com", "password": "Tr4de-Desk-Mumbai"})
     assert r.status_code == 422 and r.json()["error"]["code"] == "unsupported_email_domain"
+    r = client.post("/api/auth/login", json={"email": "seller.one@yahoo.com", "password": "Tr4de-Desk-Mumbai"})
+    assert r.status_code == 401 and r.json()["error"]["code"] == "invalid_credentials"  # valid shape, no account
     r = client.post("/api/auth/login", json={"email": "seller one@gmail.com", "password": "Tr4de-Desk-Mumbai"})
     assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_email"
     r = client.post("/api/auth/login", json={"email": "seller.one@gmail.com", "password": "wrong-pass"})

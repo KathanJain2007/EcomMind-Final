@@ -7,7 +7,7 @@ import { emailError } from '@/lib/validation/email'
 import { passwordError } from '@/lib/validation/password'
 import { GoogleButton, OrDivider } from '@/components/auth/GoogleButton'
 import { PasswordInput, PasswordStrength } from '@/components/auth/PasswordFields'
-import { getExpectedCheckDigit, gstinLiveError, normalizeGstin, SAMPLE_GSTINS, validateGstin } from '@/lib/validation/gstin'
+import { getExpectedCheckDigit, gstinLiveError, normalizeGstin, SAMPLE_GSTINS, showSampleGstins, validateGstin } from '@/lib/validation/gstin'
 import { EMPTY_PLACE, locationProblem, type PlaceValue } from '@/lib/place'
 import { LocationAutocomplete } from '@/components/LocationAutocomplete'
 import { AuthModeSwitch } from './AuthShell'
@@ -87,7 +87,7 @@ export default function Register() {
         autoComplete={id === 'email' ? 'email' : id === 'password' || id === 'confirm' ? 'new-password' : undefined}
       />
       {errors[id] ? <p id={`${id}-error`} className="text-xs text-danger">{errors[id]}</p>
-        : id === 'email' ? <p className="text-xs text-muted-foreground">Only Gmail addresses (ending in @gmail.com) are accepted.</p> : null}
+        : id === 'email' ? <p className="text-xs text-muted-foreground">Any email address you can open. We’ll send it a code to confirm it’s yours.</p> : null}
     </div>
   )
 
@@ -105,7 +105,7 @@ export default function Register() {
       <form onSubmit={submit} className="space-y-4" noValidate>
         {field('name', 'Seller name', 'text', 'Aarav Sharma')}
         {field('business', 'Business name', 'text', 'UrbanNest Living')}
-        {field('email', 'Email', 'email', 'you@gmail.com')}
+        {field('email', 'Email', 'email', 'you@yourbusiness.in')}
         <div className="space-y-1.5">
           <Label htmlFor="location">City / Location <span className="font-normal text-muted-foreground">(type a letter, e.g. b for Bengaluru)</span></Label>
           <LocationAutocomplete
@@ -124,7 +124,7 @@ export default function Register() {
           </div>
           <Input
             id="gstin"
-            placeholder="e.g. 27AAPFU0939F1ZV"
+            placeholder="15-character GSTIN"
             value={form.gstin}
             maxLength={20}
             autoComplete="off"
@@ -140,7 +140,7 @@ export default function Register() {
           />
           {errors.gstin
             ? <p id="gstin-help" className="text-xs text-danger">{errors.gstin}</p>
-            : <p id="gstin-help" className="text-xs text-muted-foreground">{form.gstin && validateGstin(form.gstin).ok ? 'Format looks valid. Not checked with the GST portal.' : 'Any GSTIN with a correct format and check digit is accepted.'}</p>}
+            : <p id="gstin-help" className="text-xs text-muted-foreground">{form.gstin && validateGstin(form.gstin).ok ? 'Format looks valid. Not checked with the GST portal.' : 'Optional. You can add it later in Settings.'}</p>}
           {form.gstin.length >= 14 && !validateGstin(form.gstin).ok && getExpectedCheckDigit(form.gstin) && (
             <button
               type="button"
@@ -150,22 +150,24 @@ export default function Register() {
               Use check digit &quot;{getExpectedCheckDigit(form.gstin)}&quot;
             </button>
           )}
-          <details className="text-[11px] text-muted-foreground">
-            <summary className="cursor-pointer select-none">Sample GSTINs for testing</summary>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {SAMPLE_GSTINS.map((g) => (
-                <button
-                  key={g.gstin}
-                  type="button"
-                  title={g.state}
-                  onClick={() => { setForm((f) => ({ ...f, gstin: g.gstin })); setErrors((x) => ({ ...x, gstin: '' })) }}
-                  className="rounded-md border border-border bg-secondary/60 px-2 py-0.5 font-mono transition-colors hover:bg-secondary hover:text-foreground"
-                >
-                  <span className="text-brand-soft">{g.label}</span> {g.gstin}
-                </button>
-              ))}
-            </div>
-          </details>
+          {showSampleGstins(false) && (
+            <details className="text-[11px] text-muted-foreground">
+              <summary className="cursor-pointer select-none">Sample GSTINs for testing</summary>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {SAMPLE_GSTINS.map((g) => (
+                  <button
+                    key={g.gstin}
+                    type="button"
+                    title={g.state}
+                    onClick={() => { setForm((f) => ({ ...f, gstin: g.gstin })); setErrors((x) => ({ ...x, gstin: '' })) }}
+                    className="rounded-md border border-border bg-secondary/60 px-2 py-0.5 font-mono transition-colors hover:bg-secondary hover:text-foreground"
+                  >
+                    <span className="text-brand-soft">{g.label}</span> {g.gstin}
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="password">Password</Label>

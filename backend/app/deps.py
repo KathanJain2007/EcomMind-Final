@@ -38,10 +38,10 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
 
 
 def require_verified(user: User) -> None:
-    """With EMAIL_VERIFICATION=required, nothing beyond sign-in works until the Gmail inbox is proven."""
+    """With EMAIL_VERIFICATION=required, nothing beyond sign-in works until the inbox is proven."""
     from .config import settings
     if settings.email_verification == "required" and not user.email_verified and not user.is_demo:
-        raise ApiError(403, "email_unverified", f"Verify your Gmail address first. Enter the 6-digit code sent to {user.email}.")
+        raise ApiError(403, "email_unverified", f"Verify your email address first. Enter the 6-digit code sent to {user.email}.")
 
 
 def current_business(user: User = Depends(current_user), db: Session = Depends(get_db)) -> Business:

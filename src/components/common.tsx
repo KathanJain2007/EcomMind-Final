@@ -40,7 +40,7 @@ export function PageHeader({ title, subtitle, crumbs, actions }: { title: string
     <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
       <div>
         <nav aria-label="Breadcrumb" className="mb-1.5 flex items-center gap-1 text-xs text-muted-foreground">
-          <Link to="/" className="transition-colors hover:text-foreground">EcomMind</Link>
+          <Link to="/overview" className="transition-colors hover:text-foreground">EcomMind</Link>
           {(crumbs ?? [title]).map((c) => (
             <span key={c} className="flex items-center gap-1">
               <ChevronRight className="h-3 w-3" aria-hidden />

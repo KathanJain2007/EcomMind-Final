@@ -5,6 +5,7 @@ import { api, ApiError, type ApiBusiness, type ApiEvent, type ApiProduct, type M
 import { useApiQuery, useDataStore } from '@/store/DataStore'
 import { useCommerce, type CommerceState } from '@/store/commerce'
 import { CORE_AGENT } from '@/lib/agentRegistry'
+import { setSessionHint } from '@/lib/sessionHint'
 
 /* ------------------------------------------------------------------ */
 /* Session, business, agent status, escrow and notifications come from */
@@ -24,7 +25,7 @@ export interface AuthState {
   email: string
   plan: string
   emailVerified: boolean
-  /** The server requires a verified Gmail and this account hasn't entered its code yet. */
+  /** The server requires a verified email address and this account hasn't entered its code yet. */
   needsVerification: boolean
   isDemo: boolean
   /** Masked GSTIN (full value only on the owner-only profile endpoint). */
@@ -159,6 +160,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demoFlag, me?.business?.id])
 
+  // Lets the landing page decide, before the session check returns, whether to show itself.
+  useEffect(() => { if (!loading) setSessionHint(!!me) }, [me, loading])
   const setMe = useCallback((m: MeResponse) => setMeState(m), [])
 
   const refreshMe = useCallback(async () => {

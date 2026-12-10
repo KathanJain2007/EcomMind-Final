@@ -1,44 +1,55 @@
 import { describe, expect, it } from 'vitest'
-import { validateGmail, EMAIL_MESSAGES } from './email'
+import { validateEmail, EMAIL_MESSAGES } from './email'
 import { getExpectedCheckDigit, gstinChecksum, gstinLiveError, SAMPLE_GSTINS, validateGstin } from './gstin'
 import { searchCities } from '@/data/indianCities'
 
 // These cases mirror backend/tests/test_email_validation.py and
 // test_gstin_business.py so browser and server rules can't drift apart.
 
-describe('validateGmail', () => {
+describe('validateEmail', () => {
   it.each([
     ['asha.rao@gmail.com', 'asha.rao@gmail.com'],
     ['Asha.Rao@Gmail.COM', 'asha.rao@gmail.com'],
     ['  asharao99@gmail.com  ', 'asharao99@gmail.com'],
     ['asharao+shop@gmail.com', 'asharao+shop@gmail.com'],
     ['aryan@gmail.com', 'aryan@gmail.com'],
-    ['aryan123@gmail.com', 'aryan123@gmail.com'],
     ['abc@gmail.com', 'abc@gmail.com'],
+    ['asharao@yahoo.com', 'asharao@yahoo.com'],
+    ['Asha.Rao@UrbanNest.in', 'asha.rao@urbannest.in'],
+    ['asha_rao+orders@company.co.in', 'asha_rao+orders@company.co.in'],
+    ['asharao@googlemail.com', 'asharao@googlemail.com'],
   ])('accepts %s', (raw, email) => {
-    const r = validateGmail(raw)
+    const r = validateEmail(raw)
     expect(r.ok && r.email).toBe(email)
   })
 
-  it('normalises dots and +tags for duplicate detection', () => {
-    const a = validateGmail('a.s.h.a.rao+x@gmail.com'), b = validateGmail('asharao@gmail.com')
-    expect(a.ok && b.ok && a.canonical === b.canonical).toBe(true)
+  it('treats Gmail dots, +tags and googlemail.com as one inbox', () => {
+    const ids = ['a.s.h.a.rao+x@gmail.com', 'asharao@gmail.com', 'AshaRao@googlemail.com'].map((e) => {
+      const r = validateEmail(e)
+      return r.ok ? r.canonical : null
+    })
+    expect(new Set(ids)).toEqual(new Set(['asharao@gmail.com']))
+  })
+
+  it('keeps dots and tags for other providers', () => {
+    const a = validateEmail('a.sha+x@urbannest.in'), b = validateEmail('asha@urbannest.in')
+    expect(a.ok && b.ok && a.canonical !== b.canonical).toBe(true)
   })
 
   it.each(['', '   ', 'plainaddress', '@gmail.com', 'asharao@', 'asha rao@gmail.com', 'asharao@@gmail.com', 'asharao@gmail',
-    '.asharao@gmail.com', 'asharao.@gmail.com', 'asha..rao@gmail.com', 'a'.repeat(31) + '@gmail.com', 'asha_rao@gmail.com'])(
+    '.asharao@gmail.com', 'asharao.@gmail.com', 'asha..rao@gmail.com', 'a'.repeat(31) + '@gmail.com', 'asha_rao@gmail.com',
+    'asha@urbannest', 'a'.repeat(65) + '@urbannest.in'])(
     'rejects bad format %j', (raw) => {
-      const r = validateGmail(raw)
+      const r = validateEmail(raw)
       expect(r.ok).toBe(false)
       if (!r.ok) expect(r.message).toBe('Please enter a valid email address.')
     })
 
-  it.each(['asharao@yahoo.com', 'asharao@outlook.com', 'asharao@hotmail.com', 'asharao@urbannest.in', 'asharao@googlemail.com', 'ASHARAO@YAHOO.COM'])(
-    'rejects other domains %s', (raw) => {
-      const r = validateGmail(raw)
-      expect(r.ok).toBe(false)
-      if (!r.ok) expect(r.message).toBe(EMAIL_MESSAGES.unsupported_email_domain)
-    })
+  it.each(['asha@example.com', 'asha@shop.test', 'asha@mail.invalid', 'asha@EXAMPLE.org'])('rejects reserved domains %s', (raw) => {
+    const r = validateEmail(raw)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.message).toBe(EMAIL_MESSAGES.unsupported_email_domain)
+  })
 })
 
 describe('validateGstin', () => {

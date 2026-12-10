@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 import { ArrowLeft, ArrowRight, Check, Loader2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '@/store/AppContext'
+import { useDocumentMeta } from '@/lib/useDocumentMeta'
 import { useDataStore } from '@/store/DataStore'
 import { AuthShell } from './AuthShell'
 import { Button } from '@/components/ui/button'
@@ -13,7 +14,7 @@ import { LocationAutocomplete } from '@/components/LocationAutocomplete'
 import { locationProblem, type PlaceValue } from '@/lib/place'
 import { api, ApiError, type MeResponse } from '@/lib/api'
 import { summarize, uploadImport } from '@/lib/imports'
-import { getExpectedCheckDigit, gstinLiveError, normalizeGstin, SAMPLE_GSTINS, validateGstin } from '@/lib/validation/gstin'
+import { getExpectedCheckDigit, gstinLiveError, normalizeGstin, SAMPLE_GSTINS, showSampleGstins, validateGstin } from '@/lib/validation/gstin'
 import { INDIAN_STATE_CODES } from '@/data/models'
 import { cx } from '@/lib/format'
 
@@ -25,6 +26,7 @@ const BUSINESS_TYPES = ['Proprietorship', 'Partnership', 'Private Limited', 'LLP
 
 export default function Onboarding() {
   const { auth, me, setMe, refreshMe } = useApp()
+  useDocumentMeta({ title: 'Set up your business · EcomMind', noindex: true })
   const store = useDataStore()
   const navigate = useNavigate()
   const [step, setStep] = useState(0)
@@ -33,6 +35,8 @@ export default function Onboarding() {
   const [form, setForm] = useState({ business: auth.storeName || '', category: '', channel: '', currency: 'INR (₹)', gstin: '', fileName: '', businessType: 'Proprietorship' })
   const [file, setFile] = useState<File | null>(null)
   const [location, setLocation] = useState<PlaceValue>({ text: '', placeId: null, sessionToken: null, verified: false })
+  // "Add it later": onboarding finishes without a GSTIN; Settings → Business profile takes it any time.
+  const [gstinLater, setGstinLater] = useState(false)
   const [errors, setErrors] = useState<{ gstin?: string; location?: string; business?: string; form?: string }>({})
 
   useEffect(() => {
@@ -53,16 +57,16 @@ export default function Onboarding() {
 
   const gstinOk = validateGstin(form.gstin).ok
   const canNext =
-    step === 0 ? form.business.trim().length >= 2 && form.category !== '' && !locationProblem(location, verificationRequired) && gstinOk
+    step === 0 ? form.business.trim().length >= 2 && form.category !== '' && !locationProblem(location, verificationRequired) && (gstinLater || gstinOk)
     : step === 1 ? form.channel !== ''
     : true
 
   const next = () => {
     if (step === 0) {
-      const g = validateGstin(form.gstin)
+      const g = gstinLater ? null : validateGstin(form.gstin)
       const l = locationProblem(location, verificationRequired)
-      setErrors({ gstin: g.ok ? undefined : g.message, location: l })
-      if (!g.ok || l) return
+      setErrors({ gstin: g && !g.ok ? g.message : undefined, location: l })
+      if ((g && !g.ok) || l) return
     }
     setStep(step + 1)
   }
@@ -75,7 +79,7 @@ export default function Onboarding() {
         method: 'PUT',
         body: {
           business: form.business.trim(), category: form.category, currency: form.currency, channel: form.channel, businessType: form.businessType,
-          gstin: normalizeGstin(form.gstin),
+          gstin: gstinLater ? undefined : normalizeGstin(form.gstin),
           location: { text: location.text.trim(), placeId: location.placeId, sessionToken: location.sessionToken },
         },
       })
@@ -94,7 +98,7 @@ export default function Onboarding() {
       }
       store.invalidate('products', 'analytics', 'orders', 'mandate', 'suppliers', 'activity')
       await refreshMe()
-      navigate('/')
+      navigate('/overview')
     } catch (e) {
       if (e instanceof ApiError && (e.field === 'gstin' || e.field === 'location')) {
         setErrors({ [e.field]: e.message })
@@ -148,97 +152,109 @@ export default function Onboarding() {
               <SelectContent>{BUSINESS_TYPES.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
             </Select>
           </div>
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <Label htmlFor="ob-gstin">Business GSTIN</Label>
-              <span className="text-[11px] text-muted-foreground">15 chars (State + PAN + Entity + Z + Checksum)</span>
+          {gstinLater ? (
+            <div className="rounded-xl border border-dashed border-border bg-secondary/40 p-4">
+              <p className="text-sm font-medium">GSTIN: add it later</p>
+              <p className="mt-1 text-xs text-muted-foreground">You can finish setting up without it and add it any time in Settings → Business profile.</p>
+              <button type="button" className="mt-2 text-xs font-medium text-brand-soft underline-offset-4 hover:underline" onClick={() => setGstinLater(false)}>
+                Add it now instead
+              </button>
             </div>
-            <Input
-              id="ob-gstin"
-              placeholder="e.g. 27AAPFU0939F1ZV"
-              value={form.gstin}
-              maxLength={20}
-              autoComplete="off"
-              spellCheck={false}
-              className="font-mono uppercase tracking-wide"
-              onChange={(e) => {
-                const v = normalizeGstin(e.target.value)
-                setForm({ ...form, gstin: v })
-                setErrors((x) => ({ ...x, gstin: gstinLiveError(v) }))
-              }}
-              onBlur={() => { if (!form.gstin) return; const r = validateGstin(form.gstin); setErrors((x) => ({ ...x, gstin: r.ok ? undefined : r.message })) }}
-              aria-invalid={!!errors.gstin}
-              aria-describedby="ob-gstin-help"
-            />
-            {(() => {
-              const expectedCheck = getExpectedCheckDigit(form.gstin)
-              if (expectedCheck && form.gstin.length === 15 && form.gstin[14] !== expectedCheck) {
-                return (
-                  <div className="flex items-center gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const fixed = form.gstin.slice(0, 14) + expectedCheck
-                        setForm({ ...form, gstin: fixed })
-                        setErrors((x) => ({ ...x, gstin: undefined }))
-                      }}
-                      className="inline-flex items-center gap-1 rounded bg-brand/10 border border-brand/30 px-2 py-0.5 text-xs font-medium text-brand-soft hover:bg-brand/20 transition-colors"
-                    >
-                      Fix check digit to &quot;{expectedCheck}&quot;
-                    </button>
-                    <span className="text-[11px] text-muted-foreground">Required by Luhn mod-36 checksum</span>
-                  </div>
-                )
-              }
-              if (expectedCheck && form.gstin.length === 14) {
-                return (
-                  <div className="flex items-center gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const fixed = form.gstin + expectedCheck
-                        setForm({ ...form, gstin: fixed })
-                        setErrors((x) => ({ ...x, gstin: undefined }))
-                      }}
-                      className="inline-flex items-center gap-1 rounded bg-brand/10 border border-brand/30 px-2 py-0.5 text-xs font-medium text-brand-soft hover:bg-brand/20 transition-colors"
-                    >
-                      Append check digit &quot;{expectedCheck}&quot;
-                    </button>
-                  </div>
-                )
-              }
-              return null
-            })()}
-            <p id="ob-gstin-help" className={cx('text-xs', errors.gstin ? 'text-danger' : gstinOk ? 'text-success' : 'text-muted-foreground')}>
-              {errors.gstin ?? (gstinOk
-                ? `Format looks valid${INDIAN_STATE_CODES[form.gstin.slice(0, 2)] ? ` · registered state ${INDIAN_STATE_CODES[form.gstin.slice(0, 2)]}` : ''}. EcomMind checks the format only, not registration with the GST portal.`
-                : 'The GST identification number registered for your business, e.g. 27AAPFU0939F1ZV.')}
-            </p>
-            <div className="pt-1.5 space-y-1">
-              <span className="text-[11px] text-muted-foreground">Sample GSTINs for other states (click to test):</span>
-              <div className="flex flex-wrap gap-1.5">
-                {SAMPLE_GSTINS.map((s) => (
-                  <button
-                    key={s.gstin}
-                    type="button"
-                    onClick={() => {
-                      setForm((f) => ({ ...f, gstin: s.gstin }))
-                      setErrors((x) => ({ ...x, gstin: undefined }))
-                    }}
-                    className={cx(
-                      'inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-mono transition-colors border',
-                      form.gstin === s.gstin
-                        ? 'border-success/50 bg-success/10 text-success font-medium'
-                        : 'border-border/60 bg-secondary/40 text-muted-foreground hover:bg-secondary hover:text-foreground'
-                    )}
-                  >
-                    <span className="font-semibold text-[10px] text-primary">{s.label}</span>
-                    <span>{s.gstin}</span>
-                  </button>
-                ))}
+          ) : (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="ob-gstin">Business GSTIN</Label>
+                <button type="button" className="text-xs font-medium text-brand-soft underline-offset-4 hover:underline" onClick={() => { setGstinLater(true); setErrors((x) => ({ ...x, gstin: undefined })) }}>
+                  I’ll add it later
+                </button>
               </div>
+              <Input
+                id="ob-gstin"
+                placeholder="15-character GSTIN"
+                value={form.gstin}
+                maxLength={20}
+                autoComplete="off"
+                spellCheck={false}
+                className="font-mono uppercase tracking-wide"
+                onChange={(e) => {
+                  const v = normalizeGstin(e.target.value)
+                  setForm({ ...form, gstin: v })
+                  setErrors((x) => ({ ...x, gstin: gstinLiveError(v) }))
+                }}
+                onBlur={() => { if (!form.gstin) return; const r = validateGstin(form.gstin); setErrors((x) => ({ ...x, gstin: r.ok ? undefined : r.message })) }}
+                aria-invalid={!!errors.gstin}
+                aria-describedby="ob-gstin-help"
+              />
+              {(() => {
+                const expectedCheck = getExpectedCheckDigit(form.gstin)
+                if (expectedCheck && form.gstin.length === 15 && form.gstin[14] !== expectedCheck) {
+                  return (
+                    <div className="flex items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const fixed = form.gstin.slice(0, 14) + expectedCheck
+                          setForm({ ...form, gstin: fixed })
+                          setErrors((x) => ({ ...x, gstin: undefined }))
+                        }}
+                        className="inline-flex items-center gap-1 rounded bg-brand/10 border border-brand/30 px-2 py-0.5 text-xs font-medium text-brand-soft hover:bg-brand/20 transition-colors"
+                      >
+                        Fix check digit to &quot;{expectedCheck}&quot;
+                      </button>
+                      <span className="text-[11px] text-muted-foreground">Required by Luhn mod-36 checksum</span>
+                    </div>
+                  )
+                }
+                if (expectedCheck && form.gstin.length === 14) {
+                  return (
+                    <div className="flex items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const fixed = form.gstin + expectedCheck
+                          setForm({ ...form, gstin: fixed })
+                          setErrors((x) => ({ ...x, gstin: undefined }))
+                        }}
+                        className="inline-flex items-center gap-1 rounded bg-brand/10 border border-brand/30 px-2 py-0.5 text-xs font-medium text-brand-soft hover:bg-brand/20 transition-colors"
+                      >
+                        Append check digit &quot;{expectedCheck}&quot;
+                      </button>
+                    </div>
+                  )
+                }
+                return null
+              })()}
+              <p id="ob-gstin-help" className={cx('text-xs', errors.gstin ? 'text-danger' : gstinOk ? 'text-success' : 'text-muted-foreground')}>
+                {errors.gstin ?? (gstinOk
+                  ? `Format looks valid${INDIAN_STATE_CODES[form.gstin.slice(0, 2)] ? ` · registered state ${INDIAN_STATE_CODES[form.gstin.slice(0, 2)]}` : ''}. EcomMind checks the format only, not registration with the GST portal.`
+                  : 'The GST identification number registered for your business. Not registered yet? Choose “I’ll add it later”.')}
+              </p>
+              {showSampleGstins(auth.isDemo) && <div className="pt-1.5 space-y-1">
+                <span className="text-[11px] text-muted-foreground">Sample GSTINs (development and demo only):</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {SAMPLE_GSTINS.map((s) => (
+                    <button
+                      key={s.gstin}
+                      type="button"
+                      onClick={() => {
+                        setForm((f) => ({ ...f, gstin: s.gstin }))
+                        setErrors((x) => ({ ...x, gstin: undefined }))
+                      }}
+                      className={cx(
+                        'inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-mono transition-colors border',
+                        form.gstin === s.gstin
+                          ? 'border-success/50 bg-success/10 text-success font-medium'
+                          : 'border-border/60 bg-secondary/40 text-muted-foreground hover:bg-secondary hover:text-foreground'
+                      )}
+                    >
+                      <span className="font-semibold text-[10px] text-primary">{s.label}</span>
+                      <span>{s.gstin}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>}
             </div>
-          </div>
+          )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_9rem]">
             <div className="space-y-1.5">
               <Label htmlFor="ob-location">Business location</Label>

@@ -14,7 +14,7 @@ const NAV_SECTIONS: { label: string; items: { to: string; label: string; icon: t
   {
     label: 'Workspace',
     items: [
-      { to: '/', label: 'Overview', icon: LayoutDashboard },
+      { to: '/overview', label: 'Overview', icon: LayoutDashboard },
       { to: '/inventory', label: 'Inventory', icon: Package },
       { to: '/analytics', label: 'Sales Analytics', icon: BarChart3 },
       { to: '/insights', label: 'AI Insights', icon: Sparkles },
@@ -82,7 +82,7 @@ export function SidebarContent({ collapsed, onNavigate }: { collapsed?: boolean;
                   <NavLink
                     key={item.to}
                     to={item.to}
-                    end={item.to === '/'}
+                    end={item.to === '/overview'}
                     onClick={onNavigate}
                     className={({ isActive }) =>
                       cx(

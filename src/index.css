@@ -384,3 +384,8 @@
     transform: none;
   }
 }
+
+/* The static landing screen written into index.html at build time: hidden where it would only flash. */
+[data-hide-shell] #lp-shell {
+  visibility: hidden;
+}
