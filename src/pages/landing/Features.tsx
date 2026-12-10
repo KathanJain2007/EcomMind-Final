@@ -6,6 +6,7 @@ import { cx } from '@/lib/format'
 import { SectionDecor, type SectionDecorItem } from './BackgroundDecor'
 import { Reveal } from './Reveal'
 import { ESCROW_STAGES } from './sampleData'
+import { SPECIALIST_AGENTS } from '@/lib/agentRegistry'
 
 function Feature({ icon: Icon, title, children, visual, className, index }: {
   icon: typeof Boxes
@@ -54,12 +55,11 @@ function FestivalCurve() {
   )
 }
 
-const AGENT_COSTS = [
-  { agent: 'Demand Forecast', cost: '₹4 per forecast' },
-  { agent: 'Market Price', cost: '₹2 per query' },
-  { agent: 'Return Risk', cost: '₹1 per score' },
-  { agent: 'Logistics', cost: '₹1 per quote' },
-]
+// From the shared agent registry, the same prices the wallet is charged.
+const AGENT_COSTS = SPECIALIST_AGENTS.map((a) => ({
+  agent: a.name.replace(/ Agent$/, ''),
+  cost: `₹${(a.pricePerCall / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })} ${a.unit}`,
+}))
 
 const INSIGHTS = [
   { icon: TrendingUp, text: 'Demand forecasting' },

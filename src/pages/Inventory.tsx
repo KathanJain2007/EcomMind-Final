@@ -8,7 +8,9 @@ import { toast } from 'sonner'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useApp } from '@/store/AppContext'
 import { useApiQuery, useDataStore } from '@/store/DataStore'
-import { api, ApiError, type ApiProduct, type ApiSupplier } from '@/lib/api'
+import { api, ApiError, type ApiProduct, type ApiReplenishment } from '@/lib/api'
+import { WhyPanel } from '@/components/why/WhyPanel'
+import { Badge } from '@/components/ui/badge'
 import { cx, downloadCSV, formatNum, formatPaise, shortDate } from '@/lib/format'
 import { ChartEmpty, ChartSkeleton, EmptyState, PageHeader, PanelError, ProductIcon, StatusBadge, stockTone } from '@/components/common'
 import { CHART_ANIMATE, tooltipStyle } from '@/lib/chartTheme'
@@ -329,13 +331,13 @@ interface Intelligence {
   product: ApiProduct
   forecast: { series: { date: string; actual?: number; predicted?: number }[]; demand7: number; demand30: number; reorderQty: number; confidencePct: number | null }
   pricing: { competitors: { channel: string; price: number }[]; suggestedPrice: number | null }
+  replenishment: ApiReplenishment
 }
 
 function ProductDrawer({ product, categories, onClose }: { product: Product | null; categories: string[]; onClose: () => void }) {
   const navigate = useNavigate()
   const store = useDataStore()
-  const intel = useApiQuery<Intelligence>(product ? `/api/products/${encodeURIComponent(product.sku)}/intelligence` : null, ['products', 'analytics'])
-  const suppliers = useApiQuery<{ suppliers: ApiSupplier[] }>(product ? '/api/suppliers' : null, ['suppliers'])
+  const intel = useApiQuery<Intelligence>(product ? `/api/products/${encodeURIComponent(product.sku)}/intelligence` : null, ['products', 'analytics', 'suppliers', 'escrow', 'mandate'])
   const [editOpen, setEditOpen] = useState(false)
   const [adjustOpen, setAdjustOpen] = useState(false)
   const [pausing, setPausing] = useState(false)
@@ -362,8 +364,9 @@ function ProductDrawer({ product, categories, onClose }: { product: Product | nu
   const f = intel.data?.forecast
   const data = (f?.series ?? []).map((d) => ({ ...d, label: shortDate(d.date) }))
   const competitors = intel.data?.pricing.competitors ?? []
-  const quotes = (suppliers.data?.suppliers ?? []).flatMap((s) => s.quotes.filter((q) => q.sku === product.sku).map((q) => ({ q, s })))
-    .sort((a, b) => a.q.unitPrice - b.q.unitPrice)
+  // The engine's view of every quote: chosen first, then the eligible ones by expected cost, expired last.
+  const quotes = [...(intel.data?.replenishment.alternatives ?? [])]
+    .sort((a, b) => Number(b.chosen) - Number(a.chosen) || Number(b.eligible) - Number(a.eligible) || a.expectedCost - b.expectedCost)
 
   return (
     <Sheet open={!!product} onOpenChange={(o) => !o && onClose()}>
@@ -440,12 +443,11 @@ function ProductDrawer({ product, categories, onClose }: { product: Product | nu
               <div><p className="tabular text-lg font-semibold">{f ? f.demand30 : '—'}</p><p className="text-[10px] text-muted-foreground">30-day demand</p></div>
               <div><p className="tabular text-lg font-semibold text-success">{f ? f.reorderQty : '—'}</p><p className="text-[10px] text-muted-foreground">Recommended reorder</p></div>
             </div>
-            {f && (
-              <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-                {f.reorderQty > 0
-                  ? `Order ${f.reorderQty} units to cover forecast demand plus a 5-day safety buffer. Supplier options below are ranked by price.`
-                  : 'Stock comfortably covers forecast demand. No reorder needed right now.'}
-              </p>
+            {intel.data?.replenishment && (
+              <>
+                <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{intel.data.replenishment.why.decision}</p>
+                <WhyPanel why={intel.data.replenishment.why} className="mt-3 bg-card/60" />
+              </>
             )}
           </div>
 
@@ -465,19 +467,29 @@ function ProductDrawer({ product, categories, onClose }: { product: Product | nu
 
           <div>
             <h3 className="mb-2 text-sm font-semibold">Supplier options</h3>
-            {suppliers.data && quotes.length === 0 && <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">No supplier quotes on file for this SKU yet.</p>}
+            {intel.data && quotes.length === 0 && <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">No supplier quotes on file for this SKU yet.</p>}
             <div className="space-y-2">
-              {quotes.map(({ q, s }) => (
-                <div key={q.id} className="flex items-center justify-between rounded-lg border border-border bg-card/60 px-3 py-2.5">
-                  <div>
-                    <p className="text-sm font-medium">{s.name.split('—')[0].trim()}</p>
-                    <p className="text-[11px] text-muted-foreground">MOQ {q.moq} · {q.deliveryDays}d delivery · ★ {s.rating}</p>
+              {quotes.map((q) => (
+                <div key={q.quoteId} className={cx('flex items-center justify-between gap-3 rounded-lg border bg-card/60 px-3 py-2.5', q.chosen ? 'border-brand/50' : 'border-border')}>
+                  <div className="min-w-0">
+                    <p className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+                      {q.supplierShort}
+                      {q.chosen && <Badge className="text-[10px]">Engine's pick</Badge>}
+                      {q.expired && <Badge variant="destructive" className="text-[10px]">Expired</Badge>}
+                      {!q.verified && <Badge variant="outline" className="border-warning/40 text-[10px] text-warning">Unverified</Badge>}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      MOQ {formatNum(q.moq)} · {q.deliveryDays}d delivery{q.eligible && !q.arrivesInTime ? ' · arrives after you run out' : ''}
+                      {!q.eligible && q.rejectedBecause.length > 0 && ` · ${q.rejectedBecause[0]}`}
+                    </p>
                   </div>
-                  <div className="text-right">
-                    <p className="tabular text-sm font-semibold">{formatINR(q.unitPrice)}/unit</p>
-                    <button className="text-[11px] font-medium text-brand-soft hover:underline" onClick={() => { onClose(); navigate(`/suppliers?rfq=${s.id}&sku=${product.sku}`) }}>
-                      Request quotation
-                    </button>
+                  <div className="shrink-0 text-right">
+                    <p className="tabular text-sm font-semibold">{formatPaise(q.unitPrice)}/unit</p>
+                    {!q.expired && (
+                      <button className="text-[11px] font-medium text-brand-soft hover:underline" onClick={() => { onClose(); navigate(`/suppliers?rfq=${q.supplierId}&sku=${product.sku}`) }}>
+                        Request quotation
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

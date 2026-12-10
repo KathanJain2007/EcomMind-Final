@@ -283,7 +283,7 @@ export function MandatesPanel() {
                   <h4 className="text-sm font-semibold text-foreground">Backend Enforced Limits</h4>
                   {!mandate ? <p className="text-xs text-muted-foreground">Loading your mandate…</p> : (
                     <ul className="space-y-2 text-xs text-muted-foreground">
-                      <li className="flex items-center justify-between"><span>Min gross margin</span><strong className="text-foreground">{mandate.minGrossMarginPct.toFixed(1)}%</strong></li>
+                      <li className="flex items-center justify-between"><span>Min net margin (every channel)</span><strong className="text-foreground">{mandate.minNetMarginPct.toFixed(1)}%</strong></li>
                       <li className="flex items-center justify-between"><span>Max price band movement</span><strong className="text-foreground">±{mandate.maxPriceChangePct.toFixed(1)}%</strong></li>
                       <li className="flex items-center justify-between"><span>Max order value</span><strong className="text-foreground">{formatPaise(mandate.maxOrderValue)}</strong></li>
                       <li className="flex items-center justify-between"><span>Max micro-payment per call</span><strong className="text-foreground">{formatPaise(mandate.maxPerCallCost, { decimals: 2 })}</strong></li>

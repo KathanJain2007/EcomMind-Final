@@ -30,7 +30,16 @@ def test_channels_never_claim_api_connection(seller):
     assert {m["id"] for m in ms} == {"amazon", "flipkart", "meesho", "shopify", "instagram"}
     assert all(m["connection"] == "not_connected" for m in ms)
     amazon = next(m for m in ms if m["id"] == "amazon")
-    assert amazon["listings"] == 5 and amazon["revenue"] == 0 and amazon["credentialsRequired"]
+    assert amazon["listings"] == 5 and amazon["credentialsRequired"]
+
+
+def test_channel_cards_match_sales_analytics(seller):
+    """Channel revenue comes from the demo's channel-attributed sales and adds up to Sales Analytics."""
+    data = seller.get("/api/marketplaces", params={"days": 30}).json()
+    total = seller.get("/api/analytics/summary", params={"days": 30}).json()
+    assert all(m["revenue"] > 0 for m in data["marketplaces"])
+    assert sum(m["revenue"] for m in data["marketplaces"]) + data["unassigned"]["revenue"] == total["revenue"]
+    assert sum(m["orders"] for m in data["marketplaces"]) + data["unassigned"]["orders"] == total["orders"]
 
 
 def test_demo_listings_read_product_price_and_stock(seller):

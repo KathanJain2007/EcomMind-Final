@@ -34,9 +34,13 @@ _pool = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix=
 # --------------------------------------------------------------------------- executors
 
 def _exec_forecast(db: Session, biz: Business, product: Product) -> dict:
+    from . import replenishment
     f = intelligence.forecast(db, product)
+    plan = replenishment.plan_product(db, product)
+    # The reorder quantity is the replenishment engine's, so it matches the reorder plan and recommendations.
     return {"kind": "demand_forecast", "demand7": f["demand7"], "demand30": f["demand30"],
-            "reorderQty": f["reorderQty"], "confidencePct": f["confidencePct"]}
+            "reorderQty": plan["reorderQty"], "reorderPoint": plan["reorderPoint"], "safetyStock": plan["safetyStock"],
+            "confidencePct": f["confidencePct"]}
 
 
 def _exec_price(db: Session, biz: Business, product: Product) -> dict:

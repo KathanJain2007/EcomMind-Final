@@ -3,7 +3,7 @@ import { NavLink } from 'react-router'
 import { Sparkles, ShieldCheck, Handshake } from 'lucide-react'
 import { Toaster } from 'sonner'
 import BrandMark from '@/components/BrandMark'
-import LogoLoop from '@/components/LogoLoop'
+import LogoLockup from '@/components/LogoLockup'
 import { cx } from '@/lib/format'
 
 /** Switches between signing in and creating an account. */
@@ -44,7 +44,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
 
         <div className="relative">
           <div className="mb-8 overflow-hidden rounded-2xl bg-white shadow-[var(--shadow-card)] ring-1 ring-black/5">
-            <LogoLoop className="aspect-video max-h-[36vh] w-full" />
+            <LogoLockup className="aspect-video max-h-[36vh] w-full" />
           </div>
           <h1 className="max-w-lg text-[34px] font-extrabold leading-[1.14] tracking-tight">
             Not another dashboard. <span className="text-gradient">An AI agent that discovers, negotiates with and pays other agents</span> for you.

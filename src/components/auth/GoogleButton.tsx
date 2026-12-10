@@ -4,7 +4,7 @@
  * Google draws its own button (required by its branding rules). When the person
  * picks an account, Google gives this page a signed ID token, which the server
  * checks against Google's keys before signing in. An existing EcomMind account
- * with the same Gmail signs straight in; otherwise a new one is created.
+ * with the same email signs straight in; otherwise a new one is created.
  *
  * With no GOOGLE_CLIENT_ID on the server the button is hidden in production and
  * shown disabled, with the reason, in development.
@@ -75,7 +75,7 @@ export function GoogleButton({ mode, remember = true, onError }: { mode: 'signin
           try {
             const me = await googleLogin(resp.credential, latest.current.remember)
             toast.success(me.created ? 'Account created with Google' : 'Signed in with Google', { description: me.user.email })
-            navigate(me.business?.onboarded ? '/' : '/onboarding')
+            navigate(me.business?.onboarded ? '/overview' : '/onboarding')
           } catch (e) {
             latest.current.onError?.(e instanceof ApiError ? e.message : 'Google sign-in didn’t work. Try again.')
           } finally {

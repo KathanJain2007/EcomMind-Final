@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
 import { inspectAttr } from 'kimi-plugin-inspect-react'
 import vercel from './vercel.json'
+import { previewRoutesPlugin, seoPlugin } from './scripts/seoPlugin'
 
 // `vite preview` serves the production build with the same security headers Vercel sends,
 // so the Content-Security-Policy can be tested locally before deploying.
@@ -16,8 +17,9 @@ const productionHeaders = Object.fromEntries(
 // The inspector stamps code-path="src/..." on every element. It's for local debugging only,
 // so production builds leave it out.
 export default defineConfig(({ command }) => ({
-  base: './',
-  plugins: [command === 'serve' && inspectAttr(), react()],
+  // Absolute asset URLs: pages live at real paths now (/negotiations/123), not under one hash route.
+  base: '/',
+  plugins: [command === 'serve' && inspectAttr(), react(), seoPlugin(), previewRoutesPlugin()],
   server: {
     port: 3000,
     host: true,

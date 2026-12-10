@@ -87,8 +87,8 @@ export default function AgentMarketplace() {
               <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-xs text-muted-foreground">
                 <span className="rounded-md bg-brand/10 px-1.5 py-0.5 font-medium text-brand-soft">{a.type}</span>
                 <span className="flex items-center gap-1">
-                  <Star className="h-3 w-3 fill-warning text-warning" aria-hidden /> {a.rating} ·{' '}
-                  <span className="tabular font-medium text-foreground" aria-live="polite"><CountUp value={a.callsServed} durationMs={1200} /></span> calls
+                  {a.rating > 0 && <><Star className="h-3 w-3 fill-warning text-warning" aria-hidden /> {a.rating} ·{' '}</>}
+                  <span className="tabular font-medium text-foreground" aria-live="polite"><CountUp value={a.callsServed} durationMs={1200} /></span> {a.callsServed === 1 ? 'call' : 'calls'} served
                 </span>
                 <span className="tabular font-semibold text-foreground">{money(a.pricePerCall)} <span className="font-normal text-muted-foreground">{a.unit}</span></span>
               </div>

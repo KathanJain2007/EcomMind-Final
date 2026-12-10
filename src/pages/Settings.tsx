@@ -28,7 +28,8 @@ type Draft = Omit<ApiMandate, 'dailyBudget' | 'maxOrderValue' | 'maxPerCallCost'
 const MONEY: (keyof Draft)[] = ['dailyBudget', 'maxOrderValue', 'maxPerCallCost', 'walletDailyLimit']
 const LABELS: Record<string, string> = {
   dailyBudget: 'Daily budget', maxOrderValue: 'Maximum per-order value', maxPerCallCost: 'Maximum per-call cost',
-  walletDailyLimit: 'Daily wallet spending limit', maxPriceChangePct: 'Maximum price change', minGrossMarginPct: 'Minimum gross margin',
+  walletDailyLimit: 'Wallet micro-payment limit (per day)', maxPriceChangePct: 'Maximum price change', minGrossMarginPct: 'Minimum gross margin',
+  minNetMarginPct: 'Minimum net margin per channel', serviceLevelPct: 'Stock service level',
   autoPauseReturnPct: 'Auto-pause return threshold',
 }
 
@@ -51,7 +52,8 @@ export default function Settings() {
   const errors: Partial<Record<keyof Draft, string>> = {}
   if (draft) {
     for (const k of MONEY) { const v = draft[k] as string; if (v === '' || !(Number(v) >= 0)) errors[k] = 'Enter an amount of ₹0 or more.' }
-    if (draft.minGrossMarginPct < 0 || draft.minGrossMarginPct >= 100) errors.minGrossMarginPct = 'Enter 0–99%.'
+    if (draft.minNetMarginPct < 0 || draft.minNetMarginPct > 90) errors.minNetMarginPct = 'Enter 0–90%.'
+    if (draft.serviceLevelPct < 50 || draft.serviceLevelPct > 99.9) errors.serviceLevelPct = 'Enter 50–99.9%.'
     if (draft.autoPauseReturnPct < 0 || draft.autoPauseReturnPct > 100) errors.autoPauseReturnPct = 'Enter 0–100%.'
     if (Number(draft.maxOrderValue) > Number(draft.dailyBudget)) errors.maxOrderValue = 'Can’t be more than the daily budget.'
   }
@@ -168,8 +170,16 @@ export default function Settings() {
                     {numField('maxOrderValue')}
                     {numField('maxPerCallCost')}
                     {numField('walletDailyLimit')}
-                    {numField('minGrossMarginPct', '', '%')}
                     {numField('autoPauseReturnPct', '', '%')}
+                    {numField('minNetMarginPct', '', '%')}
+                    {numField('serviceLevelPct', '', '%')}
+                  </div>
+                  <p className="mt-2 text-[11px] text-muted-foreground">
+                    Net margin is what's left after GST, marketplace commission and fees, shipping, packaging and expected returns, the same model as the Profit Calculator.
+                    A price that falls below it on any channel you sell on goes to your approval queue. The service level sets safety stock: at 95%, stock runs out in about 1 replenishment cycle in 20.
+                  </p>
+                  <div className="mt-4">
+                    {toggle('charmPricing', 'Prices ending in 9', 'Suggested prices are whole rupees ending in 9, like ₹1,249. Off: whole rupees only.')}
                   </div>
                   <div className="mt-5 space-y-2">
                     <div className="flex items-center justify-between text-xs">

@@ -79,7 +79,7 @@ class EmailVerification(Base):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     consumed: Mapped[bool] = mapped_column(Boolean, default=False)
-    # "verify" proves the Gmail inbox at sign-up; "reset" is a forgot-password code.
+    # "verify" proves the inbox at sign-up; "reset" is a forgot-password code.
     purpose: Mapped[str] = mapped_column(String(12), default="verify")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
@@ -162,6 +162,46 @@ class SalesDaily(Base):
     units: Mapped[int] = mapped_column(BigInteger)
     orders: Mapped[int] = mapped_column(BigInteger)
     revenue: Mapped[int] = mapped_column(BigInteger)  # paise
+
+
+class SalesChannelDaily(Base):
+    """How one day's sales of a SKU split across channels.
+
+    ``sales_daily`` keeps the day's total; these rows say where it came from. Any part of the total
+    without a row here is reported as "Unassigned" (e.g. an import without a channel column)."""
+    __tablename__ = "sales_channel_daily"
+    __table_args__ = (UniqueConstraint("business_id", "day", "sku", "channel"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    sku: Mapped[str] = mapped_column(String(40))
+    channel: Mapped[str] = mapped_column(String(16))  # amazon | flipkart | meesho | shopify | instagram
+    units: Mapped[int] = mapped_column(BigInteger)
+    orders: Mapped[int] = mapped_column(BigInteger)
+    revenue: Mapped[int] = mapped_column(BigInteger)  # paise
+
+
+class FestivalEvent(Base):
+    """One dated event in a seller's festival calendar (copied from the network calendar, then editable)."""
+    __tablename__ = "festival_events"
+    __table_args__ = (UniqueConstraint("business_id", "key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(60))  # e.g. diwali-2027; seller-added events get a generated key
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(16))  # festival | sale | season | occasion
+    start_date: Mapped[date] = mapped_column(Date, index=True)
+    end_date: Mapped[date] = mapped_column(Date)
+    regions: Mapped[list] = mapped_column(JSON, default=list)
+    categories: Mapped[list] = mapped_column(JSON, default=list)
+    demand_multiplier: Mapped[float] = mapped_column(Float, default=1.0)
+    source: Mapped[str] = mapped_column(String(200))
+    confirmed: Mapped[bool] = mapped_column(Boolean, default=False)  # False = estimated date
+    edited_by_seller: Mapped[bool] = mapped_column(Boolean, default=False)
+    campaign_applied_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class ReturnStat(Base):
@@ -280,6 +320,11 @@ class Mandate(Base):
     pricing_mode: Mapped[str] = mapped_column(String(16), default="recommendation")
     # 1 advisory · 2 approval-based · 3 restricted autonomous (agent actions inside the mandate run on their own)
     autonomy_level: Mapped[int] = mapped_column(Integer, default=2)
+    # Replenishment: chance of not running out before a reorder arrives (sets safety stock).
+    service_level_pct: Mapped[float] = mapped_column(Float, default=95)
+    # Pricing guardrail on channel net margin (after GST, fees, shipping, packaging and returns).
+    min_net_margin_pct: Mapped[float] = mapped_column(Float, default=8)
+    charm_pricing: Mapped[bool] = mapped_column(Boolean, default=True)  # suggested prices end in 9
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
@@ -537,6 +582,10 @@ class Negotiation(Base):
     agreed_unit_price: Mapped[Optional[int]] = mapped_column(BigInteger)
     supplier_delivery_days: Mapped[Optional[int]] = mapped_column(Integer)
     rounds: Mapped[int] = mapped_column(Integer, default=0)
+    # EcomMind's negotiation plan: {opening, target, walkAway, steps, competing, ...}
+    strategy: Mapped[Optional[dict]] = mapped_column(JSON)
+    # none | pending_approval | approved | running | done | rejected
+    strategy_status: Mapped[str] = mapped_column(String(20), default="none")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 

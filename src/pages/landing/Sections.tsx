@@ -7,6 +7,8 @@ import Features from './Features'
 import FinalCta from './FinalCta'
 import HowItWorks from './HowItWorks'
 import { Reveal } from './Reveal'
+import PricingPlans from '@/pages/public/PricingPlans'
+import { Link } from 'react-router'
 
 const LivePreview = lazy(() => import('./LivePreview'))
 
@@ -87,6 +89,21 @@ function Audience() {
   )
 }
 
+function Pricing() {
+  return (
+    <section id="pricing" className="lp-section" aria-labelledby="pricing-title">
+      <div className="lp-container">
+        <Reveal>
+          <p className="lp-eyebrow">Pricing</p>
+          <h2 id="pricing-title" className="lp-heading">Free while we&apos;re in <span className="lp-accent">early access.</span></h2>
+          <p className="mt-4 max-w-2xl text-muted-foreground">One plan with everything in it. Specialist agents are pay-per-call, within limits you set. <Link to="/pricing" className="font-medium text-foreground underline underline-offset-4">See pricing details</Link>.</p>
+        </Reveal>
+        <Reveal className="mt-10"><PricingPlans headingLevel={3} /></Reveal>
+      </div>
+    </section>
+  )
+}
+
 /** Everything below the hero, split into its own chunk so the first screen stays light. */
 export default function Sections() {
   return (
@@ -97,6 +114,7 @@ export default function Sections() {
       <Features />
       <Autonomy />
       <Audience />
+      <Pricing />
       <Faq />
       <FinalCta />
     </>

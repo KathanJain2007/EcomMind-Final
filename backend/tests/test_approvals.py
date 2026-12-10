@@ -7,7 +7,10 @@ from conftest import key, register
 def rfq(c, quantity=400, sku="EAR-001"):
     body = {"supplierId": "SUP-B", "sku": sku, "quantity": quantity, "targetUnitPrice": 17500,
             "deliveryLocation": "Jaipur", "deliveryDays": 5}
-    return c.post("/api/rfqs", json=body, headers={"Idempotency-Key": key()}).json()["negotiation"]
+    neg = c.post("/api/rfqs", json=body, headers={"Idempotency-Key": key()}).json()["negotiation"]
+    if neg["strategyStatus"] == "pending_approval":  # level 2: the seller approves EcomMind's negotiation plan
+        neg = c.post(f"/api/negotiations/{neg['id']}/strategy/start").json()
+    return neg
 
 
 def top_up(c, rupees):

@@ -12,8 +12,11 @@ Their policy is deterministic and uses the floor price from `supplier_quotes`
 Suppliers with auto-respond off leave the negotiation in
 "awaiting_supplier_response"; nothing is invented on their behalf.
 
-EcomMind's own counter (when the mandate allows automatic negotiation and the
-seller gave a target price) is one counter at the target price. Accepting a
+EcomMind's own side follows a planned strategy (build_strategy): open below
+the target, concede in planned steps, cite competing valid quotes and stop at a
+walk-away price. At autonomy level 3 it runs straight away; at level 2 the plan
+goes to the approval queue before the first counter; at level 1 it is only
+proposed. Accepting a
 deal is checked against the mandate; deals above its limits go to the approval
 queue. An accepted deal opens an escrow and locks the funds when the wallet
 covers them.
@@ -117,20 +120,147 @@ def answer_waiting_negotiations(db: Session) -> int:
     return answered
 
 
+# --------------------------------------------------------------------------- negotiation strategy
+
+OPEN_BELOW_TARGET = 0.95  # the first counter is 5% under the target price
+DEFAULT_TARGET = 0.96  # with no target given (and no cheaper valid competitor), aim 4% under the offer
+
+
+def competing_quotes(db: Session, business_id: int, sku: str, supplier_id: str) -> list[dict]:
+    """Other suppliers' valid (unexpired) quotes for the same SKU, cheapest first."""
+    from .metrics import ist_today
+    rows = db.execute(select(SupplierQuote, Supplier).join(Supplier, Supplier.id == SupplierQuote.supplier_id).where(
+        SupplierQuote.sku == sku, SupplierQuote.supplier_id != supplier_id, SupplierQuote.valid_till >= ist_today(),
+        or_(SupplierQuote.business_id.is_(None), SupplierQuote.business_id == business_id),
+        or_(Supplier.business_id.is_(None), Supplier.business_id == business_id),
+    ).order_by(SupplierQuote.unit_price)).all()
+    return [{"supplierId": s.id, "supplierName": s.name.split("—")[0].strip(), "unitPrice": q.unit_price,
+             "deliveryDays": q.delivery_days, "validTill": q.valid_till.isoformat(), "verified": bool(s.verified)} for q, s in rows]
+
+
+def build_strategy(db: Session, neg: Negotiation, rfq: RFQ) -> Optional[dict]:
+    """Plan EcomMind's side of the negotiation before any counter is sent.
+
+    * Target: the seller's target price; otherwise the cheapest valid competing quote if it beats the offer,
+      else 4% under the offer.
+    * Opening: 5% below the target.
+    * Walk-away: the most EcomMind will agree to on its own: the cheapest valid competing quote (never below
+      the target), capped at the supplier's offer.
+    * Concessions: opening → target → halfway to walk-away → walk-away.
+    Returns None when the offer is already at or below the target (nothing to negotiate)."""
+    offer = neg.latest_supplier_price
+    if not offer:
+        return None
+    competing = competing_quotes(db, neg.business_id, neg.sku, neg.supplier_id)
+    cheapest = competing[0]["unitPrice"] if competing else None
+    rupee = lambda paise: int(round(paise / 100)) * 100  # noqa: E731 - counters are whole rupees
+    target = rfq.target_unit_price or (cheapest if cheapest and cheapest < offer else rupee(offer * DEFAULT_TARGET))
+    if target >= offer:
+        return None
+    walk_away = min(offer, max(target, cheapest)) if cheapest else min(offer, rupee(target * 1.03))
+    opening = rupee(target * OPEN_BELOW_TARGET)
+    steps: list[int] = []
+    for price in (opening, target, rupee((target + walk_away) / 2), walk_away):
+        if price < offer and (not steps or price > steps[-1]):
+            steps.append(price)
+    steps = steps[:MAX_ROUNDS]
+    return {"offer": offer, "target": target, "opening": opening, "walkAway": walk_away, "steps": steps,
+            "competing": competing[:3], "quantity": neg.quantity,
+            "summary": (f"Open at {inr(opening)} (5% below the {inr(target)} target), concede in {len(steps)} planned steps, "
+                        f"and stop at {inr(walk_away)}" + (f", the cheapest valid competing quote." if cheapest and walk_away == max(target, cheapest) and walk_away < offer
+                                                         else ".")),
+            "createdAt": datetime.now(timezone.utc).isoformat()}
+
+
+def _cite(strategy: dict) -> str:
+    c = strategy.get("competing") or []
+    if not c:
+        return ""
+    best = c[0]
+    return (f" For reference, {best['supplierName']} has quoted {inr(best['unitPrice'])} per unit "
+            f"with {best['deliveryDays']}-day delivery, valid until {date.fromisoformat(best['validTill']):%d %b}.")
+
+
+def run_strategy(db: Session, neg: Negotiation, actor: str = "ecommind") -> None:
+    """Send the planned counters until the supplier accepts or the walk-away price is reached."""
+    st = neg.strategy
+    if not st or neg.status not in ("offer_received", "negotiation_in_progress"):
+        return
+    supplier = db.get(Supplier, neg.supplier_id)
+    neg.strategy_status = "running"
+    steps = list(st["steps"])
+    for i, price in enumerate(steps):
+        if neg.rounds >= MAX_ROUNDS:
+            break
+        current = neg.latest_supplier_price or st["offer"]
+        if price >= current:
+            break  # the supplier is already at or below this step: accept their price instead
+        neg.rounds += 1
+        neg.latest_buyer_price = price
+        neg.status = "negotiation_in_progress"
+        label = "Opening counter" if i == 0 else f"Counter {i + 1} of {len(steps)}"
+        _msg(db, neg, actor, "counter", f"{label}: {inr(price)} per unit for {neg.quantity} units.{_cite(st) if i == 0 else ''}", price)
+        supplier_receive_counter(db, neg, supplier, price)
+        if neg.status != "offer_received":
+            break  # waiting for a real supplier
+        if neg.latest_supplier_price == price:
+            break  # accepted
+        floor_offer = neg.latest_supplier_price
+        nxt = steps[i + 1] if i + 1 < len(steps) else None
+        if nxt is not None and nxt >= floor_offer:
+            # The next planned concession already covers their final offer: meet it there.
+            neg.rounds += 1
+            neg.latest_buyer_price = floor_offer
+            _msg(db, neg, actor, "counter", f"We can meet you at {inr(floor_offer)} per unit for {neg.quantity} units.", floor_offer)
+            supplier_receive_counter(db, neg, supplier, floor_offer)
+            break
+    if neg.status == "offer_received" and neg.latest_supplier_price and neg.latest_supplier_price > st["walkAway"]:
+        _msg(db, neg, "system", "info",
+             f"Walk-away price {inr(st['walkAway'])} reached. The supplier's final offer of {inr(neg.latest_supplier_price)} is above it, "
+             "so EcomMind stopped negotiating. Accept or cancel this offer yourself.")
+    neg.strategy_status = "done"
+
+
 def ecommind_auto_counter(db: Session, neg: Negotiation, rfq: RFQ, supplier: Supplier) -> None:
-    """One automatic counter at the seller's target price, if the mandate allows."""
+    """Plan the negotiation; run it at autonomy level 3, otherwise show it for approval first.
+
+    Level 2 queues the strategy in the approval queue before EcomMind sends its first counter. Level 1
+    (advisory) records it as a proposal the seller can start from the negotiation."""
     mandate = get_mandate(db, neg.business_id)
-    if not (mandate.auto_negotiation and rfq.target_unit_price and neg.latest_supplier_price):
+    if not (mandate.auto_negotiation and neg.latest_supplier_price):
         return
-    if rfq.target_unit_price >= neg.latest_supplier_price:
+    st = build_strategy(db, neg, rfq)
+    if not st:
         return
-    neg.rounds += 1
-    neg.latest_buyer_price = rfq.target_unit_price
-    neg.status = "negotiation_in_progress"
-    _msg(db, neg, "ecommind", "counter",
-         f"Counter-offer: {inr(rfq.target_unit_price)} per unit (your target price) for {neg.quantity} units.",
-         rfq.target_unit_price)
-    supplier_receive_counter(db, neg, supplier, rfq.target_unit_price)
+    neg.strategy = st
+    if mandate.autonomy_level >= 3:
+        neg.strategy_status = "approved"
+        _msg(db, neg, "system", "info", f"Negotiation strategy: {st['summary']}")
+        run_strategy(db, neg)
+        return
+    if mandate.autonomy_level == 2:
+        from . import approvals
+        neg.strategy_status = "pending_approval"
+        a = approvals.queue(db, neg.business_id, action_type="negotiation_strategy", agent_name="EcomMind",
+                            title=f"Negotiate {neg.quantity} × {rfq.product_name} with {supplier.name.split('—')[0].strip()}: "
+                                  f"open {inr(st['opening'])}, walk away above {inr(st['walkAway'])}",
+                            description=st["summary"], reasons=["autonomy_level"],
+                            financial_impact=(st["offer"] - st["target"]) * neg.quantity,
+                            payload={"negotiationId": neg.id, "strategy": st}, dedupe_key=f"strategy:{neg.id}")
+        _msg(db, neg, "system", "info", f"Strategy waiting for your approval ({a.id}): {st['summary']}")
+    else:
+        neg.strategy_status = "proposed"
+        _msg(db, neg, "system", "info", f"Suggested strategy (advisory mode, nothing sent): {st['summary']}")
+
+
+def start_strategy(db: Session, neg: Negotiation) -> None:
+    """The seller approved the plan: mark it and run it."""
+    if neg.strategy_status not in ("pending_approval", "proposed") or not neg.strategy:
+        raise ApiError(409, "no_strategy", "There is no negotiation strategy waiting to start.")
+    if neg.status not in ("offer_received", "negotiation_in_progress"):
+        raise ApiError(409, "negotiation_closed", "This negotiation is no longer open.")
+    neg.strategy_status = "approved"
+    run_strategy(db, neg)
 
 
 def seller_counter(db: Session, neg: Negotiation, price: int) -> None:

@@ -1,9 +1,9 @@
 /**
  * Reorder plan: what to buy now, from whom and for how much.
  *
- * Reads /api/analytics/reorder-plan, which runs the same forecast and
- * cheapest-valid-quote logic as the scheduled agent checks, so the plan matches
- * what EcomMind would do on its own.
+ * Reads /api/analytics/reorder-plan, which is the replenishment engine the
+ * scheduled agent checks also use, so the plan matches what EcomMind would do
+ * on its own. Every row carries the engine's "Why".
  */
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -12,6 +12,7 @@ import { toast } from 'sonner'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
 import { useReorderPlan, type ReorderItem } from '@/hooks/useReorderPlan'
+import { WhyPanel } from '@/components/why/WhyPanel'
 import { cx, downloadCSV, formatNum, formatPaise, shortDate } from '@/lib/format'
 import { PanelError, ProductIcon, StatusBadge } from '@/components/common'
 
@@ -34,17 +35,18 @@ export function ReorderPlanSheet({ open, onOpenChange }: { open: boolean; onOpen
 
   const exportCsv = () => {
     downloadCSV('reorder_plan.csv',
-      ['SKU', 'Product', 'Urgency', 'Stock', 'Forecast per day', 'Days of cover', 'Runs out', 'Reorder qty', 'Supplier', 'Unit price (₹)', 'Order qty', 'Order total (₹)', 'Delivery days', 'Quote valid till', 'Restock under way'],
-      items.map((i) => [i.sku, i.name, URGENCY[i.urgency].label, i.stock, i.forecastDaily, i.coverDays ?? '', i.stockoutDate ?? '', i.reorderQty,
+      ['SKU', 'Product', 'Urgency', 'Stock', 'Inbound', 'Reorder point', 'Safety stock', 'Forecast per day', 'Days of cover', 'Runs out', 'Reorder qty', 'Supplier', 'Unit price (₹)', 'Order qty', 'Order total (₹)', 'Delivery days', 'Quote valid till', 'Restock under way'],
+      items.map((i) => [i.sku, i.name, URGENCY[i.urgency].label, i.stock, i.inbound, i.reorderPoint, i.safetyStock, i.forecastDaily, i.coverDays ?? '', i.stockoutDate ?? '', i.reorderQty,
         i.quote ? shortSupplier(i.quote.supplierName) : '', i.quote ? i.quote.unitPrice / 100 : '', i.quote?.quantity ?? '',
         i.quote ? i.quote.total / 100 : '', i.quote?.deliveryDays ?? '', i.quote?.validTill ?? '', i.inProgress ?? '']))
     toast.success('Reorder plan exported as CSV')
   }
 
   const request = (i: ReorderItem) => {
-    if (!i.quote) return
+    const q = i.quote ?? i.bestQuote
+    if (!q) return
     onOpenChange(false)
-    navigate(`/suppliers?rfq=${encodeURIComponent(i.quote.supplierId)}&sku=${encodeURIComponent(i.sku)}&qty=${i.quote.quantity}`)
+    navigate(`/suppliers?rfq=${encodeURIComponent(q.supplierId)}&sku=${encodeURIComponent(i.sku)}&qty=${q.quantity}`)
   }
 
   return (
@@ -133,14 +135,14 @@ function PlanRow({ item: i, maxOrderValue, onRequest, onOpenNegotiations }: { it
             <StatusBadge label={URGENCY[i.urgency].label} tone={URGENCY[i.urgency].tone} pulse={i.urgency === 'now'} />
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {formatNum(i.stock)} in stock · selling ~{i.forecastDaily}/day
+            {formatNum(i.stock)} in stock{i.inbound ? ` + ${formatNum(i.inbound)} on the way` : ''} · reorder point {formatNum(i.reorderPoint)} · selling ~{i.forecastDaily}/day
             {i.coverDays != null && <> · {i.coverDays} days of cover</>}
             {i.stockoutDate && <> · <span className={cx(i.urgency === 'now' && 'font-medium text-danger')}>runs out around {shortDate(i.stockoutDate)}</span></>}
           </p>
         </div>
         <div className="text-right">
-          <p className="tabular text-lg font-semibold">{formatNum(i.reorderQty)}</p>
-          <p className="text-[10px] text-muted-foreground">units needed</p>
+          <p className="tabular text-lg font-semibold">{formatNum(i.reorderQty || i.plannedQty)}</p>
+          <p className="text-[10px] text-muted-foreground">{i.reorderQty ? 'units to order now' : i.plannedQty ? 'units to plan' : 'units needed'}</p>
         </div>
       </div>
 
@@ -151,17 +153,20 @@ function PlanRow({ item: i, maxOrderValue, onRequest, onOpenNegotiations }: { it
             <p className="min-w-0 flex-1 text-xs">A restock is already under way (<span className="font-mono">{i.inProgress}</span>), so it isn’t in the total.</p>
             <Button size="sm" variant="outline" onClick={onOpenNegotiations}>Open</Button>
           </>
-        ) : q ? (
+        ) : (q ?? i.bestQuote) ? (
           <>
             <Factory className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
             <div className="min-w-[12rem] flex-1 text-xs">
+              {(() => { const q = (i.quote ?? i.bestQuote)!; return (<>
               <p className="font-medium">{shortSupplier(q.supplierName)} · {formatPaise(q.unitPrice)}/unit × {formatNum(q.quantity)} = <span className="tabular">{formatPaise(q.total)}</span></p>
               <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
                 <span>{q.deliveryDays}-day delivery</span>
                 <span className="flex items-center gap-1"><CalendarClock className="h-3 w-3" aria-hidden /> quote valid till {shortDate(q.validTill)}</span>
                 {q.quantity > i.reorderQty && <span>rounded up to the {formatNum(q.moq)}-unit minimum</span>}
                 {maxOrderValue > 0 && q.total > maxOrderValue && <span className="font-medium text-warning">above your {formatPaise(maxOrderValue)} order limit, needs approval</span>}
+                {!q.verified && <span className="font-medium text-warning">unverified supplier, always needs your approval</span>}
               </p>
+              </>) })()}
             </div>
             <Button size="sm" className="btn-glow border-0 text-white" onClick={onRequest}><Send className="h-3.5 w-3.5" aria-hidden /> Request quotation</Button>
           </>
@@ -169,6 +174,7 @@ function PlanRow({ item: i, maxOrderValue, onRequest, onOpenNegotiations }: { it
           <p className="text-xs text-muted-foreground">No valid supplier quote covers this product. Import supplier quotes or request one from the Supplier Marketplace.</p>
         )}
       </div>
+      <WhyPanel why={i.why} className="mt-2" />
     </li>
   )
 }

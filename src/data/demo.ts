@@ -67,21 +67,6 @@ export interface LogisticsQuote {
   cod: boolean
 }
 
-export interface ServiceAgent {
-  id: string
-  name: string
-  type: 'Compute' | 'Data' | 'Service'
-  pricePerCall: number
-  unit: string
-  rating: number
-  callsServed: number
-  availability: 'Online' | 'Busy' | 'Offline'
-  latency: string
-  capabilities: string[]
-  description: string
-  icon: string
-}
-
 export interface Recommendation {
   id: string
   priority: 'High' | 'Medium' | 'Low'
@@ -213,37 +198,6 @@ export const LOGISTICS_QUOTES: LogisticsQuote[] = [
 /* ------------------------------------------------------------------ */
 /* Service agents (4)                                                  */
 /* ------------------------------------------------------------------ */
-
-export const SERVICE_AGENTS: ServiceAgent[] = [
-  {
-    id: 'agent-forecast-01', name: 'Demand Forecast Agent', type: 'Compute', pricePerCall: 4, unit: 'per forecast',
-    rating: 4.8, callsServed: 12840, availability: 'Online', latency: '~900ms',
-    capabilities: ['30-day demand prediction', 'Seasonality detection', 'Reorder quantity'],
-    description: 'Predicts SKU-level demand for the next 7 and 30 days using your sales history and seasonal signals.',
-    icon: 'trending-up',
-  },
-  {
-    id: 'agent-price-02', name: 'Market Price Agent', type: 'Data', pricePerCall: 2, unit: 'per query',
-    rating: 4.6, callsServed: 22110, availability: 'Online', latency: '~600ms',
-    capabilities: ['Competitor price tracking', 'Suggested price', 'Margin impact'],
-    description: 'Scans Amazon, Flipkart and Meesho for live competitor pricing and suggests an optimal price.',
-    icon: 'chart',
-  },
-  {
-    id: 'agent-return-03', name: 'Return Risk Agent', type: 'Data', pricePerCall: 1, unit: 'per score',
-    rating: 4.5, callsServed: 40213, availability: 'Online', latency: '~400ms',
-    capabilities: ['Pincode RTO risk', 'Product return risk', 'High-risk regions'],
-    description: 'Scores return and RTO risk by product and pincode so you can act before returns eat your margin.',
-    icon: 'shield-alert',
-  },
-  {
-    id: 'agent-logistics-04', name: 'Logistics Agent', type: 'Service', pricePerCall: 1, unit: 'per quote',
-    rating: 4.7, callsServed: 18330, availability: 'Online', latency: '~700ms',
-    capabilities: ['Courier cost estimates', 'Delivery time', 'Courier recommendation'],
-    description: 'Compares courier options on cost, speed and COD support, then recommends the best fit per order.',
-    icon: 'truck',
-  },
-]
 
 /* ------------------------------------------------------------------ */
 /* AI recommendations                                                  */

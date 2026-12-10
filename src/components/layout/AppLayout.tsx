@@ -4,6 +4,8 @@ import { Toaster } from 'sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AppSidebar } from './AppSidebar'
 import { AppHeader } from './AppHeader'
+import { ROUTE_TITLES } from './routeTitles'
+import { useDocumentMeta } from '@/lib/useDocumentMeta'
 import { CommandPalette } from '@/components/CommandPalette'
 import { cx } from '@/lib/format'
 
@@ -11,6 +13,8 @@ export default function AppLayout() {
   const [collapsed, setCollapsed] = useState(false)
   // First segment only: /negotiations/:id must not remount the page on every switch.
   const section = useLocation().pathname.split('/')[1]
+  // Signed-in pages get a title per page and stay out of search results.
+  useDocumentMeta({ title: `${ROUTE_TITLES[`/${section}`] ?? 'EcomMind'} · EcomMind`, noindex: true })
   return (
     <TooltipProvider>
       <div className="min-h-dvh">

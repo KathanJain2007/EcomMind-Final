@@ -10,20 +10,23 @@ import {
 } from 'recharts'
 import { useApp } from '@/store/AppContext'
 import { useApiQuery } from '@/store/DataStore'
-import type { ApiEvent, ApiMandate } from '@/lib/api'
+import type { ApiEvent, Why } from '@/lib/api'
 import { formatNum, formatPaise, greeting, shortDate, signedDelta } from '@/lib/format'
 import { RangeTabs } from '@/components/charts'
 import { CHART_ANIMATE, tooltipStyle, type DailyPoint, type Summary } from '@/lib/chartTheme'
-import { BudgetProgress, ChartCard, ChartEmpty, ChartSkeleton, EmptyState, MetricCard, PanelError, StatusBadge } from '@/components/common'
+import { ChartCard, ChartEmpty, ChartSkeleton, EmptyState, MetricCard, PanelError, StatusBadge } from '@/components/common'
 import { CountUp } from '@/components/CountUp'
 import { ActivityTimeline } from '@/components/ActivityTimeline'
 import { AgentRunsCard } from '@/components/AgentRunsCard'
 import { GettingStarted } from '@/components/GettingStarted'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Limits } from '@/components/limits/Limits'
+import { WhyPanel } from '@/components/why/WhyPanel'
+import { CORE_AGENT } from '@/lib/agentRegistry'
 
 interface InventoryRow { sku: string; name: string; stock: number; coverageDays: number | null; status: string }
-interface Recommendation { id: string; priority: 'High' | 'Medium' | 'Low'; sku: string; title: string; reason: string; impact: string; impactValue: number | null; action: string }
+interface Recommendation { id: string; priority: 'High' | 'Medium' | 'Low'; sku: string; title: string; reason: string; impact: string; impactValue: number | null; action: string; why?: Why }
 
 export default function Overview() {
   const { auth, demoLoaded, loadDemoBusiness, agentStatus, setAgentStatus, business, festivalEvents } = useApp()
@@ -35,10 +38,12 @@ export default function Overview() {
   const inventory = useApiQuery<{ products: InventoryRow[] }>('/api/analytics/inventory', ['products'])
   const recs = useApiQuery<{ recommendations: Recommendation[] }>('/api/analytics/recommendations', ['products', 'analytics'])
   const events = useApiQuery<{ items: ApiEvent[] }>('/api/activity/events?pageSize=6', ['activity'])
-  const mandate = useApiQuery<{ mandate: ApiMandate }>('/api/mandate', ['mandate'])
 
-  const channelsQ = useApiQuery<{ marketplaces: { id: string; listings: number }[] }>('/api/marketplaces', ['orders', 'products'])
-  const listedChannels = (channelsQ.data?.marketplaces ?? []).filter((m) => m.listings > 0).length
+  const channelsQ = useApiQuery<{ marketplaces: { id: string; name: string; listings: number }[] }>(`/api/marketplaces?days=${range}`, ['orders', 'products', 'analytics'])
+  const channels = channelsQ.data?.marketplaces ?? []
+  const listedChannels = channels.filter((m) => m.listings > 0).length
+  const channelNames = channels.map((m) => m.name.replace(' India', '').replace(' Storefront', ''))
+  const channelList = channelNames.length > 1 ? `${channelNames.slice(0, -1).join(', ')} & ${channelNames[channelNames.length - 1]}` : channelNames.join('')
   const nextFestival = festivalEvents.find((f) => f.status !== 'Completed')
   const hasData = (summary.data?.productCount ?? 0) > 0
   if (!demoLoaded && summary.data && !hasData) {
@@ -68,8 +73,8 @@ export default function Overview() {
   const prof = signedDelta(s?.deltas.profit)
   const chartData = (daily.data?.series ?? []).map((d) => ({ ...d, label: shortDate(d.date), revenueRs: d.revenue / 100 }))
   const stockData = (inventory.data?.products ?? []).map((p) => ({ ...p, short: p.name.replace('Insulated ', '').replace('Wireless ', '') }))
-  const daily_ = mandate.data?.mandate.dailyBudget ?? s?.budget.daily ?? 0
-  const consumed = s?.budget.consumedToday ?? 0
+  const daily_ = s?.limits.dailyBudget.limit ?? 0
+  const consumed = s?.limits.dailyBudget.used ?? 0
 
   return (
     <div className="space-y-6">
@@ -79,6 +84,7 @@ export default function Overview() {
           <p className="mt-1 text-sm text-muted-foreground">
             Here is what EcomMind has been working on{business?.demoLoaded ? ' · showing the UrbanNest Living demo dataset' : ''}.
           </p>
+          {s?.window && <p className="mt-0.5 text-[11px] text-muted-foreground">{s.window.label}</p>}
         </div>
         <div className="flex items-center gap-2">
           <RangeTabs value={range} onChange={setRange} />
@@ -116,7 +122,7 @@ export default function Overview() {
                     <StatusBadge label={agentStatus === 'active' ? 'Active' : 'Paused'} tone={agentStatus === 'active' ? 'success' : 'danger'} pulse={agentStatus === 'active'} />
                   </div>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    Agent ID <span className="font-mono text-foreground/80">ecommind-01</span> · {s?.agentsDiscovered ?? 0} agents discovered
+                    Agent ID <span className="font-mono text-foreground/80">{CORE_AGENT.id}</span> · {s?.agentsDiscovered ?? 0} agents discovered
                   </p>
                   <div className="mt-4 flex max-w-xl flex-wrap gap-x-4 gap-y-3">
                     <div className="min-w-[5.5rem]">
@@ -139,7 +145,7 @@ export default function Overview() {
                 </div>
               </div>
               <div className="w-full max-w-sm space-y-3">
-                <BudgetProgress label="Mandate budget utilisation (today)" value={consumed / 100} max={Math.max(1, daily_ / 100)} />
+                <Limits limits={s?.limits} compact />
                 <div className="flex flex-wrap gap-2">
                   {agentStatus === 'active' ? (
                     <Button size="sm" variant="outline" className="border-warning/40 text-warning hover:bg-warning/10" onClick={() => setAgentStatus('paused')}>
@@ -173,11 +179,11 @@ export default function Overview() {
                 <div className="flex items-center gap-2">
                   <h3 className="text-sm font-semibold text-foreground">Multi-Marketplace Selling</h3>
                   <span className="rounded-full bg-success/15 px-2 py-0.5 text-[10px] font-medium text-success">
-                    {listedChannels} channels with listings
+                    {listedChannels} of {channels.length || 5} channels with listings
                   </span>
                 </div>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Amazon, Flipkart, Meesho & Shopify listings selling from one shared, oversell-protected stock pool.
+                  {channelList || 'Amazon, Flipkart, Meesho, Shopify & Instagram'} listings selling from one shared, oversell-protected stock pool.
                 </p>
               </div>
             </div>
@@ -195,7 +201,7 @@ export default function Overview() {
                 <div className="flex items-center gap-2">
                   <h3 className="text-sm font-semibold text-foreground">Festival Intelligence & Discounts</h3>
                   <span className="rounded-full bg-warning/15 px-2 py-0.5 text-[10px] font-medium text-warning">
-                    {nextFestival ? `${nextFestival.name} upcoming` : 'Festival calendar'}
+                    {nextFestival ? `${nextFestival.name} ${nextFestival.status === 'Active' ? 'running now' : 'upcoming'}` : 'Festival calendar'}
                   </span>
                 </div>
                 <p className="text-xs text-muted-foreground mt-0.5">
@@ -278,6 +284,7 @@ export default function Overview() {
                   <h3 className="text-sm font-semibold">{r.title}</h3>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{r.reason}</p>
                   <p className="mt-2 text-xs font-medium text-success">{r.impactValue ? `Protects ~${formatPaise(r.impactValue)} of sales. ` : ''}{r.impact}</p>
+                  <WhyPanel why={r.why} className="mt-3" />
                   <div className="mt-3 flex items-center justify-between gap-2">
                     <span className="line-clamp-1 text-[11px] text-muted-foreground">{r.action}</span>
                     <Button size="sm" variant="outline" className="h-7 shrink-0 text-xs" onClick={() => navigate(`/inventory?q=${encodeURIComponent(r.sku)}`)}>

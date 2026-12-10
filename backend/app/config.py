@@ -41,7 +41,7 @@ class Settings:
     # OAuth client ID from Google Cloud Console (Web application). Empty = Google sign-in is off.
     google_client_id: str = field(default_factory=lambda: os.environ.get("GOOGLE_CLIENT_ID", "").strip())
 
-    # Failed sign-ins allowed in the window before sign-in is locked: per Gmail address from one IP, per IP across
+    # Failed sign-ins allowed in the window before sign-in is locked: per email address from one IP, per IP across
     # addresses, and per address across all IPs (not applied on an IP the owner signed in from recently).
     # See services/login_guard.py.
     login_max_failures: int = 5

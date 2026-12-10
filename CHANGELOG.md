@@ -1,0 +1,109 @@
+# Changelog
+
+## Phase 2: landing page, public pages, path routes, SEO and sign-up (2026-12-10)
+
+### Added
+- **New hero.**
+  - Outcome headline: "Restock before you run out. Price for real profit."
+  - A subhead that says what the agent does.
+  - Two calls to action: **Try the live demo** (opens the demo in one click) and **Create free account**.
+  - A real screenshot of the Overview from the demo workspace (640/1280/1920 px WebP).
+- **Pricing.**
+  - The **Growth Plan** is ₹0 during early access.
+  - Specialist-agent prices per call come from the agent registry (`backend/app/data/agents.json`), the same file the wallet charges from.
+  - Shown on the landing page and at `/pricing`. The FAQ price range is computed from the registry too.
+- **Public pages.**
+  - `/about`, `/contact`, `/privacy`, `/terms` and `/security` (Data & Security).
+  - Privacy and Data & Security are written with India's DPDP Act in mind: purposes, consent, processors, retention, the seller's rights, grievances and breach notice.
+  - A **What is simulated** note sits on Data & Security and in a new site footer on every public page.
+  - The contact address (kathan2007jain@gmail.com for now) lives in `src/lib/siteConfig.ts`; `VITE_CONTACT_EMAIL` overrides it at build time.
+- **Path routes.**
+  - `BrowserRouter` replaces hash routes. `/` is the landing page and the dashboard moves to `/overview`.
+  - Old `#/` links are rewritten before the app starts (`src/lib/hashRedirect.ts`), and `/welcome` redirects to `/`.
+  - `vercel.json` rewrites app routes to the app and public pages to their prerendered HTML.
+  - Unknown paths get the 404 page, both static and in-app.
+- **SEO.**
+  - Per-route titles, descriptions, canonical URLs, Open Graph and Twitter tags (`src/lib/routeMeta.ts`).
+  - The build writes a static `<head>` for every public route plus `sitemap.xml` (`scripts/seoPlugin.ts`).
+  - `robots.txt` points to the sitemap, and `/og-image.png` is a 1200×630 image built from the real Overview.
+  - SoftwareApplication JSON-LD sits on the home page.
+  - Signed-in pages and the sign-in forms are `noindex`.
+- **Sign-up.**
+  - Any email domain is accepted. The emailed 6-digit code proves ownership.
+  - Gmail keeps its dot and +tag rules, and googlemail.com counts as the same inbox. Reserved test domains (example.com, .test, .invalid) are refused.
+  - Google sign-in accepts any account whose email Google has verified.
+- **"I'll add it later"** for the GSTIN in onboarding; it can be added any time in Settings → Business profile.
+
+### Changed
+- **Intro splash removed.** The full-screen video, its boot script and the three intro videos (about 11 MB) are gone.
+- **Logo artwork.** The auth panel's logo is drawn as markup with the "EcomMind" casing, replacing the video that read "ECommind".
+- **Landing page speed (Lighthouse mobile, local production build).**
+  - Performance 86 → 99, Accessibility 93 → 100, Best Practices 100, SEO 100. FCP 0.9 s, LCP 2.1 s, CLS 0.
+  - How it was done:
+    - Fonts are self-hosted.
+    - The first screen is written into `index.html` at build time, so it paints before any JavaScript.
+    - The app shell and the auth forms load on demand.
+    - An inline script, allowed by its hash in the CSP, applies the saved theme before first paint.
+- The password strength meter on sign-up and password reset (already present) now refers to your email, not your Gmail.
+- Sample GSTINs appear only in development builds and the demo; the GSTIN placeholders no longer show a real-looking number.
+- Header links to Pricing, Data & Security and About. Signed-in visitors see **Open dashboard** instead of **Sign in**.
+- Every page sets its own browser-tab title.
+
+### Still simulated
+- All money: the wallet, top-ups, escrow, agent payments and supplier payouts. No real funds are held or moved.
+- Marketplace connections (none is live), the supplier network and its replies, and the demo workspace's figures.
+- Verification emails need SMTP settings on the server. Production has none yet, so new accounts there are not sent a code until `SMTP_HOST`/`SMTP_FROM` are set and `EMAIL_VERIFICATION=required` is turned on.
+- No testimonials, customer logos or usage numbers are shown.
+
+## Phase 1: one source of truth (2026-12-10)
+
+Every number now traces to stored records. Pages share one metrics window, one replenishment engine, one fee model and one agent registry. See `docs/phase1-data-map.md` for the page-by-page map.
+
+### Added
+- **Metrics service.** All sales metrics cover the last N full days in India time (today is excluded until it ends). Overview, Sales Analytics, Business reports and Selling now show identical values.
+- **Sales channels.** An optional `channel` column for `Sales_History` imports (Amazon, Flipkart, Meesho, Shopify, Instagram; aliases accepted). The demo seed is split across channels. Selling and Sales Analytics show revenue per channel, and sales without a channel appear as **Unassigned**.
+- **Replenishment engine.**
+  - Nets off inbound stock (undelivered escrow orders).
+  - Reorder point = demand over lead time + safety stock, at a service level that defaults to 95%.
+  - Chooses the supplier by landed cost + stockout cost.
+  - Skips expired quotes, respects MOQ, and flags unverified suppliers, who always need approval.
+  - Shows a "Why" panel on every recommendation.
+  - Used by Overview, the reorder plan, the product drawer, the AI procurement selector, the scheduled agent and the Forecast agent.
+- **Inventory-aware pricing.**
+  - No price cuts while stock cover is below lead time + safety days.
+  - Guardrails on net margin for the worst active channel, after GST, commission and fees, shipping, packaging and returns. This is the same model as the Profit Calculator.
+  - Prices are whole rupees, with optional charm pricing (…9).
+  - New mandate fields: `minNetMarginPct` (8%), `serviceLevelPct` (95%) and `charmPricing` (on).
+- **Supplier history from the ledger.** Purchase orders, supplier scores (delivery, fulfilment, price, negotiation) and PO alerts all come from escrows and negotiations: `GET /api/suppliers/performance`.
+- **Festival events table.**
+  - Stored per seller, with corrected 2027 dates: Holi 22 Mar, Navratri 30 Sep, Dussehra 9 Oct, Diwali 29 Oct.
+  - Added events: Sankranti/Pongal, Republic Day, Valentine's Day, Eid, Raksha Bandhan, Independence Day, Prime Day, wedding seasons and Christmas.
+  - Marketplace sale windows are marked **Estimated**, and sellers can edit and confirm them: `PATCH /api/festivals/{key}`.
+- **Negotiation strategy.**
+  - EcomMind opens below target, concedes in planned steps, cites competing valid quotes and stops at a walk-away price.
+  - At autonomy level 2 the strategy goes to the approval queue (and "Start strategy" on the negotiation approves it). Level 3 runs it; level 1 only proposes it.
+- **Business reports API.** `/api/reports/sales`, `/financial`, `/inventory` and `/supplier`.
+- **Notifications API.** `/api/analytics/notifications` builds alerts from purchase orders, reorder points, approvals and return risk.
+- **One agent registry.** `backend/app/data/agents.json` feeds the seed, agent prices, the landing page, Overview and the header.
+- **Limits component.** The daily mandate budget and the wallet micro-payment limit are shown side by side.
+- **Tests.** Unit tests for metrics, the replenishment engine, pricing guardrails, festival dates, channel import, the supplier ledger and negotiation strategy (`backend/tests/test_phase1.py`).
+
+### Changed
+- Expired supplier quotes show **Expired** and are never marked "best".
+- The wallet ledger groups repeated agent calls, e.g. "40 × Return Risk Agent call", and each group expands.
+- Demo stock movements are in chronological order: opening stock comes first.
+- The Overview marketplace card names all 5 channels.
+- Agent Marketplace no longer shows invented ratings, and call counts are real.
+- Settings and Selling use the net-margin floor. The old gross-margin floor no longer drives any decision and is hidden.
+
+### Removed
+Browser-side seeded festivals, supplier history and scores, the hard-coded AI supplier pick, seeded report history, seeded notifications, and the duplicate agent list.
+
+### Still simulated
+- All money: the wallet, top-ups, escrow and supplier payments. No real funds move.
+- The supplier network (Suppliers A–C) and their automatic replies.
+- Marketplace connections. No channel API is connected; orders are recorded in EcomMind.
+- Channel fees are published-rate estimates until settlement reports are imported (Phase 3).
+- Competitor prices in the demo seed.
+- The mandate signature, key and ID shown in the Autonomy panel are placeholders.
+- Festival dates marked "Estimated" are estimates until the seller confirms them.

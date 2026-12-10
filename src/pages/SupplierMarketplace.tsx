@@ -8,6 +8,7 @@ import { api, ApiError, newIdempotencyKey, type ApiNegotiation, type ApiProduct,
 import { cx, formatNum, formatPaise } from '@/lib/format'
 import { EmptyState, PageHeader, PanelError, StatusBadge } from '@/components/common'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -162,7 +163,8 @@ export default function SupplierMarketplace() {
       <div className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
         {suppliersQ.loading && Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-72 rounded-xl" />)}
         {suppliers.map((s) => {
-          const headline = [...s.quotes].sort((a, b) => a.unitPrice - b.unitPrice)[0]
+          // Headline price from valid quotes only; an expired price list is not an offer.
+          const headline = [...s.quotes].filter((q) => !q.expired).sort((a, b) => a.unitPrice - b.unitPrice)[0]
           return (
             <Card key={s.id} className="card-surface card-hover">
               <CardContent className="p-5">
@@ -192,7 +194,10 @@ export default function SupplierMarketplace() {
                     {s.quotes.map((q) => (
                       <div key={q.id} className="flex items-center justify-between text-xs">
                         <span className="text-muted-foreground">{productName(q.sku)}</span>
-                        <span className="tabular">{availability(q)}{q.imported && !q.available ? '' : ' units'} · {formatPaise(q.unitPrice)}</span>
+                        <span className="tabular">
+                          {q.expired ? <span className="mr-1.5 font-medium text-danger">Expired</span> : null}
+                          {availability(q)}{q.imported && !q.available ? '' : ' units'} · {formatPaise(q.unitPrice)}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -222,7 +227,8 @@ export default function SupplierMarketplace() {
           </TableHeader>
           <TableBody>
             {quotes.map(({ q, s }) => {
-              const best = quotes.filter((x) => x.q.sku === q.sku).every((x) => q.unitPrice <= x.q.unitPrice)
+              // "Best" compares valid quotes only, and an expired quote is never best.
+              const best = !q.expired && quotes.filter((x) => x.q.sku === q.sku && !x.q.expired).every((x) => q.unitPrice <= x.q.unitPrice)
               return (
                 <TableRow key={q.id} className="border-border">
                   <TableCell className="whitespace-nowrap font-medium">
@@ -234,7 +240,11 @@ export default function SupplierMarketplace() {
                   <TableCell className="tabular">{availability(q)}</TableCell>
                   <TableCell className="tabular">{q.deliveryDays} days</TableCell>
                   <TableCell className="tabular">★ {s.rating}</TableCell>
-                  <TableCell className="whitespace-nowrap text-muted-foreground">{new Date(q.validTill).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">
+                    {q.expired
+                      ? <Badge variant="destructive" className="text-[10px]">Expired</Badge>
+                      : new Date(q.validTill).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                  </TableCell>
                   <TableCell>
                     <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => openRfq(s.id, q.sku)} disabled={!products.some((p) => p.sku === q.sku)}>Request quotation</Button>
                   </TableCell>

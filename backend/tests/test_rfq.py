@@ -15,9 +15,23 @@ def test_rfq_creates_persisted_linked_negotiation(seller):
     assert rq["supplierId"] == "SUP-B" and rq["supplierName"].startswith("Supplier B")
     assert neg["rfqId"] == rq["id"] and neg["supplierId"] == "SUP-B" and neg["sku"] == "EAR-001" and neg["quantity"] == 300
     kinds = [(m["sender"], m["kind"], m["unitPrice"]) for m in neg["messages"]]
-    # RFQ -> supplier offer at list price -> EcomMind counter at target -> supplier final offer at floor
-    assert kinds == [("ecommind", "rfq", None), ("supplier", "offer", 19500), ("ecommind", "counter", 17500), ("supplier", "offer", 18000)]
-    assert neg["status"] == "offer_received"
+    # RFQ -> supplier offer at list price -> (level 2) the strategy waits for approval before any counter
+    assert kinds == [("ecommind", "rfq", None), ("supplier", "offer", 19500), ("system", "info", None)]
+    assert neg["status"] == "offer_received" and neg["strategyStatus"] == "pending_approval"
+    st = neg["strategy"]
+    assert st["target"] == 17500 and st["opening"] < st["target"] <= st["walkAway"] <= 19500
+    assert st["steps"] == sorted(st["steps"]) and st["steps"][0] == st["opening"] and st["steps"][-1] == st["walkAway"]
+    assert st["competing"][0]["supplierId"] == "SUP-C"  # valid competing quotes are cited, cheapest first
+    approval = [a for a in seller.get("/api/approvals").json()["approvals"] if a["actionType"] == "negotiation_strategy"]
+    assert len(approval) == 1 and approval[0]["status"] == "pending"
+    # Approving runs it: open below target, concede in steps, stop when the supplier accepts.
+    neg = seller.post(f"/api/negotiations/{neg['id']}/strategy/start").json()
+    counters = [m for m in neg["messages"] if m["kind"] == "counter"]
+    assert counters[0]["unitPrice"] == st["opening"] and "Supplier C" in counters[0]["text"]
+    assert [c["unitPrice"] for c in counters] == sorted(c["unitPrice"] for c in counters)
+    assert neg["messages"][-1]["kind"] == "accept" and neg["latestSupplierPrice"] == 18000 <= st["walkAway"]
+    assert neg["strategyStatus"] == "done"
+    assert seller.get("/api/approvals").json()["approvals"][0]["status"] == "approved"
     # survives a refresh
     again = seller.get(f"/api/negotiations/{neg['id']}").json()
     assert again["messages"] == neg["messages"]
@@ -57,10 +71,12 @@ def test_non_auto_supplier_stays_pending(seller):
 
 def test_accept_obeys_mandate(seller):
     neg = rfq(seller, quantity=400).json()["negotiation"]  # 400 x ₹180 = ₹72,000 > ₹60,000 max order
+    seller.post(f"/api/negotiations/{neg['id']}/strategy/start")
     r = seller.post(f"/api/negotiations/{neg['id']}/accept")
     assert r.status_code == 202 and r.json()["approval"]["actionType"] == "purchase"  # above the limit: queued
     assert r.json()["status"] == "offer_received" and r.json()["escrow"] is None
     neg = rfq(seller).json()["negotiation"]  # 300 x ₹180 = ₹54,000
+    seller.post(f"/api/negotiations/{neg['id']}/strategy/start")
     bal = seller.get("/api/wallet").json()["balance"]
     r = seller.post(f"/api/negotiations/{neg['id']}/accept")
     assert r.status_code == 200 and r.json()["status"] == "agreed" and r.json()["agreedUnitPrice"] == 18000
@@ -90,7 +106,7 @@ def test_timestamps_carry_utc_offset(seller):
 def test_unverified_network_supplier_replies(seller):
     neg = rfq(seller, supplierId="SUP-C", targetUnitPrice=None).json()["negotiation"]
     assert neg["status"] == "offer_received" and neg["latestSupplierPrice"] == 18900
-    assert neg["messages"][-1]["sender"] == "supplier"
+    assert [m for m in neg["messages"] if m["sender"] == "supplier"][-1]["kind"] == "offer"
 
 
 def test_expired_price_list_still_gets_a_reply(seller):
@@ -102,7 +118,8 @@ def test_expired_price_list_still_gets_a_reply(seller):
         s.get(SupplierQuote, "Q-103").valid_till = date.today() - timedelta(days=2)
         s.commit()
     neg = rfq(seller, supplierId="SUP-C", targetUnitPrice=None).json()["negotiation"]
-    assert neg["status"] == "offer_received" and "expired" in neg["messages"][-1]["text"]
+    offer = [m for m in neg["messages"] if m["sender"] == "supplier"][-1]
+    assert neg["status"] == "offer_received" and "expired" in offer["text"]
 
 
 def test_waiting_negotiations_are_answered_once_supplier_responds(seller):

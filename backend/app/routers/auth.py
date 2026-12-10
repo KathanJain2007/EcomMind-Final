@@ -19,7 +19,7 @@ from ..models import AuthSession, Business, EmailVerification, User
 from ..security import DUMMY_HASH, hash_password, new_token, token_hash, verify_password
 from ..seed import ensure_mandate, load_demo_business, purge_expired_demos, refresh_demo_sales
 from ..services import email_sender, google_auth, login_guard
-from ..validation.email import validate_gmail
+from ..validation.email import validate_email
 from ..validation.gstin import mask
 from ..validation.password import MAX_LENGTH as PASSWORD_MAX, check_password
 
@@ -38,7 +38,7 @@ CODE_MAX_ATTEMPTS = 5
 # brute-forcing a 6-digit code, and stops the resend button being used to flood someone's inbox.
 CODES_PER_DAY = 5
 WRONG_CODES_PER_DAY = 10
-# Per network, per hour. Sign-up has to say when a Gmail is already registered (until email codes are
+# Per network, per hour. Sign-up has to say when an email is already registered (until email codes are
 # required, a new account is signed in at once and an existing one can't be), so these limits stop it
 # being used to test long lists of addresses.
 SIGNUPS_PER_HOUR = 30
@@ -86,17 +86,17 @@ class ResetIn(BaseModel):
 
 
 def _check_email(raw: str):
-    res = validate_gmail(raw)
+    res = validate_email(raw)
     if not res.ok:
         raise ApiError(422, res.code, res.message, field="email")
     return res
 
 
 def _refuse_demo_email(canonical: str) -> None:
-    """The demo Gmail is public (it's in the source and shown in every demo workspace), so no real
+    """The demo address is public (it's in the source and shown in every demo workspace), so no real
     account may use it: a squatter's account would look like the official demo."""
-    if canonical == validate_gmail(DEMO_EMAIL).canonical:
-        raise ApiError(409, "email_taken", "An account with this Gmail address already exists. Sign in instead.", field="email")
+    if canonical == validate_email(DEMO_EMAIL).canonical:
+        raise ApiError(409, "email_taken", "An account with this email address already exists. Sign in instead.", field="email")
 
 
 def _check_new_password(password: str, confirm: str | None, *, name: str, email: str, business: str = "") -> None:
@@ -220,14 +220,14 @@ def register(body: RegisterIn, request: Request, response: Response, db: Session
     if db.scalar(select(User.id).where(User.email_canonical == email.canonical)):
         login_guard.note(db, SIGNUP_TAKEN_KEY, ip)
         db.commit()
-        raise ApiError(409, "email_taken", "An account with this Gmail address already exists. Sign in instead.", field="email")
+        raise ApiError(409, "email_taken", "An account with this email address already exists. Sign in instead.", field="email")
     user = User(email=email.email, email_canonical=email.canonical, password_hash=hash_password(body.password), name=body.name.strip())
     db.add(user)
     try:
         db.flush()
     except IntegrityError:  # lost a race with a parallel registration
         db.rollback()
-        raise ApiError(409, "email_taken", "An account with this Gmail address already exists. Sign in instead.", field="email")
+        raise ApiError(409, "email_taken", "An account with this email address already exists. Sign in instead.", field="email")
     biz = Business(owner_id=user.id, name=body.business.strip(), category=body.category,
                    location_text=(body.location or "").strip() or None, location_verified=False)
     db.add(biz)
@@ -237,7 +237,7 @@ def register(body: RegisterIn, request: Request, response: Response, db: Session
     ensure_mandate(db, biz)
     _commit(db)
     log.info("user registered id=%s", user.id)
-    # Prove the Gmail inbox is real and theirs: send the 6-digit code straight away.
+    # Prove the inbox is real and theirs: send the 6-digit code straight away.
     sent = False
     if settings.email_verification != "off" and settings.email_provider_configured:
         code = _issue_code(db, user, "verify")
@@ -275,12 +275,12 @@ def google_config():
 
 @router.post("/google")
 def google_sign_in(body: GoogleIn, response: Response, db: Session = Depends(get_db)):
-    """Sign in, or sign up, with a Google account. An existing account with the same Gmail signs straight in."""
+    """Sign in, or sign up, with a Google account. An existing account with the same email signs straight in."""
     claims = google_auth.verify_id_token(body.credential)
-    email = validate_gmail(claims["email"])
+    email = validate_email(claims["email"])  # Google has verified it (google_auth checks email_verified)
     if not email.ok:
-        raise ApiError(422, "unsupported_email_domain", "Use a Google account with a Gmail address (ending in @gmail.com).")
-    if email.canonical == validate_gmail(DEMO_EMAIL).canonical:
+        raise ApiError(422, email.code, "This Google account's email address can't be used with EcomMind.")
+    if email.canonical == validate_email(DEMO_EMAIL).canonical:
         raise ApiError(403, "demo_account", "The demo account can only be opened with Demo Login.")
     sub = str(claims["sub"])
     user = db.scalar(select(User).where(User.google_sub == sub)) or db.scalar(select(User).where(User.email_canonical == email.canonical))
@@ -289,7 +289,7 @@ def google_sign_in(body: GoogleIn, response: Response, db: Session = Depends(get
         if user.is_demo:
             raise ApiError(403, "demo_account", "The demo account can only be opened with Demo Login.")
         if user.google_sub and user.google_sub != sub:
-            raise ApiError(409, "google_account_mismatch", "This Gmail is linked to a different Google account.")
+            raise ApiError(409, "google_account_mismatch", "This email address is linked to a different Google account.")
         if not user.google_sub and not user.email_verified:
             # Nobody ever proved they own this inbox, so whoever registered it (maybe not this person)
             # still knows its password. The Google sign-in is the proven owner: end that password and
@@ -434,12 +434,12 @@ def confirm_code(body: CodeIn, user: User = Depends(current_user), db: Session =
 
 # --------------------------------------------------------------------------- forgot password
 
-FORGOT_MESSAGE = "If an EcomMind account uses that Gmail, we've sent it a 6-digit code. It expires in 15 minutes."
+FORGOT_MESSAGE = "If an EcomMind account uses that email address, we've sent it a 6-digit code. It expires in 15 minutes."
 
 
 @router.post("/password/forgot")
 def forgot_password(body: ForgotIn, db: Session = Depends(get_db)):
-    """Always gives the same answer, so it can't be used to find out which Gmail addresses have accounts."""
+    """Always gives the same answer, so it can't be used to find out which email addresses have accounts."""
     email = _check_email(body.email)
     if not settings.email_provider_configured:
         raise ApiError(503, "email_provider_not_configured",

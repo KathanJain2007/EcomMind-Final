@@ -22,7 +22,7 @@ npm install
 npm run dev            # http://localhost:3000 — /api is proxied to :8000
 ```
 
-Sign up with a Gmail address, or use **Demo Login** to explore the
+Sign up with any email address (or Google), or use **Try the live demo** to explore the
 UrbanNest Living sample business. Wallet funds are simulated top-ups; the
 ledger, escrow and mandate checks run for real on the backend.
 
@@ -54,9 +54,16 @@ npm test
 
 ## Landing page
 
-The signed-out experience lives in `src/pages/landing/`. `/welcome` is the page itself;
-`/login` and `/register` keep their URLs and open the same page with the matching form in a
-dialog.
+The signed-out experience lives in `src/pages/landing/`. `/` is the page itself (signed-in
+sellers go on to `/overview`); `/login` and `/register` keep their URLs and open the same page
+with the matching form in a dialog. Pricing, About, Contact, Privacy, Terms and Data & Security
+are in `src/pages/public/`.
+
+* **First paint** — `npm run build` writes the hero into `index.html` as static HTML and gives
+  every public route its own `<head>` and a `sitemap.xml` (`scripts/seoPlugin.ts`, titles in
+  `src/lib/routeMeta.ts`, hero words in `src/pages/landing/heroCopy.ts`). The inline script in
+  `index.html` is allowed by its hash in `vercel.json`; `scripts/inlineScript.test.ts` fails if
+  the two drift apart.
 
 * **Structure** — `Landing` holds the header, ambient background and dialog, and renders `Hero`
   straight away. `Sections` (How It Works, `LivePreview`, `Features`, `Autonomy`, Who It's For,

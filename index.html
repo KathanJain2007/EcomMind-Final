@@ -3,22 +3,53 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="EcomMind is an AI operating system for Indian e-commerce sellers. Manage inventory, sell across marketplaces, negotiate with suppliers and pay safely through escrow, within limits you set." />
+    <title>EcomMind: restock on time, price for profit, sell everywhere</title>
+    <meta name="description" content="EcomMind is an AI operating system for Indian e-commerce sellers. It tells you what to reorder and from whom, prices for net margin on every marketplace and negotiates with suppliers, within limits you set." />
+    <link rel="canonical" href="https://ecommind-ten.vercel.app/" />
+    <meta name="theme-color" content="#6d3fe0" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="EcomMind" />
-    <meta property="og:title" content="EcomMind – Autonomous Economy" />
-    <meta property="og:description" content="An AI operating system for Indian e-commerce sellers: inventory, marketplaces, supplier negotiation and escrow-style payments in one workspace, within limits you set." />
-    <title>EcomMind</title>
+    <meta property="og:locale" content="en_IN" />
+    <meta property="og:url" content="https://ecommind-ten.vercel.app/" />
+    <meta property="og:title" content="EcomMind: restock on time, price for profit, sell everywhere" />
+    <meta property="og:description" content="EcomMind is an AI operating system for Indian e-commerce sellers. It tells you what to reorder and from whom, prices for net margin on every marketplace and negotiates with suppliers, within limits you set." />
+    <meta property="og:image" content="https://ecommind-ten.vercel.app/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="EcomMind: restock before you run out, price for real profit. Shown with the EcomMind Overview dashboard." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="EcomMind: restock on time, price for profit, sell everywhere" />
+    <meta name="twitter:description" content="EcomMind is an AI operating system for Indian e-commerce sellers. It tells you what to reorder and from whom, prices for net margin on every marketplace and negotiates with suppliers, within limits you set." />
+    <meta name="twitter:image" content="https://ecommind-ten.vercel.app/og-image.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "EcomMind",
+        "url": "https://ecommind-ten.vercel.app/",
+        "applicationCategory": "BusinessApplication",
+        "operatingSystem": "Web",
+        "description": "An AI operating system for Indian e-commerce sellers: restock planning, net-margin pricing across marketplaces and automated supplier negotiation, within limits the seller sets.",
+        "image": "https://ecommind-ten.vercel.app/og-image.png",
+        "inLanguage": "en-IN",
+        "offers": {
+          "@type": "Offer",
+          "name": "Growth Plan",
+          "price": "0",
+          "priceCurrency": "INR",
+          "description": "Free during early access. Specialist agents are priced per call."
+        }
+      }
+    </script>
+    <!-- Applies the saved theme before first paint, hides the static landing screen for signed-in
+         browsers and other paths, and on the landing page starts the app just after the first paint. Allowed by its sha256 hash in vercel.json's CSP: edit both together
+         (scripts/inlineScript.test.ts checks they match). -->
+    <script>(function(){var d=document.documentElement;try{var s=localStorage,t=s.getItem('ecommind.theme');if(t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches)){d.classList.add('dark');d.style.colorScheme='dark'}if(location.pathname!=='/'||s.getItem('ecommind.session-hint')==='1')d.setAttribute('data-hide-shell','')}catch(e){}addEventListener('DOMContentLoaded',function(){var m=document.querySelector('meta[name=app-entry]'),done=0;if(!m)return;function go(){if(done++)return;var e=document.createElement('script');e.type='module';e.crossOrigin='';e.src=m.content;document.head.appendChild(e)}requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(go,50)})});setTimeout(go,400)})})()</script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
+    <link rel="preload" href="/fonts/plus-jakarta-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/inter-tight-latin.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body>
-    <script src="/boot.js"></script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,0 +1,253 @@
+import { useEffect, type ReactNode } from 'react'
+import { Link } from 'react-router'
+import { Mail } from 'lucide-react'
+import SiteFooter from '@/components/SiteFooter'
+import { metaFor } from '@/lib/routeMeta'
+import { CONTACT_EMAIL, POLICIES_UPDATED } from '@/lib/siteConfig'
+import { useDocumentMeta } from '@/lib/useDocumentMeta'
+import LandingHeader from '@/pages/landing/LandingHeader'
+import PricingPlans from './PricingPlans'
+import '@/pages/landing/landing.css'
+
+export type InfoPageId = 'pricing' | 'about' | 'contact' | 'privacy' | 'terms' | 'security'
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="mt-10">
+      <h2 className="text-xl font-bold tracking-tight">{title}</h2>
+      <div className="mt-3 space-y-3 text-[15px] leading-relaxed text-muted-foreground [&_li]:pl-1 [&_strong]:text-foreground [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-5">
+        {children}
+      </div>
+    </section>
+  )
+}
+
+/** The contact address, or a plain note while the inbox is being set up. */
+function ContactLine({ purpose }: { purpose: string }) {
+  if (CONTACT_EMAIL) return <>Write to <a className="font-medium text-foreground underline underline-offset-4" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> {purpose}.</>
+  return <>Our contact address will be published on the <Link className="font-medium text-foreground underline underline-offset-4" to="/contact">Contact page</Link> shortly; until then, requests {purpose} can’t be sent by email.</>
+}
+
+const Updated = () => <p className="mt-3 text-sm text-muted-foreground">Last updated {POLICIES_UPDATED}</p>
+
+const SIMULATED = (
+  <ul>
+    <li><strong>Money.</strong> The wallet, escrow, agent payments, supplier payouts and top-ups use simulated money. No real funds are held, moved or charged, and EcomMind never holds your money.</li>
+    <li><strong>Marketplaces.</strong> Amazon, Flipkart, Meesho, Shopify and Instagram connections are not live. Sales come from the files you import or from the demo.</li>
+    <li><strong>Suppliers and their agents.</strong> Supplier quotes and negotiation replies come from the supplier records in your workspace, not from real companies.</li>
+    <li><strong>Demo workspace.</strong> Every figure in the live demo is generated sample data. Demo copies are deleted automatically after 24 hours.</li>
+  </ul>
+)
+
+const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNode }> = {
+  pricing: {
+    eyebrow: 'Pricing',
+    title: 'Free while we’re in early access.',
+    body: (
+      <>
+        <p className="mt-4 max-w-2xl text-[15px] leading-relaxed text-muted-foreground">
+          One plan with everything in it. The only per-use cost is the specialist agents, and you decide how much they may spend.
+        </p>
+        <div className="mt-10"><PricingPlans /></div>
+        <Section title="How agent spending is kept in check">
+          <ul>
+            <li>You set a maximum cost per call and a daily wallet limit in Settings. A call that would cross either one isn’t made.</li>
+            <li>Every call is written to the wallet ledger with the agent, the price and what it was for.</li>
+            <li>During early access the wallet holds simulated money, so trying agents costs nothing real.</li>
+          </ul>
+        </Section>
+      </>
+    ),
+  },
+  about: {
+    eyebrow: 'About',
+    title: 'An agent that runs the busywork of selling online.',
+    body: (
+      <>
+        <Section title="Why EcomMind">
+          <p>Indian sellers juggle stock across several marketplaces, reorder from suppliers on WhatsApp and price by gut feel, and the mistakes show up as stock-outs, dead stock and thin margins.</p>
+          <p>EcomMind keeps one record of your products, sales, suppliers and costs. Its core agent works from that record every day: it plans restocks, proposes prices that protect your net margin and negotiates with supplier agents. It always stays inside the limits you sign off on and asks before anything that needs your approval.</p>
+        </Section>
+        <Section title="How we build it">
+          <ul>
+            <li><strong>Every number traces back.</strong> Each figure can be followed to the stored records it was calculated from, and recommendations show their reasoning.</li>
+            <li><strong>You stay in charge.</strong> Budgets, margins and approval rules are yours to set; the agent can’t step outside them.</li>
+            <li><strong>Honest about what’s live.</strong> Payments are simulated until they can run through a licensed payment provider.</li>
+          </ul>
+        </Section>
+        <Section title="Where things stand">
+          <p>EcomMind is in early access. The full product runs on your own imported data or on the demo workspace, and the Growth Plan is free while we learn from the first sellers.</p>
+          <p><Link className="font-medium text-foreground underline underline-offset-4" to="/security">Read how we handle your data</Link>.</p>
+        </Section>
+      </>
+    ),
+  },
+  contact: {
+    eyebrow: 'Contact',
+    title: 'Talk to the EcomMind team.',
+    body: (
+      <>
+        <div className="lp-surface mt-10 flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:p-8">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand/10 text-brand-soft"><Mail className="h-5 w-5" aria-hidden /></span>
+          <div>
+            <h2 className="text-lg font-bold">Email</h2>
+            {CONTACT_EMAIL
+              ? <a className="mt-1 inline-block text-[15px] font-medium underline underline-offset-4" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
+              : <p className="mt-1 text-[15px] text-muted-foreground">Our support inbox is being set up, and its address will appear here shortly.</p>}
+          </div>
+        </div>
+        <Section title="What to write to us about">
+          <ul>
+            <li>Help with your account, imports or the demo.</li>
+            <li>Requests about your personal data: access, correction or deletion (see the <Link className="font-medium text-foreground underline underline-offset-4" to="/privacy">Privacy Policy</Link>).</li>
+            <li>Grievances under India’s Digital Personal Data Protection Act.</li>
+            <li>Partnerships and integrations.</li>
+          </ul>
+          <p>Please don’t send passwords, card numbers or other secrets by email. We will never ask for them.</p>
+        </Section>
+      </>
+    ),
+  },
+  privacy: {
+    eyebrow: 'Privacy Policy',
+    title: 'Your data, and your rights over it.',
+    body: (
+      <>
+        <Updated />
+        <Section title="Who we are">
+          <p>EcomMind (“we”) runs this website and app. For personal data you give us we act as the Data Fiduciary under India’s Digital Personal Data Protection Act, 2023 (DPDP Act).</p>
+        </Section>
+        <Section title="What we collect, and why">
+          <ul>
+            <li><strong>Account:</strong> your name, email address and a password hash (never the password itself), or your Google account’s name and verified email if you sign in with Google. Used to sign you in and to send verification codes.</li>
+            <li><strong>Business details:</strong> business name, type, GSTIN (optional) and address. Used to set up your workspace; the GSTIN is checked for format only.</li>
+            <li><strong>Business records you add:</strong> products, stock, sales, suppliers, costs and settings. Used only to run EcomMind for you.</li>
+            <li><strong>Session data:</strong> a sign-in cookie, plus a few preferences kept in your browser (theme, read notifications, whether you were signed in).</li>
+          </ul>
+          <p>We don’t sell personal data, don’t use it for advertising and don’t run third-party tracking or analytics scripts.</p>
+        </Section>
+        <Section title="Consent and purpose">
+          <p>We process your personal data on the basis of the consent you give when you create an account, and only for the purposes above. You can withdraw consent at any time by asking us to delete your account; we then stop processing and erase your data, except where a law requires us to keep something.</p>
+        </Section>
+        <Section title="Who processes data for us">
+          <ul>
+            <li>Vercel hosts the website and app.</li>
+            <li>Neon stores the database.</li>
+            <li>Google handles “Continue with Google” sign-in and, where enabled, address suggestions.</li>
+            <li>An email provider delivers verification codes.</li>
+          </ul>
+          <p>Some of these providers may store data outside India. We use them only as processors on our instructions.</p>
+        </Section>
+        <Section title="How long we keep it">
+          <ul>
+            <li>Account and business records: for as long as your account is open, then erased when you ask us to delete it.</li>
+            <li>Sign-in sessions: up to 14 days with “remember me”, otherwise 12 hours.</li>
+            <li>Demo workspaces: deleted automatically after 24 hours.</li>
+          </ul>
+        </Section>
+        <Section title="Your rights">
+          <p>Under the DPDP Act you can ask us for a summary of the personal data we hold about you, ask us to correct, complete, update or erase it, nominate someone to exercise these rights if you can’t, and raise a grievance with us. If we don’t resolve a grievance, you can complain to the Data Protection Board of India.</p>
+          <p><ContactLine purpose="to exercise any of these rights or to raise a grievance" /></p>
+        </Section>
+        <Section title="Security and breaches">
+          <p>How we protect data is described on <Link className="font-medium text-foreground underline underline-offset-4" to="/security">Data & Security</Link>. If a personal data breach affects you, we will tell you and the Data Protection Board as the DPDP Act requires.</p>
+        </Section>
+        <Section title="Children">
+          <p>EcomMind is a business tool for adults. We don’t knowingly collect data from anyone under 18.</p>
+        </Section>
+        <Section title="Changes">
+          <p>If we change this policy in a way that matters, we’ll update the date above and tell signed-in sellers in the app.</p>
+        </Section>
+      </>
+    ),
+  },
+  terms: {
+    eyebrow: 'Terms of Service',
+    title: 'The terms for using EcomMind.',
+    body: (
+      <>
+        <Updated />
+        <Section title="Early access">
+          <p>EcomMind is in early access. Features may change, and the service is provided as it is, without guarantees of availability. The Growth Plan is free during early access; we’ll give you notice before any paid plan applies, and nothing is charged automatically.</p>
+        </Section>
+        <Section title="Simulated money">
+          <p>The wallet, escrow, agent payments and supplier payouts in EcomMind use simulated money. They are not a bank, payment or escrow service, they hold no funds and balances can’t be withdrawn. Any figure shown as paid or released is a record inside EcomMind, not a real transfer.</p>
+        </Section>
+        <Section title="Your account">
+          <ul>
+            <li>Give accurate details and keep your password private. You’re responsible for activity in your account.</li>
+            <li>One person per account. Don’t use the demo email address or anyone else’s identity.</li>
+            <li>Don’t try to break, overload or probe the service, or access data that isn’t yours.</li>
+          </ul>
+        </Section>
+        <Section title="Your data and the agent’s suggestions">
+          <p>The business data you add stays yours; you let us process it to run EcomMind for you, as the <Link className="font-medium text-foreground underline underline-offset-4" to="/privacy">Privacy Policy</Link> describes.</p>
+          <p>Forecasts, restock plans, prices and negotiation outcomes are suggestions worked out from your data. They can be wrong. You decide what to act on, and the agent only acts within the limits and approvals you set.</p>
+        </Section>
+        <Section title="Ending your account">
+          <p>You can stop using EcomMind at any time and ask us to delete your account. We may suspend accounts that break these terms.</p>
+        </Section>
+        <Section title="Liability">
+          <p>To the extent the law allows, we aren’t liable for indirect losses or lost profits from using EcomMind or from decisions based on its suggestions.</p>
+        </Section>
+        <Section title="Law and contact">
+          <p>These terms are governed by the laws of India. <ContactLine purpose="with questions about them" /></p>
+        </Section>
+      </>
+    ),
+  },
+  security: {
+    eyebrow: 'Data & Security',
+    title: 'How we look after your business data.',
+    body: (
+      <>
+        <Updated />
+        <Section title="What is simulated today">
+          {SIMULATED}
+        </Section>
+        <Section title="How your data is protected">
+          <ul>
+            <li>All traffic uses HTTPS, with strict transport security and a content security policy that only lets the app load its own scripts.</li>
+            <li>Passwords are stored as salted PBKDF2-SHA256 hashes; we never see or store the password itself.</li>
+            <li>Sign-in uses an HTTP-only, secure cookie that page scripts can’t read. Repeated failed sign-ins lock sign-in for a while, and sign-ups, verification codes and demo workspaces are rate-limited.</li>
+            <li>Every query is scoped to your business, so one seller’s records can’t be read from another seller’s account.</li>
+            <li>Real payments, when they come, will run only through a licensed payment provider. EcomMind will never hold your funds.</li>
+          </ul>
+        </Section>
+        <Section title="Written with the DPDP Act in mind">
+          <ul>
+            <li><strong>Purpose limitation:</strong> we collect what EcomMind needs to run for you, and use it for nothing else: no advertising, no selling of data, no third-party trackers.</li>
+            <li><strong>Data minimisation:</strong> GSTIN is optional and checked for format only; the demo needs no personal data at all.</li>
+            <li><strong>Retention:</strong> demo workspaces are erased after 24 hours, and your account data is erased when you ask.</li>
+            <li><strong>Your rights:</strong> access, correction, erasure, nomination and grievance redressal, as set out in the <Link className="font-medium text-foreground underline underline-offset-4" to="/privacy">Privacy Policy</Link>.</li>
+            <li><strong>Breach notice:</strong> if a breach affects your personal data, we’ll tell you and the Data Protection Board of India.</li>
+          </ul>
+        </Section>
+        <Section title="Reporting a security issue">
+          <p><ContactLine purpose="to report a vulnerability. Please give us time to fix it before sharing details publicly" /></p>
+        </Section>
+      </>
+    ),
+  },
+}
+
+/** Pricing, About, Contact, Privacy, Terms and Data & Security: one shell, one chunk. */
+export default function InfoPage({ page }: { page: InfoPageId }) {
+  const meta = metaFor(`/${page}`)!
+  useDocumentMeta({ title: meta.title, description: meta.description, path: meta.path })
+  useEffect(() => { window.scrollTo(0, 0) }, [page])
+  const content = PAGES[page]
+  return (
+    <div className="lp-page min-h-dvh">
+      <LandingHeader />
+      <main className="lp-container pt-6 pb-16 sm:pt-10">
+        <div className={page === 'pricing' ? '' : 'max-w-3xl'}>
+          <p className="lp-eyebrow">{content.eyebrow}</p>
+          <h1 className="mt-2 text-[clamp(2rem,5vw,3rem)] leading-[1.1] font-extrabold tracking-[-0.03em]">{content.title}</h1>
+          {content.body}
+        </div>
+      </main>
+      <div className="lp-container"><SiteFooter /></div>
+    </div>
+  )
+}

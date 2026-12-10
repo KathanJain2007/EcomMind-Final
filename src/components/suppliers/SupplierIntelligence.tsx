@@ -1,289 +1,238 @@
-import { useMemo, useState } from 'react'
-import { Send, Sparkles } from 'lucide-react'
+import { useState } from 'react'
+import { AlertTriangle, Send, Sparkles } from 'lucide-react'
 import { useApp } from '@/store/AppContext'
-import { SUPPLIERS } from '@/data/demo'
-import { cx, formatDate, formatINR } from '@/lib/format'
+import { useApiQuery } from '@/store/DataStore'
+import type { ApiReplenishment, ApiSupplierPerformance, ApiSupplierScore } from '@/lib/api'
+import { cx, formatDate, formatNum, formatPaise } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
+import { WhyPanel } from '@/components/why/WhyPanel'
 
-/* Supplier relationship intelligence (scores, AI selector, PO history).
-   Runs on the demo supplier history kept in the browser. */
+/* Supplier relationship intelligence. Every number here is derived on the server from
+   the seller's escrow-backed purchase orders and the replenishment engine. */
+
+function usePerformance() {
+  return useApiQuery<ApiSupplierPerformance>('/api/suppliers/performance', ['escrow', 'negotiations', 'suppliers'])
+}
+
+const SCORE_LABELS: [keyof ApiSupplierScore, string, string][] = [
+  ['deliveryScore', 'Delivered on time', 'delivery'],
+  ['fulfilmentScore', 'Orders fulfilled (not refunded)', 'fulfilment'],
+  ['priceScore', 'Price vs best paid for the same product', 'price'],
+  ['negotiationScore', 'Discount won in negotiation', 'negotiation'],
+]
 
 export function SupplierScores() {
-  const { supplierRelationships, getSupplierPerformance } = useApp()
-  const hasData = Object.keys(supplierRelationships).length > 0
-  if (!hasData) return <EmptyHistory />
+  const { data, loading } = usePerformance()
+  if (loading && !data) return <div className="card-surface p-12 text-center text-xs text-muted-foreground">Loading supplier history…</div>
+  if (!data || data.purchaseOrders.length === 0) return <EmptyHistory />
   return (
-    <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            {SUPPLIERS.map((s) => {
-              const rel = supplierRelationships[s.id]
-              const score = getSupplierPerformance(s.id)
-              if (!rel || !score) return null
-
-              return (
-                <Card key={s.id} className="card-surface">
-                  <CardContent className="p-5 space-y-4">
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <h4 className="font-bold text-sm text-foreground">{s.name}</h4>
-                        <p className="text-xs text-muted-foreground">{s.location} · {rel.ordersCount} completed POs</p>
-                      </div>
-                      <div className="rounded-xl border border-border bg-brand/10 p-2 text-center">
-                        <span className="tabular text-xl font-extrabold text-brand-soft">{score.overallScore}</span>
-                        <span className="block text-[9px] uppercase font-semibold text-muted-foreground">Score / 100</span>
-                      </div>
-                    </div>
-
-                    {/* 5-Criteria Weighted Scoring */}
-                    <div className="space-y-2 pt-2 border-t border-border">
-                      <div className="space-y-1">
+    <div className="space-y-4">
+      <p className="text-xs text-muted-foreground">{data.method}</p>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {data.suppliers.map((s) => (
+          <Card key={s.supplierId} className="card-surface">
+            <CardContent className="space-y-4 p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-bold text-foreground">{s.name}</h4>
+                  <p className="text-xs text-muted-foreground">
+                    {s.location} · {s.orders} {s.orders === 1 ? 'order' : 'orders'} · {s.completedOrders} paid out
+                  </p>
+                  {!s.verified && <Badge variant="outline" className="mt-1.5 border-warning/40 text-[10px] text-warning">Unverified</Badge>}
+                </div>
+                <div className="rounded-xl border border-border bg-brand/10 p-2 text-center">
+                  <span className="tabular text-xl font-extrabold text-brand-soft">{s.score?.overallScore ?? '—'}</span>
+                  <span className="block text-[9px] font-semibold uppercase text-muted-foreground">Score / 100</span>
+                </div>
+              </div>
+              {s.score ? (
+                <div className="space-y-2 border-t border-border pt-2">
+                  {SCORE_LABELS.map(([k, label, w]) => {
+                    const v = s.score?.[k] as number | null
+                    return (
+                      <div key={k} className="space-y-1">
                         <div className="flex justify-between text-xs">
-                          <span className="text-muted-foreground">Delivery Reliability (30%)</span>
-                          <span className="font-semibold">{score.deliveryScore}%</span>
+                          <span className="text-muted-foreground">{label} ({s.score?.weights[w]}%)</span>
+                          <span className="font-semibold">{v === null ? 'No data yet' : `${v}%`}</span>
                         </div>
-                        <Progress value={score.deliveryScore} className="h-1.5" />
+                        <Progress value={v ?? 0} className="h-1.5" />
                       </div>
-
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-xs">
-                          <span className="text-muted-foreground">Product Quality (25%)</span>
-                          <span className="font-semibold">{score.qualityScore}%</span>
-                        </div>
-                        <Progress value={score.qualityScore} className="h-1.5" />
-                      </div>
-
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-xs">
-                          <span className="text-muted-foreground">Price Competitiveness (25%)</span>
-                          <span className="font-semibold">{score.priceScore}%</span>
-                        </div>
-                        <Progress value={score.priceScore} className="h-1.5" />
-                      </div>
-
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-xs">
-                          <span className="text-muted-foreground">Responsiveness (10%)</span>
-                          <span className="font-semibold">{score.responsivenessScore}%</span>
-                        </div>
-                        <Progress value={score.responsivenessScore} className="h-1.5" />
-                      </div>
-
-                      <div className="space-y-1">
-                        <div className="flex justify-between text-xs">
-                          <span className="text-muted-foreground">Fulfilment Reliability (10%)</span>
-                          <span className="font-semibold">{score.fulfilmentScore}%</span>
-                        </div>
-                        <Progress value={score.fulfilmentScore} className="h-1.5" />
-                      </div>
-                    </div>
-
-                    {/* Relationship Memory Notes */}
-                    <div className="rounded-lg border border-border bg-secondary/30 p-3 space-y-1.5 text-xs">
-                      <p className="font-semibold text-foreground text-[11px] uppercase tracking-wide">
-                        Relationship Memory & Track Record
-                      </p>
-                      <ul className="space-y-1 text-muted-foreground text-[11px]">
-                        {rel.notes.map((n, i) => (
-                          <li key={i} className="flex items-start gap-1.5">
-                            <span className="text-brand-soft">•</span>
-                            <span>{n}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  </CardContent>
-                </Card>
-              )
-            })}
-          </div>
+                    )
+                  })}
+                  <p className="pt-1 text-[11px] text-muted-foreground">Based on {s.score.basedOn} purchase {s.score.basedOn === 1 ? 'order' : 'orders'}.</p>
+                </div>
+              ) : (
+                <p className="border-t border-border pt-3 text-xs text-muted-foreground">No purchase orders yet, so there's nothing to score.</p>
+              )}
+              <dl className="grid grid-cols-3 gap-2 rounded-lg border border-border bg-secondary/30 p-3 text-center text-[11px]">
+                <div><dt className="text-muted-foreground">Spend</dt><dd className="tabular font-semibold text-foreground">{formatPaise(s.spend)}</dd></div>
+                <div><dt className="text-muted-foreground">Units</dt><dd className="tabular font-semibold text-foreground">{formatNum(s.unitsBought)}</dd></div>
+                <div><dt className="text-muted-foreground">Saved</dt><dd className="tabular font-semibold text-success">{formatPaise(s.savings)}</dd></div>
+              </dl>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
     </div>
   )
 }
 
+/** The replenishment engine's supplier choice for one product, with every quote it weighed. */
 export function AiProcurementSelector({ onRequestRfq }: { onRequestRfq: (supplierId: string, sku: string) => void }) {
-  const { getAiSupplierRecommendation, catalog } = useApp()
-  const [aiSku, setAiSku] = useState('EAR-001')
-  const [aiUrgency, setAiUrgency] = useState<'low' | 'normal' | 'urgent'>('urgent')
-  const [aiTargetQty, setAiTargetQty] = useState(300)
-  const aiRecommendation = useMemo(
-    () => getAiSupplierRecommendation(aiSku, aiUrgency, aiTargetQty),
-    [aiSku, aiUrgency, aiTargetQty, getAiSupplierRecommendation]
-  )
+  const { catalog } = useApp()
+  const [sku, setSku] = useState(catalog[0]?.sku ?? '')
+  const active = sku || catalog[0]?.sku || ''
+  const { data: item, loading } = useApiQuery<ApiReplenishment>(active ? `/api/analytics/replenishment/${active}` : null, ['products', 'suppliers', 'escrow', 'mandate'])
+  const pick = item?.quote ?? item?.bestQuote ?? null
   return (
-    <div className="space-y-6">
-          <Card className="card-surface">
-            <CardContent className="p-5 space-y-5">
-              <div className="flex items-center gap-2 border-b border-border pb-3">
-                <Sparkles className="h-4 w-4 text-brand-soft" />
-                <h3 className="text-sm font-semibold text-foreground">AI Procurement & Supplier Selection Engine</h3>
-              </div>
+    <Card className="card-surface">
+      <CardContent className="space-y-5 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-brand-soft" aria-hidden />
+            <h3 className="text-sm font-semibold text-foreground">Supplier choice from the replenishment engine</h3>
+          </div>
+          <div className="flex items-center gap-2">
+            <Label className="text-xs text-muted-foreground">Product</Label>
+            <Select value={active} onValueChange={setSku}>
+              <SelectTrigger className="h-9 w-64 text-xs"><SelectValue placeholder="Choose a product" /></SelectTrigger>
+              <SelectContent>
+                {catalog.map((p) => <SelectItem key={p.sku} value={p.sku}>{p.name} ({p.sku})</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
 
-              {/* Selector Controls */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="space-y-1">
-                  <Label className="text-xs">Product to Replenish</Label>
-                  <Select value={aiSku} onValueChange={setAiSku}>
-                    <SelectTrigger className="h-9 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {catalog.map((p) => (
-                        <SelectItem key={p.sku} value={p.sku}>
-                          {p.name} ({p.sku})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+        {loading && !item && <p className="text-xs text-muted-foreground">Working out the order…</p>}
+        {item && (
+          <>
+            <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+              <Stat label="Stock + inbound" value={`${formatNum(item.stock)} + ${formatNum(item.inbound)}`} />
+              <Stat label="Reorder point" value={formatNum(item.reorderPoint)} />
+              <Stat label="Safety stock" value={`${formatNum(item.safetyStock)} (${item.serviceLevelPct}% service)`} />
+              <Stat label="Order now" value={item.reorderQty ? `${formatNum(item.reorderQty)} units` : item.plannedQty ? `Plan ${formatNum(item.plannedQty)}` : 'Nothing'} />
+            </div>
+
+            <div className="rounded-xl border border-brand/40 bg-brand/5 p-4 space-y-3">
+              {pick ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge className="bg-brand text-xs text-white">Engine's pick</Badge>
+                  <span className="text-sm font-bold text-foreground">{pick.supplierName}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {formatPaise(pick.unitPrice)}/unit · {pick.deliveryDays} days · MOQ {formatNum(pick.moq)}
+                  </span>
+                  {!pick.verified && (
+                    <Badge variant="outline" className="gap-1 border-warning/40 text-[10px] text-warning">
+                      <AlertTriangle className="h-3 w-3" aria-hidden /> Unverified: always needs your approval
+                    </Badge>
+                  )}
                 </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">No valid quote for this product. Ask suppliers for a fresh one.</p>
+              )}
+              <WhyPanel why={item.why} defaultOpen />
 
-                <div className="space-y-1">
-                  <Label className="text-xs">Order Urgency & Stock Level</Label>
-                  <Select value={aiUrgency} onValueChange={(v) => setAiUrgency(v as 'low' | 'normal' | 'urgent')}>
-                    <SelectTrigger className="h-9 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="urgent">Urgent (&lt; 5 Days Coverage Remaining)</SelectItem>
-                      <SelectItem value="normal">Normal (Regular Replenishment Cycle)</SelectItem>
-                      <SelectItem value="low">Low Urgency (Bulk Restock Discount Focus)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1">
-                  <Label className="text-xs">Target Order Quantity</Label>
-                  <Input
-                    type="number"
-                    value={aiTargetQty}
-                    onChange={(e) => setAiTargetQty(Number(e.target.value))}
-                    className="h-9 text-xs font-mono"
-                  />
-                </div>
-              </div>
-
-              {/* AI Recommendation Box */}
-              <div className="rounded-xl border border-brand/40 bg-brand/5 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Badge className="bg-brand text-white text-xs">Top AI Choice</Badge>
-                    <span className="font-bold text-sm text-foreground">
-                      {SUPPLIERS.find((s) => s.id === aiRecommendation.recommendedSupplierId)?.name}
-                    </span>
-                  </div>
-                  <Badge variant="outline" className="text-xs text-success border-success/30">
-                    Highest Fit Rationale
-                  </Badge>
-                </div>
-
-                <p className="text-xs leading-relaxed text-foreground bg-card/60 p-3 rounded-lg border border-border">
-                  {aiRecommendation.reason}
+              <div>
+                <p className="mb-2 text-[11px] font-semibold uppercase text-muted-foreground">
+                  Every quote compared at {formatNum(item.referenceQuantity)} units (landed cost + cost of running out)
                 </p>
-
-                {/* Candidate Comparison Table */}
-                <div className="pt-2">
-                  <p className="text-[11px] font-semibold text-muted-foreground uppercase mb-2">
-                    Multi-Factor Candidate Tradeoff Analysis
-                  </p>
-                  <div className="divide-y divide-border rounded-lg border border-border bg-card/50 text-xs">
-                    {aiRecommendation.comparison.map((c) => (
-                      <div
-                        key={c.supplierId}
-                        className={cx(
-                          'flex items-center justify-between p-3',
-                          c.supplierId === aiRecommendation.recommendedSupplierId && 'bg-brand/10 font-medium'
-                        )}
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold">{c.name.split('—')[0].trim()}</span>
-                          <span className="text-muted-foreground">· Quote: {formatINR(c.quote)}/unit</span>
-                          <span className="text-muted-foreground">· SLA: {c.days} days</span>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <span className="text-[11px] text-muted-foreground font-mono">{c.score} Score</span>
-                          <Badge
-                            variant={c.supplierId === aiRecommendation.recommendedSupplierId ? 'default' : 'secondary'}
-                            className="text-[10px]"
-                          >
-                            {c.verdict}
-                          </Badge>
-                        </div>
+                <div className="divide-y divide-border rounded-lg border border-border bg-card/50 text-xs">
+                  {item.alternatives.map((a) => (
+                    <div key={a.quoteId} className={cx('flex flex-wrap items-center justify-between gap-2 p-3', a.chosen && 'bg-brand/10 font-medium')}>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold">{a.supplierShort}</span>
+                        <span className="text-muted-foreground">· {formatPaise(a.unitPrice)}/unit</span>
+                        <span className="text-muted-foreground">· {a.deliveryDays} days</span>
+                        <span className="text-muted-foreground">· valid till {formatDate(a.validTill)}</span>
                       </div>
-                    ))}
-                  </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {a.eligible && <span className="tabular text-[11px] text-muted-foreground">Expected {formatPaise(a.expectedCost)}</span>}
+                        {a.expired ? (
+                          <Badge variant="destructive" className="text-[10px]">Expired</Badge>
+                        ) : a.chosen ? (
+                          <Badge className="text-[10px]">Chosen</Badge>
+                        ) : (
+                          <Badge variant="secondary" className="text-[10px]">{a.rejectedBecause[0] ?? (a.arrivesInTime ? 'Costs more' : 'Arrives too late')}</Badge>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  {item.alternatives.length === 0 && <p className="p-3 text-muted-foreground">No supplier quotes for this product.</p>}
                 </div>
+              </div>
 
-                <div className="flex justify-end pt-2">
-                  <Button
-                    size="sm"
-                    className="btn-glow border-0 text-white text-xs gap-1.5"
-                    onClick={() => onRequestRfq(aiRecommendation.recommendedSupplierId, aiSku)}
-                  >
-                    <Send className="h-3.5 w-3.5" /> Initialize Recommended Procurement RFQ
+              {pick && (
+                <div className="flex justify-end pt-1">
+                  <Button size="sm" className="btn-glow gap-1.5 border-0 text-xs text-white" onClick={() => onRequestRfq(pick.supplierId, item.sku)}>
+                    <Send className="h-3.5 w-3.5" aria-hidden /> Request a quote from {pick.supplierName.split('—')[0].trim()}
                   </Button>
                 </div>
-              </div>
-            </CardContent>
-          </Card>
+              )}
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg border border-border bg-secondary/30 p-3">
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="tabular mt-0.5 font-semibold text-foreground">{value}</p>
     </div>
   )
 }
 
 export function PurchaseHistory() {
-  const { supplierPurchases } = useApp()
-  if (supplierPurchases.length === 0) return <EmptyHistory />
+  const { data, loading } = usePerformance()
+  if (loading && !data) return <div className="card-surface p-12 text-center text-xs text-muted-foreground">Loading purchase orders…</div>
+  if (!data || data.purchaseOrders.length === 0) return <EmptyHistory />
   return (
-    <div className="space-y-4">
-          <Card className="card-surface overflow-hidden">
-            <div className="border-b border-border px-5 py-3.5">
-              <h4 className="text-sm font-semibold text-foreground">Purchase Order History & Fulfilment SLAs</h4>
-            </div>
-            <Table>
-              <TableHeader>
-                <TableRow className="border-border hover:bg-transparent">
-                  <TableHead className="text-[11px] font-semibold uppercase text-muted-foreground">PO Number</TableHead>
-                  <TableHead className="text-[11px] font-semibold uppercase text-muted-foreground">Date</TableHead>
-                  <TableHead className="text-[11px] font-semibold uppercase text-muted-foreground">Supplier</TableHead>
-                  <TableHead className="text-[11px] font-semibold uppercase text-muted-foreground">Product & Qty</TableHead>
-                  <TableHead className="text-[11px] font-semibold uppercase text-muted-foreground">Quoted Price</TableHead>
-                  <TableHead className="text-[11px] font-semibold uppercase text-muted-foreground">Final Settled</TableHead>
-                  <TableHead className="text-[11px] font-semibold uppercase text-muted-foreground">Total Spent</TableHead>
-                  <TableHead className="text-[11px] font-semibold uppercase text-muted-foreground">Fulfilment Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {supplierPurchases.map((p) => {
-                  const s = SUPPLIERS.find((x) => x.id === p.supplierId)
-                  return (
-                    <TableRow key={p.id} className="border-border hover:bg-secondary/40 text-xs">
-                      <TableCell className="font-mono font-medium">{p.id}</TableCell>
-                      <TableCell className="text-muted-foreground whitespace-nowrap">{formatDate(p.orderDate)}</TableCell>
-                      <TableCell className="font-medium">{s?.name || p.supplierId}</TableCell>
-                      <TableCell>{p.qty} × {p.productName}</TableCell>
-                      <TableCell className="tabular text-muted-foreground">{formatINR(p.quotedPrice)}</TableCell>
-                      <TableCell className="tabular font-bold text-success">{formatINR(p.finalPrice)}</TableCell>
-                      <TableCell className="tabular font-semibold">{formatINR(p.totalAmount)}</TableCell>
-                      <TableCell>
-                        <Badge variant="outline" className="text-[10px] uppercase">
-                          {p.status}
-                        </Badge>
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
-          </Card>
-    </div>
+    <Card className="card-surface overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3.5">
+        <h4 className="text-sm font-semibold text-foreground">Purchase orders (from your escrow ledger)</h4>
+        <span className="text-xs text-muted-foreground">
+          {data.totals.orders} orders · {formatPaise(data.totals.spend)} spent · {formatPaise(data.totals.savings)} saved in negotiation
+        </span>
+      </div>
+      <Table>
+        <TableHeader>
+          <TableRow className="border-border hover:bg-transparent">
+            {['Escrow', 'Date', 'Supplier', 'Product & qty', 'First quote', 'Agreed', 'Total', 'Delivery', 'Status'].map((h) => (
+              <TableHead key={h} className="text-[11px] font-semibold uppercase text-muted-foreground">{h}</TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {data.purchaseOrders.map((p) => (
+            <TableRow key={p.id} className="border-border text-xs hover:bg-secondary/40">
+              <TableCell className="font-mono font-medium">{p.id}</TableCell>
+              <TableCell className="whitespace-nowrap text-muted-foreground">{formatDate(p.orderDate)}</TableCell>
+              <TableCell className="font-medium">{p.supplierName}</TableCell>
+              <TableCell>{formatNum(p.quantity)} × {p.productName}</TableCell>
+              <TableCell className="tabular text-muted-foreground">{formatPaise(p.quotedPrice)}</TableCell>
+              <TableCell className="tabular font-bold text-success">{formatPaise(p.finalPrice)}</TableCell>
+              <TableCell className="tabular font-semibold">{formatPaise(p.total)}</TableCell>
+              <TableCell className="whitespace-nowrap text-muted-foreground">
+                {p.actualDays !== null ? `${p.actualDays} of ${p.promisedDays ?? '—'} days${p.onTime === false ? ' (late)' : ''}` : p.promisedDays ? `${p.promisedDays} days promised` : '—'}
+              </TableCell>
+              <TableCell><Badge variant="outline" className="text-[10px] uppercase">{p.statusLabel}</Badge></TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Card>
   )
 }
 
 function EmptyHistory() {
-  return <div className="card-surface p-12 text-center text-xs text-muted-foreground">No supplier history yet. Load the demo business to see relationship scores and past purchase orders.</div>
+  return <div className="card-surface p-12 text-center text-xs text-muted-foreground">No purchase orders yet. Agree a deal with a supplier and fund its escrow, and its history and score show up here.</div>
 }

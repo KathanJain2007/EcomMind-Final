@@ -8,18 +8,22 @@ import { AuthCtaContext, type AuthIntent, type DemoRouteState } from './authCta'
 import Hero from './Hero'
 import HeroAmbient from './HeroAmbient'
 import LandingHeader from './LandingHeader'
+import { metaFor } from '@/lib/routeMeta'
+import { useDocumentMeta } from '@/lib/useDocumentMeta'
 import './landing.css'
 
 const Sections = lazy(() => import('./Sections'))
 
 /**
- * The public page. Stays mounted across /welcome, /login and /register: the two auth routes
+ * The public page. Stays mounted across /, /login and /register: the two auth routes
  * render the existing Login and Register pages through the outlet, inside the dialog.
  */
 export default function Landing() {
   const outlet = useOutlet()
   const { pathname } = useLocation()
   const navigate = useNavigate()
+  const meta = metaFor(pathname) ?? metaFor('/')!
+  useDocumentMeta({ title: meta.title, description: meta.description, path: meta.indexed ? meta.path : undefined, noindex: !meta.indexed })
   const signInButton = useRef<HTMLButtonElement>(null)
   const invoker = useRef<HTMLElement | null>(null)
   const { scrollY, scrollYProgress } = useScroll()
@@ -33,10 +37,19 @@ export default function Landing() {
     else navigate('/login')
   }, [navigate])
 
-  const closeAuth = useCallback(() => navigate('/welcome', { replace: true }), [navigate])
+  const closeAuth = useCallback(() => navigate('/', { replace: true }), [navigate])
 
   // The dashboard scrolls the same window, so it mustn't open partway down.
   useEffect(() => () => window.scrollTo(0, 0), [])
+
+  // Fetch the sign-in and sign-up forms once the page is idle, so the dialog opens without a wait.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void import('@/pages/auth/Login')
+      void import('@/pages/auth/Register')
+    }, 3000)
+    return () => window.clearTimeout(timer)
+  }, [])
 
   return (
     <AuthCtaContext.Provider value={openAuth}>
@@ -57,7 +70,7 @@ export default function Landing() {
         </main>
       </div>
 
-      <AuthDialog onClose={closeAuth} invoker={invoker} fallback={signInButton}>{pathname === '/welcome' ? null : outlet}</AuthDialog>
+      <AuthDialog onClose={closeAuth} invoker={invoker} fallback={signInButton}>{pathname === '/' ? null : outlet}</AuthDialog>
       <Toaster position="bottom-right" toastOptions={{ style: { background: 'hsl(var(--popover))', border: '1px solid hsl(var(--border))', color: 'hsl(var(--popover-foreground))' } }} />
     </AuthCtaContext.Provider>
   )

@@ -5,11 +5,9 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '@/store/AppContext'
-import {
-  SUPPLIERS,
-  salesInRange, stockCoverage, stockStatus,
-} from '@/data/demo'
-import { cx, formatINR, formatNum, formatDate, formatDateTime } from '@/lib/format'
+import type { ApiSupplierPerformance, MetricWindow } from '@/lib/api'
+import { useApiQuery } from '@/store/DataStore'
+import { cx, formatINR, formatNum, formatDate, formatDateTime, formatPaise } from '@/lib/format'
 import { downloadCSV, downloadXLSX, exportToPDF, type PDFSummaryCard } from '@/lib/export'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -80,10 +78,38 @@ const RANGES = [
   { label: 'Last 90 Days', days: 90 },
 ]
 
+interface SalesReport {
+  window: MetricWindow
+  totals: { revenue: number; orders: number; units: number; avgOrderValue: number }
+  rows: { date: string; sku: string; name: string; category: string; units: number; orders: number; revenue: number; channelSplit: string }[]
+}
+interface FinancialReport {
+  window: MetricWindow
+  lines: Record<'revenue' | 'gst' | 'commission' | 'shipping' | 'packaging' | 'returns' | 'cogs' | 'grossProfit' | 'netContribution', number>
+  netMarginPct: number | null
+  method: string
+}
+interface InventoryReport {
+  rows: { sku: string; name: string; category: string; stock: number; inbound: number; unitCost: number; price: number; valuation: number
+    coverDays: number | null; status: string; reorderPoint: number; recommendation: string }[]
+}
+interface ReportData {
+  headers: string[]
+  rows: Array<Array<string | number>>
+  summaryCards: PDFSummaryCard[]
+  note?: string
+  totalRevenue?: number
+  totalOrders?: number
+  totalUnits?: number
+  stockValuation?: number
+  profitEstimate?: number
+}
+const EMPTY: ReportData = { headers: [], rows: [], summaryCards: [] }
+
 export function ReportsManager() {
   const {
     auth, activity, catalog,
-    priceHistory, supplierPurchases,
+    priceHistory,
     reportHistory, saveGeneratedReport,
   } = useApp()
 
@@ -91,217 +117,130 @@ export function ReportsManager() {
   const [days, setDays] = useState(30)
   const [productFilter, setProductFilter] = useState('All')
   const [supplierFilter, setSupplierFilter] = useState('All')
-  const [marketplaceFilter, setMarketplaceFilter] = useState('All')
   const [search, setSearch] = useState('')
 
   const allProducts = catalog
+  const productParam = productFilter !== 'All' ? `&sku=${encodeURIComponent(productFilter)}` : ''
+  // Every report reads stored records through the same server metrics as Overview and Sales Analytics.
+  const salesQ = useApiQuery<SalesReport>(category === 'sales' ? `/api/reports/sales?days=${days}${productParam}` : null, ['analytics', 'products', 'orders'])
+  const finQ = useApiQuery<FinancialReport>(category === 'financial' ? `/api/reports/financial?days=${days}` : null, ['analytics', 'products', 'orders'])
+  const invQ = useApiQuery<InventoryReport>(category === 'inventory' ? '/api/reports/inventory' : null, ['products', 'escrow', 'suppliers'])
+  const supQ = useApiQuery<ApiSupplierPerformance>('/api/suppliers/performance', ['escrow', 'negotiations', 'suppliers'])
+  const loading = (category === 'sales' && salesQ.loading && !salesQ.data) || (category === 'financial' && finQ.loading && !finQ.data)
+    || (category === 'inventory' && invQ.loading && !invQ.data) || (category === 'supplier' && supQ.loading && !supQ.data)
 
-  // Build report dataset dynamically from actual state
-  const reportData = useMemo(() => {
+  const reportData = useMemo<ReportData>(() => {
     switch (category) {
       case 'sales': {
-        const sales = salesInRange(days)
-        const filtered = sales.filter((s) => {
-          if (productFilter !== 'All' && s.sku !== productFilter) return false
-          return true
-        })
-
-        const totalRevenue = filtered.reduce((acc, s) => acc + s.revenue, 0)
-        const totalUnits = filtered.reduce((acc, s) => acc + s.units, 0)
-        const totalOrders = Math.round(totalUnits * 0.92)
-
-        const headers = ['Date', 'SKU', 'Product Name', 'Category', 'Units Sold', 'Unit Price', 'Total Revenue (INR)', 'Channel Split']
-        const rows = filtered.map((s) => {
-          const p = allProducts.find((x) => x.sku === s.sku)
-          const pName = p ? p.name : s.sku
-          const cat = p ? p.category : 'General'
-          const price = p ? p.price : Math.round(s.revenue / (s.units || 1))
-          const ch = s.units % 2 === 0 ? 'Amazon (55%) · Flipkart (45%)' : 'Amazon (70%) · Meesho (30%)'
-          return [s.date, s.sku, pName, cat, s.units, formatINR(price), formatINR(s.revenue), ch]
-        })
-
+        const r = salesQ.data
+        if (!r) return EMPTY
+        const t = r.totals
+        const headers = ['Date', 'SKU', 'Product Name', 'Category', 'Orders', 'Units Sold', 'Avg Price', 'Total Revenue (INR)', 'Channel Split']
+        const rows = r.rows.map((x) => [x.date, x.sku, x.name, x.category, x.orders, x.units,
+          formatPaise(x.units ? Math.round(x.revenue / x.units) : 0), formatPaise(x.revenue), x.channelSplit])
         const summaryCards: PDFSummaryCard[] = [
-          { label: 'Total Revenue', value: formatINR(totalRevenue) },
-          { label: 'Total Orders', value: formatNum(totalOrders) },
-          { label: 'Units Sold', value: formatNum(totalUnits) },
-          { label: 'Avg Order Value', value: formatINR(totalOrders > 0 ? Math.round(totalRevenue / totalOrders) : 0) },
+          { label: 'Total Revenue', value: formatPaise(t.revenue) },
+          { label: 'Total Orders', value: formatNum(t.orders) },
+          { label: 'Units Sold', value: formatNum(t.units) },
+          { label: 'Avg Order Value', value: formatPaise(t.avgOrderValue) },
         ]
-
-        return { headers, rows, summaryCards, rawCount: rows.length, totalRevenue, totalOrders, totalUnits }
+        return { headers, rows, summaryCards, note: r.window.label, totalRevenue: t.revenue / 100, totalOrders: t.orders, totalUnits: t.units }
       }
 
       case 'inventory': {
-        const filtered = allProducts.filter((p) => {
-          if (productFilter !== 'All' && p.sku !== productFilter) return false
-          return true
-        })
-
-        const totalValuation = filtered.reduce((acc, p) => acc + p.stock * p.cost, 0)
-        const totalUnits = filtered.reduce((acc, p) => acc + p.stock, 0)
-        const lowStockCount = filtered.filter((p) => stockCoverage(p) <= 10).length
-
-        const headers = ['SKU', 'Product Name', 'Category', 'Stock Units', 'Unit Cost', 'Selling Price', 'Total Valuation (Cost)', 'Coverage (Days)', 'Status', 'Restock Recommendation']
-        const rows = filtered.map((p) => {
-          const cov = stockCoverage(p)
-          const st = stockStatus(p)
-          const rec = cov <= 5 ? 'URGENT: Reorder 300 units' : cov <= 12 ? 'Prepare RFQ: Reorder 150 units' : 'Stock level healthy'
-          return [p.sku, p.name, p.category, p.stock, formatINR(p.cost), formatINR(p.price), formatINR(p.stock * p.cost), `${cov} days`, st, rec]
-        })
-
+        const r = invQ.data
+        if (!r) return EMPTY
+        const items = r.rows.filter((p) => productFilter === 'All' || p.sku === productFilter)
+        const valuation = items.reduce((a, p) => a + p.valuation, 0)
+        const headers = ['SKU', 'Product Name', 'Category', 'Stock Units', 'Inbound', 'Unit Cost', 'Selling Price', 'Total Valuation (Cost)', 'Cover (Days)', 'Reorder Point', 'Status', 'Recommendation']
+        const rows = items.map((p) => [p.sku, p.name, p.category, p.stock, p.inbound, formatPaise(p.unitCost), formatPaise(p.price),
+          formatPaise(p.valuation), p.coverDays === null ? '—' : `${p.coverDays} days`, p.reorderPoint, p.status, p.recommendation])
         const summaryCards: PDFSummaryCard[] = [
-          { label: 'Total Stock Valuation', value: formatINR(totalValuation) },
-          { label: 'Total Units in Stock', value: formatNum(totalUnits) },
-          { label: 'Active SKUs', value: String(filtered.length) },
-          { label: 'Low Stock Alerts', value: String(lowStockCount) },
+          { label: 'Total Stock Valuation', value: formatPaise(valuation) },
+          { label: 'Total Units in Stock', value: formatNum(items.reduce((a, p) => a + p.stock, 0)) },
+          { label: 'Active SKUs', value: String(items.length) },
+          { label: 'At Reorder Point', value: String(items.filter((p) => p.recommendation.startsWith('Order')).length) },
         ]
-
-        return { headers, rows, summaryCards, rawCount: rows.length, stockValuation: totalValuation, totalUnits }
+        return { headers, rows, summaryCards, note: 'Stock as of now. Cover and reorder points come from the replenishment engine.', stockValuation: valuation / 100 }
       }
 
       case 'activity': {
-        const filtered = activity.filter((a) => {
-          if (productFilter !== 'All' && a.product && !a.product.includes(productFilter)) return false
-          return true
-        })
-
+        const filtered = activity.filter((a) => productFilter === 'All' || !a.product || a.product.includes(productFilter))
         const totalSpend = filtered.reduce((acc, a) => acc + (a.amount || 0), 0)
         const successCount = filtered.filter((a) => a.status === 'success').length
-
+        const agents = new Set(filtered.map((a) => a.agent)).size
         const headers = ['Event ID', 'Timestamp', 'Agent Responsible', 'Action Description', 'Product / Context', 'Amount (INR)', 'Execution Status', 'Details']
-        const rows = filtered.map((a) => [
-          a.id,
-          formatDateTime(a.time),
-          a.agent,
-          a.action,
-          a.product || '—',
-          typeof a.amount === 'number' ? formatINR(a.amount) : '—',
-          a.status.toUpperCase(),
-          a.detail || '—',
-        ])
-
+        const rows = filtered.map((a) => [a.id, formatDateTime(a.time), a.agent, a.action, a.product || '—',
+          typeof a.amount === 'number' ? formatINR(a.amount) : '—', a.status.toUpperCase(), a.detail || '—'])
         const summaryCards: PDFSummaryCard[] = [
           { label: 'Recorded Operations', value: String(filtered.length) },
           { label: 'Successful Executions', value: `${successCount} (${Math.round((successCount / (filtered.length || 1)) * 100)}%)` },
           { label: 'Financial Impact / Spend', value: formatINR(totalSpend) },
-          { label: 'Active Service Agents', value: '5 Agents' },
+          { label: 'Agents in This Log', value: String(agents) },
         ]
-
-        return { headers, rows, summaryCards, rawCount: rows.length }
+        return { headers, rows, summaryCards, note: 'The latest 200 events in your activity log.' }
       }
 
       case 'financial': {
-        const sales = salesInRange(days)
-        const grossRevenue = sales.reduce((acc, s) => acc + s.revenue, 0)
-        const totalUnits = sales.reduce((acc, s) => acc + s.units, 0)
-
-        // Comprehensive cost modeling
-        const cogs = sales.reduce((acc, s) => {
-          const p = allProducts.find((x) => x.sku === s.sku)
-          return acc + (p ? p.cost * s.units : s.units * 300)
-        }, 0)
-
-        const marketplaceCommissions = Math.round(grossRevenue * 0.118)
-        const shippingExpenses = totalUnits * 42
-        const packagingCosts = totalUnits * 14
-        const promoDiscounts = Math.round(grossRevenue * 0.045)
-        const grossProfit = grossRevenue - cogs
-        const netProfit = grossProfit - marketplaceCommissions - shippingExpenses - packagingCosts - promoDiscounts
-        const marginPct = Math.round((netProfit / (grossRevenue || 1)) * 1000) / 10
-
+        const r = finQ.data
+        if (!r) return EMPTY
+        const l = r.lines
+        const pct = (v: number) => (l.revenue ? `${((v / l.revenue) * 100).toFixed(1)}%` : '—')
         const headers = ['P&L Line Item', 'Category / Driver', 'Amount (INR)', '% of Revenue', 'Notes']
         const rows: Array<Array<string | number>> = [
-          ['Gross Sales Revenue', 'Operating Inflow', formatINR(grossRevenue), '100.0%', 'Across all marketplace channels'],
-          ['Cost of Goods Sold (COGS)', 'Procurement Expense', `-${formatINR(cogs)}`, `${((cogs / grossRevenue) * 100).toFixed(1)}%`, 'Direct supplier unit manufacturing cost'],
-          ['Gross Profit', 'Operating Margin', formatINR(grossProfit), `${((grossProfit / grossRevenue) * 100).toFixed(1)}%`, 'Revenue minus direct COGS'],
-          ['Marketplace Commissions', 'Channel Fees', `-${formatINR(marketplaceCommissions)}`, '11.8%', 'Blended Amazon (14.5%), Flipkart (12%), Meesho (1.5%)'],
-          ['Shipping & Logistics', 'Fulfillment', `-${formatINR(shippingExpenses)}`, `${((shippingExpenses / grossRevenue) * 100).toFixed(1)}%`, 'Surface Express & standard delivery'],
-          ['Packaging & Materials', 'Fulfillment', `-${formatINR(packagingCosts)}`, `${((packagingCosts / grossRevenue) * 100).toFixed(1)}%`, 'Corrugated boxes, bubble wrap & thermal labels'],
-          ['Promotional Discounts', 'Marketing', `-${formatINR(promoDiscounts)}`, '4.5%', 'Festive coupon vouchers & bundle discounts'],
-          ['Net Profit (Operating)', 'Bottom Line', formatINR(netProfit), `${marginPct}%`, 'Operating contribution margin before taxes'],
+          ['Gross Sales Revenue', 'Operating Inflow', formatPaise(l.revenue), '100.0%', 'From your sales records, GST included'],
+          ['GST collected', 'Tax', `-${formatPaise(l.gst)}`, pct(l.gst), '18% taken out of the selling price'],
+          ['Cost of Goods Sold (COGS)', 'Procurement Expense', `-${formatPaise(l.cogs)}`, pct(l.cogs), 'Units sold × current unit cost'],
+          ['Gross Profit', 'Operating Margin', formatPaise(l.grossProfit), pct(l.grossProfit), 'Revenue minus COGS'],
+          ['Marketplace Commissions & Fees', 'Channel Fees', `-${formatPaise(l.commission)}`, pct(l.commission), 'Each channel\'s commission % and fixed fee per order'],
+          ['Shipping', 'Fulfilment', `-${formatPaise(l.shipping)}`, pct(l.shipping), '₹45 per unit'],
+          ['Packaging', 'Fulfilment', `-${formatPaise(l.packaging)}`, pct(l.packaging), '₹15 per unit'],
+          ['Expected Returns', 'Reverse Logistics', `-${formatPaise(l.returns)}`, pct(l.returns), 'Return rate × (two-way shipping + packaging)'],
+          ['Net Contribution', 'Bottom Line', formatPaise(l.netContribution), `${r.netMarginPct ?? 0}%`, 'Before overheads and income tax'],
         ]
-
         const summaryCards: PDFSummaryCard[] = [
-          { label: 'Gross Revenue', value: formatINR(grossRevenue) },
-          { label: 'Gross Profit', value: formatINR(grossProfit) },
-          { label: 'Net Profit', value: formatINR(netProfit) },
-          { label: 'Net Margin', value: `${marginPct}%` },
+          { label: 'Gross Revenue', value: formatPaise(l.revenue) },
+          { label: 'Gross Profit', value: formatPaise(l.grossProfit) },
+          { label: 'Net Contribution', value: formatPaise(l.netContribution) },
+          { label: 'Net Margin', value: `${r.netMarginPct ?? 0}%` },
         ]
-
-        return { headers, rows, summaryCards, rawCount: rows.length, profitEstimate: netProfit }
+        return { headers, rows, summaryCards, note: `${r.window.label} ${r.method}`, totalRevenue: l.revenue / 100, profitEstimate: l.netContribution / 100 }
       }
 
       case 'supplier': {
-        const filteredPurchases = supplierPurchases.filter((p) => {
-          if (supplierFilter !== 'All' && p.supplierId !== supplierFilter) return false
-          if (productFilter !== 'All' && p.sku !== productFilter) return false
-          return true
-        })
-
-        const totalProcured = filteredPurchases.reduce((acc, p) => acc + p.totalAmount, 0)
-        const totalUnits = filteredPurchases.reduce((acc, p) => acc + p.qty, 0)
-        const totalSavings = filteredPurchases.reduce((acc, p) => acc + (p.quotedPrice - p.finalPrice) * p.qty, 0)
-
-        const headers = ['Order PO', 'Date', 'Supplier Name', 'SKU', 'Product', 'Units', 'Quoted (INR)', 'Final (INR)', 'Total Spent', 'Status', 'Savings']
-        const rows = filteredPurchases.map((p) => {
-          const s = SUPPLIERS.find((x) => x.id === p.supplierId)
-          const sName = s ? s.name : p.supplierId
-          const sav = (p.quotedPrice - p.finalPrice) * p.qty
-          return [
-            p.id,
-            formatDate(p.orderDate),
-            sName,
-            p.sku,
-            p.productName,
-            p.qty,
-            formatINR(p.quotedPrice),
-            formatINR(p.finalPrice),
-            formatINR(p.totalAmount),
-            p.status,
-            sav > 0 ? `+${formatINR(sav)}` : '—',
-          ]
-        })
-
+        const r = supQ.data
+        if (!r) return EMPTY
+        const pos = r.purchaseOrders.filter((p) => (supplierFilter === 'All' || p.supplierId === supplierFilter) && (productFilter === 'All' || p.sku === productFilter))
+        const spent = pos.filter((p) => !['cancelled', 'refunded'].includes(p.status))
+        const headers = ['Escrow', 'Date', 'Supplier Name', 'SKU', 'Product', 'Units', 'First Quote (INR)', 'Agreed (INR)', 'Total', 'Status', 'Savings']
+        const rows = pos.map((p) => [p.id, formatDate(p.orderDate), p.supplierName, p.sku, p.productName, p.quantity,
+          formatPaise(p.quotedPrice), formatPaise(p.finalPrice), formatPaise(p.total), p.statusLabel, p.savings > 0 ? `+${formatPaise(p.savings)}` : '—'])
         const summaryCards: PDFSummaryCard[] = [
-          { label: 'Total Purchases', value: formatINR(totalProcured) },
-          { label: 'Units Procured', value: formatNum(totalUnits) },
-          { label: 'Negotiated Savings', value: formatINR(totalSavings) },
-          { label: 'Active Suppliers', value: `${SUPPLIERS.length} Partners` },
+          { label: 'Total Purchases', value: formatPaise(spent.reduce((a, p) => a + p.total, 0)) },
+          { label: 'Units Procured', value: formatNum(spent.reduce((a, p) => a + p.quantity, 0)) },
+          { label: 'Negotiated Savings', value: formatPaise(pos.reduce((a, p) => a + p.savings, 0)) },
+          { label: 'Suppliers Used', value: String(new Set(pos.map((p) => p.supplierId)).size) },
         ]
-
-        return { headers, rows, summaryCards, rawCount: rows.length }
+        return { headers, rows, summaryCards, note: 'Purchase orders from your escrow ledger.' }
       }
 
       case 'pricing': {
-        const filtered = priceHistory.filter((p) => {
-          if (productFilter !== 'All' && p.sku !== productFilter) return false
-          return true
-        })
-
+        const filtered = priceHistory.filter((p) => productFilter === 'All' || p.sku === productFilter)
+        const avg = filtered.length ? filtered.reduce((a, p) => a + Math.abs(p.pctChange), 0) / filtered.length : 0
+        const within = filtered.filter((p) => p.safeguardsChecked.minMarginMet && p.safeguardsChecked.maxChangeMet && p.safeguardsChecked.maxDiscountMet).length
         const headers = ['Change ID', 'Timestamp', 'SKU', 'Product Name', 'Previous Price', 'New Price', 'Change %', 'Responsible Agent', 'Reason', 'Impact Expectation']
-        const rows = filtered.map((p) => [
-          p.id,
-          formatDate(p.timestamp),
-          p.sku,
-          p.productName,
-          formatINR(p.oldPrice),
-          formatINR(p.newPrice),
-          `${p.pctChange >= 0 ? '+' : ''}${p.pctChange}%`,
-          p.agentResponsible,
-          p.reason,
-          p.expectedProfitImpact,
-        ])
-
+        const rows = filtered.map((p) => [p.id, formatDate(p.timestamp), p.sku, p.productName, formatINR(p.oldPrice), formatINR(p.newPrice),
+          `${p.pctChange >= 0 ? '+' : ''}${p.pctChange}%`, p.agentResponsible, p.reason, p.expectedProfitImpact])
         const summaryCards: PDFSummaryCard[] = [
           { label: 'Repricing Events', value: String(filtered.length) },
-          { label: 'Safeguard Compliance', value: '100% Verified' },
-          { label: 'Avg Price Adjustment', value: '±5.8%' },
-          { label: 'AI Optimization Status', value: 'Active' },
+          { label: 'Within All Guardrails', value: filtered.length ? `${within} of ${filtered.length}` : '—' },
+          { label: 'Avg Price Adjustment', value: filtered.length ? `±${avg.toFixed(1)}%` : '—' },
+          { label: 'Approved Outside Mandate', value: String(filtered.length - within) },
         ]
-
-        return { headers, rows, summaryCards, rawCount: rows.length }
+        return { headers, rows, summaryCards, note: 'Every applied price change, from your price history.' }
       }
     }
-  }, [category, days, productFilter, supplierFilter, activity, allProducts, priceHistory, supplierPurchases])
+  }, [category, productFilter, supplierFilter, activity, priceHistory, salesQ.data, finQ.data, invQ.data, supQ.data])
 
   // Filtered rows by search text
   const displayedRows = useMemo(() => {
@@ -324,7 +263,7 @@ export function ReportsManager() {
       format: 'csv',
       dateRangeDays: days,
       rowCount: reportData.rows.length,
-      filters: { product: productFilter, supplier: supplierFilter, marketplace: marketplaceFilter },
+      filters: { product: productFilter, supplier: supplierFilter },
       summaryMetrics: {
         totalRevenue: 'totalRevenue' in reportData ? Number(reportData.totalRevenue) : undefined,
         totalOrders: 'totalOrders' in reportData ? Number(reportData.totalOrders) : undefined,
@@ -350,7 +289,7 @@ export function ReportsManager() {
       format: 'xlsx',
       dateRangeDays: days,
       rowCount: reportData.rows.length,
-      filters: { product: productFilter, supplier: supplierFilter, marketplace: marketplaceFilter },
+      filters: { product: productFilter, supplier: supplierFilter },
       summaryMetrics: {
         totalRevenue: 'totalRevenue' in reportData ? Number(reportData.totalRevenue) : undefined,
         totalOrders: 'totalOrders' in reportData ? Number(reportData.totalOrders) : undefined,
@@ -382,7 +321,7 @@ export function ReportsManager() {
       format: 'pdf',
       dateRangeDays: days,
       rowCount: reportData.rows.length,
-      filters: { product: productFilter, supplier: supplierFilter, marketplace: marketplaceFilter },
+      filters: { product: productFilter, supplier: supplierFilter },
       summaryMetrics: {
         totalRevenue: 'totalRevenue' in reportData ? Number(reportData.totalRevenue) : undefined,
         totalOrders: 'totalOrders' in reportData ? Number(reportData.totalOrders) : undefined,
@@ -507,28 +446,11 @@ export function ReportsManager() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="All">All suppliers</SelectItem>
-                  {SUPPLIERS.map((s) => (
-                    <SelectItem key={s.id} value={s.id}>
+                  {(supQ.data?.suppliers ?? []).map((s) => (
+                    <SelectItem key={s.supplierId} value={s.supplierId}>
                       {s.name}
                     </SelectItem>
                   ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Marketplace filter */}
-            <div className="space-y-1">
-              <Label className="text-[11px] text-muted-foreground">Marketplace Filter</Label>
-              <Select value={marketplaceFilter} onValueChange={setMarketplaceFilter}>
-                <SelectTrigger className="h-9 text-xs">
-                  <SelectValue placeholder="All channels" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="All">All channels</SelectItem>
-                  <SelectItem value="amazon">Amazon India</SelectItem>
-                  <SelectItem value="flipkart">Flipkart</SelectItem>
-                  <SelectItem value="meesho">Meesho</SelectItem>
-                  <SelectItem value="shopify">Shopify</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -573,8 +495,9 @@ export function ReportsManager() {
               Showing {displayedRows.length} of {reportData.rows.length} rows
             </span>
           </div>
-          <span className="text-[11px] text-muted-foreground">Source: Real-time PostgreSQL / Indexed DB</span>
+          <span className="text-[11px] text-muted-foreground">Source: your stored records</span>
         </div>
+        {reportData.note && <p className="border-b border-border px-5 py-2 text-[11px] text-muted-foreground">{reportData.note}</p>}
 
         <div className="max-h-[460px] overflow-auto">
           <Table>
@@ -611,8 +534,8 @@ export function ReportsManager() {
 
               {displayedRows.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={reportData.headers.length} className="py-12 text-center text-xs text-muted-foreground">
-                    No records match the current filters. Try selecting 'All' or clearing search terms.
+                  <TableCell colSpan={Math.max(1, reportData.headers.length)} className="py-12 text-center text-xs text-muted-foreground">
+                    {loading ? 'Building the report…' : 'No records match the current filters. Try selecting \'All\' or clearing search terms.'}
                   </TableCell>
                 </TableRow>
               )}

@@ -17,7 +17,7 @@ window (settings.login_window_minutes):
 
 The records live in the database because serverless functions keep nothing in
 memory between requests. Unknown and real addresses are counted the same way,
-so the lockout doesn't reveal which Gmail addresses have accounts.
+so the lockout doesn't reveal which email addresses have accounts.
 """
 from __future__ import annotations
 

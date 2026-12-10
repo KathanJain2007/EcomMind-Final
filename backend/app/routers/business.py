@@ -34,7 +34,8 @@ class OnboardingIn(BaseModel):
     channel: str = Field(min_length=1, max_length=40)
     businessType: str | None = Field(default=None, max_length=60)
     location: LocationIn
-    gstin: str = Field(max_length=40)
+    # Optional: a seller can add it later in Settings. Blank leaves any GSTIN from sign-up as it is.
+    gstin: str | None = Field(default=None, max_length=40)
 
 
 class ProfilePatch(BaseModel):
@@ -115,7 +116,8 @@ def onboarding(body: OnboardingIn, user: User = Depends(current_user), db: Sessi
         biz = Business(owner_id=user.id, name=body.business.strip())
         db.add(biz)
         db.flush()
-    _apply_gstin(db, biz, body.gstin)
+    if body.gstin and body.gstin.strip():
+        _apply_gstin(db, biz, body.gstin)
     _apply_location(biz, body.location)
     biz.name = body.business.strip()
     biz.category, biz.channel = body.category, body.channel

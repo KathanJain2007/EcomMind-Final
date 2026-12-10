@@ -19,6 +19,10 @@ const PIE_COLORS = ['var(--chart-purple)', 'var(--chart-teal)', 'var(--chart-ora
 
 interface ProductSales { sku: string; name: string; category: string; icon: string; units: number; orders: number; revenue: number; profit: number; marginPct: number | null }
 
+const CHANNEL_LABELS: Record<string, string> = {
+  amazon: 'Amazon India', flipkart: 'Flipkart', meesho: 'Meesho', shopify: 'Shopify', instagram: 'Instagram Shop', unassigned: 'Unassigned',
+}
+
 export default function Analytics() {
   const { demoLoaded, loadDemoBusiness } = useApp()
   const [range, setRange] = useState<7 | 30 | 90>(30)
@@ -28,6 +32,7 @@ export default function Analytics() {
   const products = useApiQuery<{ products: ApiProduct[] }>('/api/products', ['products'])
   const summary = useApiQuery<Summary>(`/api/analytics/summary?days=${range}${cat}`, ['analytics', 'products'])
   const daily = useApiQuery<{ series: DailyPoint[] }>(`/api/analytics/daily?days=${range}${cat}`, ['analytics', 'products'])
+  const channelsQ = useApiQuery<{ channels: { channel: string; revenue: number; orders: number; units: number }[] }>(`/api/analytics/channels?days=${range}${cat}`, ['analytics', 'products', 'orders'])
   const byProduct = useApiQuery<{ products: ProductSales[]; categories: { name: string; revenue: number }[] }>(`/api/analytics/products?days=${range}${cat}`, ['analytics', 'products'])
 
   const categories = ['All', ...new Set((products.data?.products ?? []).map((p) => p.category))]
@@ -79,6 +84,26 @@ export default function Analytics() {
         <MetricCard loading={summary.loading} label="Est. Gross Profit" value={<CountUp value={(s?.profit ?? 0) / 100} format="inr" />} delta={prof?.text} up={prof?.up} icon={<Wallet className="h-4 w-4" aria-hidden />} />
         <MetricCard loading={summary.loading} label="Gross Margin" value={<CountUp value={s?.grossMarginPct ?? 0} format="percent" decimals={1} />} icon={<Percent className="h-4 w-4" aria-hidden />} />
       </div>
+
+      {s?.window && <p className="-mt-2 mb-4 text-[11px] text-muted-foreground">{s.window.label}</p>}
+
+      <ChartCard title="Sales by channel" subtitle="Revenue and orders per marketplace in the same period" className="mb-4">
+        {channelsQ.error ? <PanelError message={channelsQ.error.message} onRetry={channelsQ.reload} /> : (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+            {(channelsQ.data?.channels ?? []).filter((c) => c.channel !== 'unassigned' || c.orders > 0).map((c) => {
+              const share = s?.revenue ? (c.revenue / s.revenue) * 100 : 0
+              return (
+                <div key={c.channel} className="rounded-lg border border-border bg-secondary/30 p-3">
+                  <p className="text-[11px] font-medium text-muted-foreground">{CHANNEL_LABELS[c.channel] ?? c.channel}</p>
+                  <p className="tabular mt-0.5 text-sm font-bold text-foreground">{formatPaise(c.revenue)}</p>
+                  <p className="tabular text-[11px] text-muted-foreground">{formatNum(c.orders)} orders · {share.toFixed(1)}%</p>
+                  <div className="mt-2 h-1 overflow-hidden rounded-full bg-secondary"><div className="h-full rounded-full bg-brand" style={{ width: `${share}%` }} /></div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </ChartCard>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <ChartCard title="Revenue over time" subtitle={`Last ${range} days${category !== 'All' ? ` · ${category}` : ''}`}>

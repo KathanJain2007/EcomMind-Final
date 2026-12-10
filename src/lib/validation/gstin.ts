@@ -28,6 +28,14 @@ export interface SampleGstin {
   state: string
 }
 
+/**
+ * Well-formed GSTINs for trying the forms. Shown only in development builds and the demo
+ * workspace: a real seller should enter their own number, or add it later.
+ */
+export function showSampleGstins(isDemo: boolean): boolean {
+  return import.meta.env.DEV || isDemo
+}
+
 export const SAMPLE_GSTINS: SampleGstin[] = [
   { gstin: '27AAPFU0939F1ZV', label: 'MH', state: 'Maharashtra' },
   { gstin: '29AAGCB7383J1Z4', label: 'KA', state: 'Karnataka' },

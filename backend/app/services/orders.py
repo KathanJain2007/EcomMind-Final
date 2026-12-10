@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from ..errors import ApiError
 from ..integrations import marketplaces as mk
-from ..models import MarketplaceListing, MarketplaceOrder, Product, ReturnStat, SalesDaily, StockMovement
+from ..models import MarketplaceListing, MarketplaceOrder, Product, ReturnStat, SalesChannelDaily, SalesDaily, StockMovement
 from ..security import new_id
 from .ledger import IST, log_activity
 
@@ -55,14 +55,22 @@ def adjust_stock(db: Session, p: Product, delta: int, kind: str, reason: str, *,
     record_movement(db, p, delta, kind, reason, channel=channel, ref=ref)
 
 
-def _sales(db: Session, business_id: int, day: date, sku: str, units: int, orders: int, revenue: int) -> None:
-    row = db.scalar(select(SalesDaily).where(SalesDaily.business_id == business_id, SalesDaily.day == day, SalesDaily.sku == sku))
-    if row:
-        row.units = max(0, row.units + units)
-        row.orders = max(0, row.orders + orders)
-        row.revenue = max(0, row.revenue + revenue)
-    elif units > 0:
-        db.add(SalesDaily(business_id=business_id, day=day, sku=sku, units=units, orders=orders, revenue=revenue))
+def _sales(db: Session, business_id: int, day: date, sku: str, units: int, orders: int, revenue: int,
+           channel: Optional[str] = None) -> None:
+    """Add (or, with negative numbers, take back) a recorded order in the daily sales, total and per channel."""
+    rows = [(SalesDaily, db.scalar(select(SalesDaily).where(SalesDaily.business_id == business_id, SalesDaily.day == day,
+                                                          SalesDaily.sku == sku)), {})]
+    if channel:
+        rows.append((SalesChannelDaily, db.scalar(select(SalesChannelDaily).where(
+            SalesChannelDaily.business_id == business_id, SalesChannelDaily.day == day, SalesChannelDaily.sku == sku,
+            SalesChannelDaily.channel == channel)), {"channel": channel}))
+    for model, row, extra in rows:
+        if row:
+            row.units = max(0, row.units + units)
+            row.orders = max(0, row.orders + orders)
+            row.revenue = max(0, row.revenue + revenue)
+        elif units > 0:
+            db.add(model(business_id=business_id, day=day, sku=sku, units=units, orders=orders, revenue=revenue, **extra))
 
 
 def _return_stat(db: Session, business_id: int, pincode: str, city: Optional[str], sku: str, orders: int, returns: int) -> None:
@@ -176,7 +184,7 @@ def place_order(db: Session, business_id: int, *, channel: str, sku: str, quanti
                          customer_state=customer_state, customer_pincode=customer_pincode,
                          external_order_id=external_order_id, idempotency_key=idempotency_key)
     db.add(o)
-    _sales(db, business_id, today, p.sku, quantity, 1, gross)
+    _sales(db, business_id, today, p.sku, quantity, 1, gross, channel=channel)
     if customer_pincode:
         _return_stat(db, business_id, customer_pincode, customer_city, p.sku, 1, 0)
     log_activity(db, business_id, agent=f"{ch.name} order", action=f"Order {order_id}: {quantity} × {p.name}",
@@ -212,7 +220,7 @@ def transition(db: Session, o: MarketplaceOrder, action: str) -> None:
     if action == "cancel":
         if p:
             adjust_stock(db, p, o.quantity, "cancellation", f"Order {o.id} cancelled", channel=o.channel, ref=o.id)
-        _sales(db, o.business_id, o.sale_day, o.sku, -o.quantity, -1, -o.gross_amount)
+        _sales(db, o.business_id, o.sale_day, o.sku, -o.quantity, -1, -o.gross_amount, channel=o.channel)
         if o.customer_pincode:
             _return_stat(db, o.business_id, o.customer_pincode, o.customer_city, o.sku, -1, 0)
     elif action == "return":

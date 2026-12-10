@@ -68,8 +68,8 @@ def test_agent_change_respects_pricing_mode_and_autonomy(seller):
 def test_mandate_limits_are_read_from_db(seller):
     seller.patch("/api/mandate", json={"maxPriceChangePct": 2})
     assert reprice(seller).status_code == 202  # -3.3% now outside ±2%
-    m = seller.patch("/api/mandate", json={"maxPriceChangePct": 5, "minGrossMarginPct": 50}).json()["mandate"]
-    assert m["maxPriceChangePct"] == 5 and m["minGrossMarginPct"] == 50
+    m = seller.patch("/api/mandate", json={"maxPriceChangePct": 5, "minNetMarginPct": 50}).json()["mandate"]
+    assert m["maxPriceChangePct"] == 5 and m["minNetMarginPct"] == 50
     assert reprice(seller, price=145100).json()["approval"]["reasons"] == ["min_margin"]
     # with approval requests turned off, an out-of-mandate change is refused
     seller.patch("/api/mandate", json={"approvalAboveLimit": False})
@@ -81,6 +81,8 @@ def test_mandate_limits_are_read_from_db(seller):
 
 
 def test_festival_markdown_uses_discount_cap(seller):
+    # Isolate the discount cap: a 15% markdown is below the default 8% net-margin floor on Amazon.
+    seller.patch("/api/mandate", json={"minNetMarginPct": 0})
     body = {"changes": [{"sku": "EAR-001", "newPrice": 127400}, {"sku": "YOG-002", "newPrice": 76400}],
             "reason": "Diwali campaign 15% off", "source": "festival"}
     r = seller.post("/api/products/prices", json=body)

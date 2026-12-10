@@ -26,7 +26,7 @@ import { formatPaise } from '@/lib/format'
 import { ProductIcon } from '@/components/common'
 
 const PAGES = [
-  { route: '/', label: 'Overview', icon: LayoutDashboard, key: 'o' },
+  { route: '/overview', label: 'Overview', icon: LayoutDashboard, key: 'o' },
   { route: '/inventory', label: 'Inventory', icon: Package, key: 'i' },
   { route: '/analytics', label: 'Sales Analytics', icon: BarChart3, key: 'a' },
   { route: '/insights', label: 'AI Insights', icon: Sparkles },

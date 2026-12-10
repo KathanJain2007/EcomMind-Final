@@ -31,7 +31,7 @@ interface SlotDef {
 
 const SLOTS: SlotDef[] = [
   { key: 'products', sampleKey: 'products', label: 'Products.csv', desc: 'Your catalogue with prices, cost and stock. Updates existing SKUs.', cols: ['sku', 'name', 'price', 'cost', 'stock'], optional: ['category', 'avg_daily_sales'] },
-  { key: 'sales', sampleKey: 'sales', label: 'Sales_History.csv', desc: 'Daily units sold per SKU. Feeds analytics and forecasts.', cols: ['date', 'sku', 'units'], optional: ['orders', 'revenue'] },
+  { key: 'sales', sampleKey: 'sales', label: 'Sales_History.csv', desc: 'Daily units sold per SKU. Add a channel column (Amazon, Flipkart, Meesho, Shopify, Instagram) to split revenue by marketplace; rows without one count as Unassigned.', cols: ['date', 'sku', 'units'], optional: ['orders', 'revenue', 'channel'] },
   { key: 'returns', sampleKey: 'returns', label: 'Returns_By_Pincode.csv', desc: 'Orders and returns per pincode. Feeds return risk.', cols: ['pincode', 'sku', 'orders', 'returns'], optional: ['city'] },
   { key: 'supplier_quotes', sampleKey: 'suppliers', label: 'Supplier_Quotes.csv', desc: 'Your suppliers’ unit prices. Used for supplier recommendations.', cols: ['supplier', 'sku', 'unit_price', 'delivery_days'], optional: ['moq', 'available_qty', 'valid_until'] },
   { key: 'logistics', sampleKey: 'logistics', label: 'Logistics_Quotes.csv', desc: 'Courier costs and delivery times.', cols: ['courier', 'cost_per_500g', 'eta_days'], optional: ['service', 'rating', 'cod'] },
@@ -271,7 +271,7 @@ export default function ImportData() {
               <p className="text-xs text-muted-foreground">Analytics, inventory, return risk and supplier recommendations read your imported data straight away.</p>
             </div>
           </div>
-          <Button className="btn-glow border-0 text-white" onClick={() => navigate('/')}>
+          <Button className="btn-glow border-0 text-white" onClick={() => navigate('/overview')}>
             Open my dashboard <ArrowRight className="h-4 w-4" aria-hidden />
           </Button>
         </CardContent>

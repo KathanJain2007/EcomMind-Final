@@ -1,6 +1,11 @@
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { SectionDecor, type SectionDecorItem } from './BackgroundDecor'
 import { Reveal } from './Reveal'
+import { SPECIALIST_AGENTS } from '@/lib/agentRegistry'
+import { formatPaise } from '@/lib/format'
+
+const callPrices = SPECIALIST_AGENTS.map((a) => a.pricePerCall)
+const PRICE_RANGE = `${formatPaise(Math.min(...callPrices))} to ${formatPaise(Math.max(...callPrices))}`
 
 const QUESTIONS = [
   {
@@ -9,7 +14,7 @@ const QUESTIONS = [
   },
   {
     q: 'Can I try it without my own data?',
-    a: 'Yes. Demo Login opens a sample business called UrbanNest Living.',
+    a: 'Yes. Try the live demo opens a sample business called UrbanNest Living.',
   },
   {
     q: 'Will the AI spend money without asking me?',
@@ -20,8 +25,12 @@ const QUESTIONS = [
     a: 'Not at the moment. Wallet funds are simulated, though the ledger, escrow and limit checks all run within the application.',
   },
   {
+    q: 'How much does it cost?',
+    a: `The Growth Plan is free during early access. Specialist agents cost ${PRICE_RANGE} a call, paid from the simulated wallet within limits you set.`,
+  },
+  {
     q: 'What do I need to sign up?',
-    a: 'A Gmail address and your business details. GSTIN is optional during registration, but onboarding currently asks for it. EcomMind checks its format, not its registration with the GST portal.',
+    a: 'Any email address you can verify, or your Google account, plus your business details. GSTIN is optional: you can add it later in Settings. EcomMind checks its format, not its registration with the GST portal.',
   },
 ]
 

@@ -49,6 +49,25 @@ def escrow_held(db: Session, business_id: int) -> int:
         Escrow.business_id == business_id, Escrow.status.in_(["locked", "dispatched", "delivered"]))) or 0)
 
 
+def limits_out(db: Session, business_id: int, m: Mandate) -> dict:
+    """The two daily spending limits, side by side, so pages label them the same way.
+
+    * Mandate budget: everything agents commit in a day (purchases locked in escrow, logistics, agent calls).
+    * Wallet micro-payment limit: pay-per-call agent fees and logistics bookings paid from the wallet."""
+    budget_used = budget_consumed_today(db, business_id)
+    micro_used = wallet_spent_today(db, business_id)
+    return {
+        "dailyBudget": {"limit": m.daily_budget, "used": budget_used, "remaining": max(0, m.daily_budget - budget_used),
+                        "label": "Daily mandate budget",
+                        "covers": "Purchases locked in escrow, logistics bookings and agent calls"},
+        "walletMicro": {"limit": m.wallet_daily_limit, "used": micro_used, "remaining": max(0, m.wallet_daily_limit - micro_used),
+                        "label": "Wallet micro-payment limit",
+                        "covers": "Pay-per-call agent fees and logistics bookings"},
+        "perCall": m.max_per_call_cost, "maxOrderValue": m.max_order_value,
+        "resetsAt": "Midnight India time",
+    }
+
+
 def get_mandate(db: Session, business_id: int) -> Mandate:
     m = db.get(Mandate, business_id)
     if not m:

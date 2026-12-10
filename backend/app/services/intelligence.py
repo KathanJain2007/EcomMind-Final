@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import CompetitorPrice, LogisticsQuote, Mandate, Product, ReturnStat, SalesDaily
+from .metrics import ist_today
 
 HIGH_RISK_RETURN_RATE = 0.15
 
@@ -36,10 +37,12 @@ def stock_status(p: Product) -> str:
 
 
 def _daily_units(db: Session, business_id: int, sku: str, days: int) -> dict[date, int]:
-    since = date.today() - timedelta(days=days - 1)
+    """Units per full IST day, ending yesterday (today is still in progress)."""
+    last = ist_today() - timedelta(days=1)
+    since = last - timedelta(days=days - 1)
     rows = db.execute(
         select(SalesDaily.day, SalesDaily.units).where(
-            SalesDaily.business_id == business_id, SalesDaily.sku == sku, SalesDaily.day >= since)
+            SalesDaily.business_id == business_id, SalesDaily.sku == sku, SalesDaily.day >= since, SalesDaily.day <= last)
     ).all()
     out = {since + timedelta(days=i): 0 for i in range(days)}
     for d, u in rows:
@@ -83,10 +86,12 @@ def forecast(db: Session, product: Product, history_days: int = 14) -> dict:
             if errors:
                 confidence = round(max(0.0, 1 - mean(errors)) * 100)
 
-    today = date.today()
-    predicted = [(today + timedelta(days=i + 1), level * factors.get((today + timedelta(days=i + 1)).weekday(), 1.0)) for i in range(30)]
+    # Forecast from today onwards (today's sales aren't in the history yet).
+    today = ist_today()
+    predicted = [(today + timedelta(days=i), level * factors.get((today + timedelta(days=i)).weekday(), 1.0)) for i in range(60)]
     demand7 = round(sum(v for _, v in predicted[:7]))
-    demand30 = round(sum(v for _, v in predicted))
+    demand30 = round(sum(v for _, v in predicted[:30]))
+    # Indicative only (charts); reorder decisions come from services/replenishment.py.
     safety = round(level * 5)
     reorder = max(0, demand30 - product.stock + safety)
 
@@ -99,31 +104,17 @@ def forecast(db: Session, product: Product, history_days: int = 14) -> dict:
         "demand7": demand7, "demand30": demand30,
         "recommendedStock": demand30 + safety, "reorderQty": reorder,
         "confidencePct": confidence,
+        # Daily point forecast from today, 60 days ahead (used by the replenishment engine).
+        "predictedDaily": [round(v, 3) for _, v in predicted],
+        "historyDaily": [u for _, u in sorted(full.items())],
         "method": "Recent 14-day level x weekday seasonality; confidence = 1 - MAPE on a 14-day backtest.",
     }
 
 
 def price_suggestion(db: Session, product: Product, mandate: Mandate) -> dict:
-    rows = db.scalars(select(CompetitorPrice).where(
-        CompetitorPrice.business_id == product.business_id, CompetitorPrice.sku == product.sku)).all()
-    competitors = [{"channel": r.channel, "price": r.price} for r in rows]
-    margin_floor = round(product.cost / (1 - mandate.min_gross_margin_pct / 100)) if mandate.min_gross_margin_pct < 100 else product.cost
-    band_low = round(product.price * (1 - mandate.max_price_change_pct / 100))
-    band_high = round(product.price * (1 + mandate.max_price_change_pct / 100))
-    if not competitors:
-        return {"competitors": [], "suggestedPrice": None, "reason": "No competitor prices on file for this product.",
-                "marginFloor": margin_floor}
-    lowest = min(c["price"] for c in competitors)
-    target = round(lowest * 1.02 / 100) * 100 - 100  # ~2% above the cheapest channel, ending in 99
-    suggested = min(max(target, margin_floor, band_low), band_high)
-    limited_by = "margin floor" if suggested == margin_floor and target < margin_floor else \
-        "repricing limit" if suggested in (band_low, band_high) and suggested != target else None
-    margin = lambda price: round((price - product.cost) / price * 100, 1) if price else None  # noqa: E731
-    return {
-        "competitors": competitors, "lowestCompetitor": lowest, "suggestedPrice": suggested,
-        "marginNowPct": margin(product.price), "marginAtSuggestedPct": margin(suggested),
-        "marginFloor": margin_floor, "limitedBy": limited_by,
-    }
+    """Inventory-aware, net-margin price suggestion (see pricing.suggest_price)."""
+    from .pricing import suggest_price
+    return suggest_price(db, product, mandate)
 
 
 def return_risk(db: Session, business_id: int, sku: str | None = None) -> dict:

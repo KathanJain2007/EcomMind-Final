@@ -72,6 +72,19 @@ def test_duplicate_gstin_rejected(client):
     assert r.status_code == 409 and r.json()["error"]["code"] == "gstin_taken"
 
 
+def test_onboarding_can_skip_gstin_and_add_it_later(client):
+    register(client)
+    for blank in (None, "", "   "):
+        r = onboard(client, gstin=blank)
+        assert r.status_code == 200, r.text
+    assert client.get("/api/auth/me").json()["business"]["onboarded"] is True
+    assert client.get("/api/business/profile").json()["gstin"] is None
+    assert client.patch("/api/business/profile", json={"gstin": VALID_GSTIN}).json()["gstin"] == VALID_GSTIN
+    # Finishing onboarding again without one keeps the GSTIN already on file.
+    assert onboard(client, gstin=None).status_code == 200
+    assert client.get("/api/business/profile").json()["gstin"] == VALID_GSTIN
+
+
 def test_existing_users_without_gstin_still_work(client):
     register(client)
     assert client.get("/api/auth/me").status_code == 200

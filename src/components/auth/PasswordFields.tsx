@@ -35,7 +35,7 @@ const RULES: { issue: PasswordIssue; label: string }[] = [
   { issue: 'too_short', label: `At least ${PASSWORD_MIN} characters` },
   { issue: 'variety', label: 'Three of: lowercase, UPPERCASE, numbers, symbols' },
   { issue: 'common', label: 'Not a common password' },
-  { issue: 'personal', label: 'Doesn’t include your name, Gmail or business name' },
+  { issue: 'personal', label: 'Doesn’t include your name, email or business name' },
   { issue: 'pattern', label: 'No simple patterns (aaaa, 1234, qwerty)' },
 ]
 
