@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 const PIE_COLORS = ['var(--chart-purple)', 'var(--chart-teal)', 'var(--chart-orange)', 'var(--chart-purple)', 'var(--chart-blue)', 'var(--chart-red)']
 
-interface ProductSales { sku: string; name: string; category: string; icon: string; units: number; orders: number; revenue: number; profit: number; marginPct: number | null }
+interface ProductSales { sku: string; name: string; category: string; icon: string; units: number; orders: number; revenue: number; marginPct: number | null; netProfit: number; netMarginPct: number | null }
 
 const CHANNEL_LABELS: Record<string, string> = {
   amazon: 'Amazon India', flipkart: 'Flipkart', meesho: 'Meesho', shopify: 'Shopify', instagram: 'Instagram Shop', unassigned: 'Unassigned',
@@ -32,7 +32,7 @@ export default function Analytics() {
   const products = useApiQuery<{ products: ApiProduct[] }>('/api/products', ['products'])
   const summary = useApiQuery<Summary>(`/api/analytics/summary?days=${range}${cat}`, ['analytics', 'products'])
   const daily = useApiQuery<{ series: DailyPoint[] }>(`/api/analytics/daily?days=${range}${cat}`, ['analytics', 'products'])
-  const channelsQ = useApiQuery<{ channels: { channel: string; revenue: number; orders: number; units: number }[] }>(`/api/analytics/channels?days=${range}${cat}`, ['analytics', 'products', 'orders'])
+  const channelsQ = useApiQuery<{ channels: { channel: string; revenue: number; orders: number; units: number; netProfit: number; netMarginPct: number | null }[] }>(`/api/analytics/channels?days=${range}${cat}`, ['analytics', 'products', 'orders'])
   const byProduct = useApiQuery<{ products: ProductSales[]; categories: { name: string; revenue: number }[] }>(`/api/analytics/products?days=${range}${cat}`, ['analytics', 'products'])
 
   const categories = ['All', ...new Set((products.data?.products ?? []).map((p) => p.category))]
@@ -53,7 +53,7 @@ export default function Analytics() {
   const totalRevenue = cats.reduce((a, c) => a + c.revenue, 0)
   const best = ps.slice(0, 3)
   const worst = ps.length > 3 ? [...ps].slice(-2).reverse() : []
-  const rev = signedDelta(s?.deltas.revenue), ord = signedDelta(s?.deltas.orders), units = signedDelta(s?.deltas.units), prof = signedDelta(s?.deltas.profit)
+  const rev = signedDelta(s?.deltas.revenue), ord = signedDelta(s?.deltas.orders), units = signedDelta(s?.deltas.units), prof = signedDelta(s?.deltas.netProfit)
 
   const chartBody = (q: { loading: boolean; error?: { message: string }; reload: () => void }, empty: boolean, node: React.ReactNode, emptyText = 'No sales in this period.') =>
     q.loading ? <ChartSkeleton /> : q.error ? <PanelError message={q.error.message} onRetry={q.reload} /> : empty ? <ChartEmpty text={emptyText} /> : node
@@ -81,8 +81,8 @@ export default function Analytics() {
         <MetricCard loading={summary.loading} label="Units Sold" value={<CountUp value={s?.units ?? 0} />} delta={units?.text} up={units?.up} icon={<TrendingUp className="h-4 w-4" aria-hidden />} />
         <MetricCard loading={summary.loading} label="Total Orders" value={<CountUp value={s?.orders ?? 0} />} delta={ord?.text} up={ord?.up} icon={<ShoppingCart className="h-4 w-4" aria-hidden />} />
         <MetricCard loading={summary.loading} label="Avg Order Value" value={<CountUp value={(s?.avgOrderValue ?? 0) / 100} format="inr" />} hint="revenue ÷ orders" icon={<Receipt className="h-4 w-4" aria-hidden />} />
-        <MetricCard loading={summary.loading} label="Est. Gross Profit" value={<CountUp value={(s?.profit ?? 0) / 100} format="inr" />} delta={prof?.text} up={prof?.up} icon={<Wallet className="h-4 w-4" aria-hidden />} />
-        <MetricCard loading={summary.loading} label="Gross Margin" value={<CountUp value={s?.grossMarginPct ?? 0} format="percent" decimals={1} />} icon={<Percent className="h-4 w-4" aria-hidden />} />
+        <MetricCard loading={summary.loading} label="Net Profit" value={<CountUp value={(s?.netProfit ?? 0) / 100} format="inr" />} delta={prof?.text} up={prof?.up} hint={`${formatPaise(s?.grossProfit ?? 0)} gross`} icon={<Wallet className="h-4 w-4" aria-hidden />} />
+        <MetricCard loading={summary.loading} label="Net Margin" value={<CountUp value={s?.netMarginPct ?? 0} format="percent" decimals={1} />} hint={`${s?.grossMarginPct ?? 0}% gross`} icon={<Percent className="h-4 w-4" aria-hidden />} />
       </div>
 
       {s?.window && <p className="-mt-2 mb-4 text-[11px] text-muted-foreground">{s.window.label}</p>}
@@ -97,6 +97,7 @@ export default function Analytics() {
                   <p className="text-[11px] font-medium text-muted-foreground">{CHANNEL_LABELS[c.channel] ?? c.channel}</p>
                   <p className="tabular mt-0.5 text-sm font-bold text-foreground">{formatPaise(c.revenue)}</p>
                   <p className="tabular text-[11px] text-muted-foreground">{formatNum(c.orders)} orders · {share.toFixed(1)}%</p>
+                  <p className="tabular text-[11px] text-muted-foreground">{formatPaise(c.netProfit)} net{c.netMarginPct != null ? ` · ${c.netMarginPct}%` : ''}</p>
                   <div className="mt-2 h-1 overflow-hidden rounded-full bg-secondary"><div className="h-full rounded-full bg-brand" style={{ width: `${share}%` }} /></div>
                 </div>
               )
@@ -214,7 +215,7 @@ export default function Analytics() {
                 <ProductIcon icon={p.icon} className="h-8 w-8" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">{p.name}</p>
-                  <p className="text-[11px] text-muted-foreground">{formatNum(p.units)} units · margin {p.marginPct ?? '—'}%</p>
+                  <p className="text-[11px] text-muted-foreground">{formatNum(p.units)} units · net margin {p.netMarginPct ?? '—'}%</p>
                 </div>
                 <span className="tabular text-sm font-semibold text-warning">{formatPaise(p.revenue)}</span>
               </li>

@@ -3,7 +3,7 @@ import { ApiError } from '@/lib/api'
 /** One imported dataset (a CSV file or one sheet of a workbook), as stored on the server. */
 export interface ImportBatch {
   id: string
-  dataset: 'products' | 'sales' | 'returns' | 'supplier_quotes' | 'logistics' | 'mandate'
+  dataset: 'products' | 'sales' | 'returns' | 'supplier_quotes' | 'logistics' | 'mandate' | 'settlements'
   datasetLabel: string
   fileName: string
   sheet: string | null

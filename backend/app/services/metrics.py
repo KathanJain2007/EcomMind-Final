@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
-from typing import Iterable, Optional
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Iterable, Iterator, Optional
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -28,6 +28,11 @@ WINDOW_NOTE = "Last {days} full days in India time, {start} to {end}. Today is n
 
 def ist_today(now: Optional[datetime] = None) -> date:
     return (now or datetime.now(timezone.utc)).astimezone(IST).date()
+
+
+def midnight_utc(day: date) -> datetime:
+    """The moment a day starts in India."""
+    return datetime.combine(day, time(0), IST).astimezone(timezone.utc)
 
 
 @dataclass(frozen=True)
@@ -102,7 +107,6 @@ def by_product(db: Session, business_id: int, w: Window, *, category: Optional[s
         u, o, r = agg.get(p.sku, (0, 0, 0))
         t = _finish({"units": u, "orders": o, "revenue": r, "cogs": u * p.cost})
         out.append({"sku": p.sku, "name": p.name, "category": p.category, "icon": p.icon, **t,
-                    "profit": t["grossProfit"],
                     "marginPct": round((p.price - p.cost) / p.price * 100, 1) if p.price else None})
     return sorted(out, key=lambda x: -x["revenue"])
 
@@ -145,46 +149,49 @@ def channel_split_by_day(db: Session, business_id: int, w: Window) -> dict[tuple
     return out
 
 
-def by_channel(db: Session, business_id: int, w: Window, *, category: Optional[str] = None,
-               skus: Optional[Iterable[str]] = None) -> list[dict]:
-    """Sales per channel. Whatever part of the total has no channel row is "Unassigned",
-    so the channels always add up to the same total as ``totals``."""
+def attributed(db: Session, business_id: int, w: Window, *, category: Optional[str] = None,
+               skus: Optional[Iterable[str]] = None) -> Iterator[tuple[date, Product, str, int, int, int]]:
+    """(day, product, channel, units, orders, revenue) for every stored sale. Whatever part of a day's total has
+    no channel row is "Unassigned", so the parts always add up to the same total as ``totals``."""
     cat = _catalogue(db, business_id, category, skus)
     t_rows = db.execute(select(SalesDaily.day, SalesDaily.sku, SalesDaily.units, SalesDaily.orders, SalesDaily.revenue)
-                        .where(SalesDaily.business_id == business_id, SalesDaily.day >= w.start, SalesDaily.day <= w.end)).all()
+                        .where(SalesDaily.business_id == business_id, SalesDaily.day >= w.start, SalesDaily.day <= w.end,
+                               SalesDaily.sku.in_(list(cat)))).all()
     c_rows = db.execute(select(SalesChannelDaily.day, SalesChannelDaily.sku, SalesChannelDaily.channel, SalesChannelDaily.units,
                                SalesChannelDaily.orders, SalesChannelDaily.revenue)
                         .where(SalesChannelDaily.business_id == business_id, SalesChannelDaily.day >= w.start,
-                               SalesChannelDaily.day <= w.end)).all()
+                               SalesChannelDaily.day <= w.end, SalesChannelDaily.sku.in_(list(cat)))).all()
     per_day: dict[tuple[date, str], list] = defaultdict(list)
     for d, sku, ch, u, o, r in c_rows:
         per_day[(d, sku)].append((ch, int(u), int(o), int(r)))
-    acc: dict[str, dict] = {ch: _empty() for ch in (*CHANNEL_IDS, UNASSIGNED)}
     for d, sku, u, o, r in t_rows:
-        p = cat.get(sku)
-        if not p:
-            continue
+        p = cat[sku]
         left_u, left_o, left_r = int(u), int(o), int(r)
         for ch, cu, co, cr in per_day.get((d, sku), []):
             # Never attribute more than the day's total (a stale split after the total was lowered).
             cu, co, cr = min(cu, left_u), min(co, left_o), min(cr, left_r)
-            b = acc.setdefault(ch, _empty())
-            b["units"] += cu
-            b["orders"] += co
-            b["revenue"] += cr
-            b["cogs"] += cu * p.cost
             left_u, left_o, left_r = left_u - cu, left_o - co, left_r - cr
+            if cu or co or cr:
+                yield d, p, ch, cu, co, cr
         if left_u or left_o or left_r:
-            b = acc[UNASSIGNED]
-            b["units"] += left_u
-            b["orders"] += left_o
-            b["revenue"] += left_r
-            b["cogs"] += left_u * p.cost
+            yield d, p, UNASSIGNED, left_u, left_o, left_r
+
+
+def by_channel(db: Session, business_id: int, w: Window, *, category: Optional[str] = None,
+               skus: Optional[Iterable[str]] = None) -> list[dict]:
+    """Sales per channel, plus "Unassigned"; the channels always add up to ``totals``."""
+    acc: dict[str, dict] = {ch: _empty() for ch in (*CHANNEL_IDS, UNASSIGNED)}
+    for _, p, ch, u, o, r in attributed(db, business_id, w, category=category, skus=skus):
+        b = acc.setdefault(ch, _empty())
+        b["units"] += u
+        b["orders"] += o
+        b["revenue"] += r
+        b["cogs"] += u * p.cost
     return [{"channel": ch, **_finish(v)} for ch, v in acc.items()]
 
 
 def delta_pct(cur: float, prev: float) -> Optional[float]:
-    return round((cur - prev) / prev * 100, 1) if prev else None
+    return round((cur - prev) / abs(prev) * 100, 1) if prev else None  # abs: a smaller loss is an improvement
 
 
 def summary(db: Session, business_id: int, days: int, *, category: Optional[str] = None) -> dict:

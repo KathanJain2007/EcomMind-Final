@@ -137,6 +137,19 @@ def _m11_one_source_of_truth(conn: Connection) -> None:
     _add_column(conn, "negotiations", "strategy_status", "VARCHAR(20) DEFAULT 'none'")
 
 
+def _m12_profit_and_pricing(conn: Connection) -> None:
+    # channel_fees, settlement_lines and agent_outcomes are new tables (created by create_all).
+    _add_column(conn, "products", "channel_pricing", "VARCHAR(16) DEFAULT 'single'")
+    _add_column(conn, "products", "target_net_margin_pct", "FLOAT")
+    _add_column(conn, "marketplace_listings", "price", "BIGINT")
+    _add_column(conn, "price_changes", "channel", "VARCHAR(20)")
+    _add_column(conn, "marketplace_orders", "fixed_fee", "BIGINT")
+    _add_column(conn, "rfqs", "origin", "VARCHAR(12) DEFAULT 'seller'")
+    # Restocks sent by the agent or from an approved agent proposal were its own idea; older rows show it in their key.
+    conn.exec_driver_sql("UPDATE rfqs SET origin = 'agent' WHERE substr(idempotency_key, 1, 6) = 'agent-' "
+                         "OR substr(idempotency_key, 1, 9) = 'approval-'")
+
+
 # From this version on, migrations also run on Postgres: the live database
 # already exists there, so create_all alone can't add columns to it.
 ALL_DIALECTS_FROM = 9
@@ -153,6 +166,7 @@ MIGRATIONS: list[tuple[int, Callable[[Connection], None]]] = [
     (9, _m9_auth_security),
     (10, _m10_bigint_money),
     (11, _m11_one_source_of_truth),
+    (12, _m12_profit_and_pricing),
 ]
 
 

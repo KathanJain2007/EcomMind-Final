@@ -235,7 +235,7 @@ const KpiRow = memo(function KpiRow() {
     { label: 'Revenue', value: kpis.revenue, format: 'inr' as const },
     { label: 'Orders', value: kpis.orders, format: 'number' as const },
     { label: 'Inventory Value', value: kpis.inventoryValue, format: 'inr' as const },
-    { label: 'Estimated Profit', value: kpis.estimatedProfit, format: 'inr' as const },
+    { label: 'Net Profit', value: kpis.estimatedProfit, format: 'inr' as const },
     { label: 'Active Agents', value: kpis.activeAgents, format: 'number' as const },
   ]
   return (

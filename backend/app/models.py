@@ -148,6 +148,10 @@ class Product(Base):
     return_rate: Mapped[float] = mapped_column(Float, default=0.05)
     icon: Mapped[str] = mapped_column(String(40), default="package")
     paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    # single: one catalogue price everywhere · custom: the seller set prices per channel ·
+    # equal_margin: channel prices aim at target_net_margin_pct on every channel
+    channel_pricing: Mapped[str] = mapped_column(String(16), default="single")
+    target_net_margin_pct: Mapped[Optional[float]] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
@@ -402,12 +406,13 @@ class PriceChange(Base):
     seller_override: Mapped[bool] = mapped_column(Boolean, default=False)  # applied outside the mandate with explicit approval
     safeguards: Mapped[dict] = mapped_column(JSON)
     ref: Mapped[Optional[str]] = mapped_column(String(40))  # campaign / approval that caused it
+    channel: Mapped[Optional[str]] = mapped_column(String(20))  # NULL = the catalogue price
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
 
 
 class MarketplaceListing(Base):
-    """A product offered on a sales channel. Price and stock always come from
-    the product, so every channel sells from one stock pool at one price."""
+    """A product offered on a sales channel. Stock always comes from the product, so every
+    channel sells from one pool. The price is the catalogue price unless the channel has its own."""
     __tablename__ = "marketplace_listings"
     __table_args__ = (UniqueConstraint("business_id", "channel", "sku"),)
 
@@ -417,6 +422,7 @@ class MarketplaceListing(Base):
     sku: Mapped[str] = mapped_column(String(40))
     title: Mapped[str] = mapped_column(String(200))
     mrp: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise
+    price: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise; NULL = sells at the catalogue price
     status: Mapped[str] = mapped_column(String(12), default="active")  # active | paused
     external_listing_id: Mapped[Optional[str]] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
@@ -438,7 +444,8 @@ class MarketplaceOrder(Base):
     unit_price: Mapped[int] = mapped_column(BigInteger)  # paise, the product price when ordered
     unit_cost: Mapped[int] = mapped_column(BigInteger)
     gross_amount: Mapped[int] = mapped_column(BigInteger)
-    commission: Mapped[int] = mapped_column(BigInteger)
+    commission: Mapped[int] = mapped_column(BigInteger)  # includes the fixed fee
+    fixed_fee: Mapped[Optional[int]] = mapped_column(BigInteger)  # NULL on orders recorded before it was kept apart
     shipping_cost: Mapped[int] = mapped_column(BigInteger)
     packaging_cost: Mapped[int] = mapped_column(BigInteger)
     tax_amount: Mapped[int] = mapped_column(BigInteger)  # GST included in the price
@@ -455,6 +462,69 @@ class MarketplaceOrder(Base):
     delivered_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
     cancelled_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
     returned_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+
+
+class ChannelFee(Base):
+    """A seller's own fee rates on one channel. Without a row, the published estimates apply."""
+    __tablename__ = "channel_fees"
+    __table_args__ = (UniqueConstraint("business_id", "channel"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    commission_pct: Mapped[float] = mapped_column(Float)
+    fixed_fee: Mapped[int] = mapped_column(BigInteger)  # paise per order
+    shipping_per_unit: Mapped[int] = mapped_column(BigInteger)  # paise
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class SettlementLine(Base):
+    """What a marketplace's payout report says about one order in one settlement.
+
+    Deductions are positive. NULL means the report didn't state that figure, so it can't be checked."""
+    __tablename__ = "settlement_lines"
+    __table_args__ = (UniqueConstraint("business_id", "channel", "order_ref", "settlement_ref"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[str] = mapped_column(String(20), index=True)
+    order_ref: Mapped[str] = mapped_column(String(80), index=True)  # the marketplace's order number, or EcomMind's
+    settlement_ref: Mapped[str] = mapped_column(String(80), default="")
+    settled_on: Mapped[Optional[date]] = mapped_column(Date)
+    sale_amount: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise, GST included
+    commission: Mapped[Optional[int]] = mapped_column(BigInteger)
+    fixed_fee: Mapped[Optional[int]] = mapped_column(BigInteger)
+    shipping_fee: Mapped[Optional[int]] = mapped_column(BigInteger)
+    other_fee: Mapped[Optional[int]] = mapped_column(BigInteger)
+    gst_on_fees: Mapped[Optional[int]] = mapped_column(BigInteger)
+    tcs: Mapped[Optional[int]] = mapped_column(BigInteger)
+    tds: Mapped[Optional[int]] = mapped_column(BigInteger)
+    net_payout: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class AgentOutcome(Base):
+    """What one executed action led to: the agent ROI ledger. Rows are recalculated while they are
+    being measured and frozen once final."""
+    __tablename__ = "agent_outcomes"
+    __table_args__ = (UniqueConstraint("business_id", "kind", "ref"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # negotiation | restock | reprice
+    ref: Mapped[str] = mapped_column(String(40))  # negotiation, escrow or price-change id
+    sku: Mapped[str] = mapped_column(String(40))
+    product_name: Mapped[str] = mapped_column(String(160))
+    channel: Mapped[Optional[str]] = mapped_column(String(20))
+    actor: Mapped[str] = mapped_column(String(80))
+    credited: Mapped[bool] = mapped_column(Boolean, default=True)  # False = the seller did it themselves
+    status: Mapped[str] = mapped_column(String(12))  # measuring | final | void
+    basis: Mapped[str] = mapped_column(String(12))  # recorded | estimated
+    value: Mapped[int] = mapped_column(BigInteger, default=0)  # paise, may be negative
+    projected: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise, while still measuring
+    why: Mapped[dict] = mapped_column(JSON)
+    executed_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class Approval(Base):
@@ -562,6 +632,7 @@ class RFQ(Base):
     delivery_days: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(32))
     idempotency_key: Mapped[Optional[str]] = mapped_column(String(80))
+    origin: Mapped[str] = mapped_column(String(12), default="seller")  # seller | agent (EcomMind proposed this restock)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 

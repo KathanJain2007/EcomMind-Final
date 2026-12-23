@@ -2,7 +2,7 @@ import { NavLink, useNavigate } from 'react-router'
 import {
   LayoutDashboard, Package, BarChart3, Sparkles, Bot, Factory, Handshake, Activity,
   Wallet, ShieldCheck, Settings, Upload, ChevronsLeft, ChevronsRight, LogOut,
-  ShoppingBag, Flame,
+  ShoppingBag, Flame, PiggyBank, HandCoins,
 } from 'lucide-react'
 import { useApp } from '@/store/AppContext'
 import { cx } from '@/lib/format'
@@ -39,6 +39,8 @@ const NAV_SECTIONS: { label: string; items: { to: string; label: string; icon: t
   {
     label: 'Finance',
     items: [
+      { to: '/profit', label: 'Profit & Loss', icon: PiggyBank },
+      { to: '/payouts', label: 'Payouts', icon: HandCoins },
       { to: '/wallet', label: 'Wallet & Transactions', icon: Wallet },
       { to: '/escrow', label: 'Escrow', icon: ShieldCheck },
     ],

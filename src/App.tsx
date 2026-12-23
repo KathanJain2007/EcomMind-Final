@@ -31,6 +31,8 @@ const Wallet = lazy(() => import('@/pages/Wallet'))
 const Escrow = lazy(() => import('@/pages/Escrow'))
 const Settings = lazy(() => import('@/pages/Settings'))
 const ImportData = lazy(() => import('@/pages/ImportData'))
+const ProfitLoss = lazy(() => import('@/pages/ProfitLoss'))
+const Payouts = lazy(() => import('@/pages/Payouts'))
 // Public information pages: their own chunk, so the landing page doesn't carry their text.
 const InfoPage = lazy(() => import('@/pages/public/InfoPage'))
 
@@ -112,6 +114,8 @@ function AppRoutes() {
         <Route path="negotiations" element={<Suspense fallback={<PageLoader />}><Negotiations /></Suspense>} />
         <Route path="negotiations/:negotiationId" element={<Suspense fallback={<PageLoader />}><Negotiations /></Suspense>} />
         <Route path="activity" element={<Suspense fallback={<PageLoader />}><Activity /></Suspense>} />
+        <Route path="profit" element={<Suspense fallback={<PageLoader />}><ProfitLoss /></Suspense>} />
+        <Route path="payouts" element={<Suspense fallback={<PageLoader />}><Payouts /></Suspense>} />
         <Route path="wallet" element={<Suspense fallback={<PageLoader />}><Wallet /></Suspense>} />
         <Route path="escrow" element={<Suspense fallback={<PageLoader />}><Escrow /></Suspense>} />
         {/* Reports now lives inside Agent Activity; keep old links working. */}

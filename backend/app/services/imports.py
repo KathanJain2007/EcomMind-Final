@@ -12,6 +12,8 @@ own tables in one transaction:
   supplier_quotes  -> the seller's own suppliers / supplier_quotes (upsert by supplier + SKU)
   logistics        -> the seller's own logistics_quotes (upsert by courier + service)
   mandate          -> the seller's mandate limits
+  settlements      -> settlement_lines (upsert by channel + order + settlement), from a
+                      marketplace's payout report; checked by services/settlements.py
 
 Re-importing the same file into the same dataset is detected by its SHA-256
 and changes nothing. Overlapping rows from different files update instead of
@@ -22,6 +24,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import itertools
 import re
 import zipfile
 from datetime import date, datetime, timedelta, timezone
@@ -32,10 +35,11 @@ from sqlalchemy.orm import Session
 
 from ..errors import ApiError
 from ..models import (
-    ImportBatch, LogisticsQuote, PriceChange, Product, ReturnStat, SalesChannelDaily, SalesDaily, Supplier, SupplierQuote,
+    ImportBatch, LogisticsQuote, MarketplaceOrder, PriceChange, Product, ReturnStat, SalesChannelDaily, SalesDaily, SettlementLine, Supplier,
+    SupplierQuote,
 )
 from ..security import new_id
-from . import pricing
+from . import pricing, settlements
 from .ledger import IST, get_mandate, log_activity
 from .orders import record_movement
 
@@ -55,8 +59,11 @@ DATASETS: dict[str, dict] = {
                   "optional": ["service", "rating", "cod"], "match": ["logistic", "courier"]},
     "mandate": {"label": "Seller mandate", "required": ["daily_budget", "max_order_value", "max_per_call_cost"],
                 "optional": [], "match": ["mandate"]},
+    "settlements": {"label": "Marketplace payouts", "required": list(settlements.REQUIRED),
+                    "optional": ["channel", "settlement_id", "settlement_date", "sale_amount", *settlements.DEDUCTIONS],
+                    "match": ["settlement", "payout", "payment"]},
 }
-ORDER = ["products", "mandate", "logistics", "supplier_quotes", "sales", "returns"]  # products first: others refer to SKUs
+ORDER = ["products", "mandate", "logistics", "supplier_quotes", "sales", "returns", "settlements"]  # products first: others refer to SKUs
 
 ALIASES = {
     # Products
@@ -95,6 +102,8 @@ ALIASES = {
     # Mandate
     "budget": "daily_budget", "daily_spending_limit": "daily_budget", "max_order": "max_order_value", "max_order_limit": "max_order_value",
     "per_call_cost": "max_per_call_cost", "max_call_cost": "max_per_call_cost",
+    # Marketplace payout reports
+    **settlements.ALIASES,
 }
 
 SKU_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
@@ -130,12 +139,27 @@ def parse_csv(content: bytes) -> list[dict[str, str]]:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = content.decode("latin-1")
-    reader = csv.reader(io.StringIO(text))
+    first_line = text.split("\n", 1)[0]
+    reader = csv.reader(io.StringIO(text), delimiter="\t" if first_line.count("\t") > first_line.count(",") else ",")
     rows = [r for r in reader if any(c.strip() for c in r)]
     if not rows:
         return []
-    headers = [_norm_header(h) for h in rows[0]]
-    return [{h: (r[i].strip() if i < len(r) else "") for i, h in enumerate(headers) if h} for r in rows[1:]]
+    top = _header_index(rows)
+    headers = [_norm_header(h) for h in rows[top]]
+    return _numbered([{h: (r[i].strip() if i < len(r) else "") for i, h in enumerate(headers) if h} for r in rows[top + 1:]], top)
+
+
+def _header_index(rows: list) -> int:
+    """Where the header is. Payout reports often put titles above it; every other file starts with it."""
+    for i, r in enumerate(rows[:10]):
+        if set(settlements.REQUIRED) <= {_norm_header(h) for h in r}:
+            return i
+    return 0
+
+
+def _numbered(rows: list[dict[str, str]], skipped: int) -> list[dict[str, str]]:
+    """Keep the file's own row numbers for error messages when lines above the header were skipped."""
+    return [{**r, "_row": str(i)} for i, r in enumerate(rows, start=skipped + 2)] if skipped else rows
 
 
 MAX_XLSX_UNZIPPED = 100 * 1024 * 1024
@@ -167,18 +191,19 @@ def parse_xlsx(content: bytes) -> dict[str, list[dict[str, str]]]:
     out: dict[str, list[dict[str, str]]] = {}
     for ws in wb.worksheets:
         it = ws.iter_rows(values_only=True)
-        header = next(it, None)
-        if not header:
+        head = [r for r in itertools.islice(it, 10) if r]
+        if not head:
             continue
-        headers = [_norm_header(h) for h in header]
+        top = _header_index(head)
+        headers = [_norm_header(h) for h in head[top]]
         rows = []
-        for r in it:
+        for r in itertools.chain(head[top + 1:], it):
             if r is None or not any(_cell(v) for v in r):
                 continue
             rows.append({h: _cell(r[i]) if i < len(r) else "" for i, h in enumerate(headers) if h})
             if len(rows) > MAX_ROWS:
                 break
-        out[ws.title] = rows
+        out[ws.title] = _numbered(rows, top)
     wb.close()
     return out
 
@@ -200,6 +225,8 @@ def _effective_cols(columns: list[str]) -> set[str]:
 def detect_dataset(name: str, columns: Optional[list[str]] = None) -> Optional[str]:
     # 1. Match by columns first when provided (most definitive signal)
     if columns:
+        if set(settlements.REQUIRED) <= set(columns):
+            return "settlements"  # payout reports also carry dates, SKUs and quantities, so they would look like sales
         cols = _effective_cols(columns)
         matches = [k for k, d in DATASETS.items() if set(d["required"]) <= cols]
         if len(matches) == 1:
@@ -210,7 +237,7 @@ def detect_dataset(name: str, columns: Optional[list[str]] = None) -> Optional[s
 
     # 2. Fall back to filename or sheet name keywords
     n = name.lower()
-    for key in ("products", "sales", "returns", "logistics", "mandate", "supplier_quotes"):  # most specific first
+    for key in ("products", "settlements", "sales", "returns", "logistics", "mandate", "supplier_quotes"):  # most specific first
         if any(m in n for m in DATASETS[key]["match"]):
             return key
     return None
@@ -290,8 +317,8 @@ def _sku(row: dict, catalogue: dict[str, Product]) -> Product:
 # --------------------------------------------------------------------------- dataset writers
 
 class Ctx:
-    def __init__(self, db: Session, business_id: int, user_name: str):
-        self.db, self.business_id, self.user_name = db, business_id, user_name
+    def __init__(self, db: Session, business_id: int, user_name: str, file_name: str = ""):
+        self.db, self.business_id, self.user_name, self.file_name = db, business_id, user_name, file_name
         self.created = self.updated = self.unchanged = 0
         self.touched_skus: set[str] = set()
 
@@ -604,9 +631,70 @@ def _mandate(ctx: Ctx, rows: list[dict], fail: Callable[[int, str], None]) -> No
         ctx.unchanged += 1
 
 
+def _settlements(ctx: Ctx, rows: list[dict], fail: Callable[[int, str], None]) -> None:
+    """One line per order and settlement. Several rows for the same order (one per item) are added up.
+
+    Some reports show deductions as negative amounts and some as positive; the file's own totals say which."""
+    def value(row: dict, col: str, required: bool = False) -> Optional[int]:
+        return _paise(row, col, required=required)
+
+    total = 0
+    for row in rows:
+        for col in settlements.DEDUCTIONS:
+            try:
+                total += value(row, col) or 0
+            except RowError:
+                pass  # reported below
+    sign = -1 if total < 0 else 1
+
+    order_channel: dict[str, str] = {}
+    for oid, ext, ch in ctx.db.execute(select(MarketplaceOrder.id, MarketplaceOrder.external_order_id, MarketplaceOrder.channel)
+                                       .where(MarketplaceOrder.business_id == ctx.business_id)).all():
+        order_channel[oid.upper()] = ch
+        if ext:
+            order_channel[ext.strip().upper()] = ch
+    in_name = [c for c in ("amazon", "flipkart", "meesho", "shopify", "instagram") if c in ctx.file_name.lower()]
+    found: dict[tuple[str, str, str], dict] = {}
+    for i, row in enumerate(rows, start=2):
+        try:
+            ref = _text(row, "order_id", 80)
+            net = value(row, "net_payout", required=True)
+            channel = _channel(row) or order_channel.get(ref.upper()) or (in_name[0] if len(in_name) == 1 else None)
+            if not channel:
+                raise RowError(f"can't tell which marketplace order {ref} is from; add a channel column or put the marketplace in the file name")
+            vals = {"net_payout": net, "sale_amount": value(row, "sale_amount")}
+            for col in settlements.DEDUCTIONS:
+                v = value(row, col)
+                vals[col] = None if v is None else v * sign
+            day = _date(row, "settlement_date", required=False)
+            key = (channel, ref, _text(row, "settlement_id", 80, required=False) or "")
+        except RowError as e:
+            fail(int(row.get("_row") or i), str(e))
+            continue
+        f = found.setdefault(key, {"settled_on": day, **{k: None for k in vals}})
+        for k, v in vals.items():
+            if v is not None:
+                f[k] = (f[k] or 0) + v
+        f["settled_on"] = f["settled_on"] or day
+
+    existing = {(s.channel, s.order_ref, s.settlement_ref): s for s in ctx.db.scalars(
+        select(SettlementLine).where(SettlementLine.business_id == ctx.business_id))}
+    for (channel, ref, settlement), vals in found.items():
+        s = existing.get((channel, ref, settlement))
+        if s is None:
+            ctx.db.add(SettlementLine(business_id=ctx.business_id, channel=channel, order_ref=ref, settlement_ref=settlement, **vals))
+            ctx.created += 1
+        elif any(getattr(s, k) != v for k, v in vals.items()):
+            for k, v in vals.items():
+                setattr(s, k, v)
+            ctx.updated += 1
+        else:
+            ctx.unchanged += 1
+
+
 WRITERS: dict[str, Callable[[Ctx, list[dict], Callable[[int, str], None]], None]] = {
     "products": _products, "sales": _sales, "returns": _returns, "supplier_quotes": _supplier_quotes,
-    "logistics": _logistics, "mandate": _mandate,
+    "logistics": _logistics, "mandate": _mandate, "settlements": _settlements,
 }
 
 
@@ -679,7 +767,7 @@ def _run_one(db: Session, business_id: int, user_id: Optional[int], user_name: s
             cols.add("eta_days")
 
     missing = [c for c in spec["required"] if c not in cols]
-    ctx = Ctx(db, business_id, user_name)
+    ctx = Ctx(db, business_id, user_name, f"{file_name} {sheet or ''}")
     if not rows:
         errors.append({"row": None, "message": "The file has no data rows."})
     elif len(rows) > MAX_ROWS:
@@ -727,8 +815,10 @@ def import_file(db: Session, business_id: int, user_id: Optional[int], user_name
     name = file_name.lower()
     digest = hashlib.sha256(content).hexdigest()
     jobs: list[tuple[str, list[dict], Optional[str]]] = []
-    if name.endswith(".csv"):
-        rows = parse_csv(content)
+    if name.endswith((".csv", ".txt", ".tsv")):
+        rows = settlements.widen(parse_csv(content))
+        if not name.endswith(".csv") and not (rows and set(settlements.REQUIRED) <= set(rows[0])):
+            raise ApiError(415, "unsupported_format", "Upload a .csv or .xlsx file. A .txt file can only be a marketplace payout report.")
         cols = list(rows[0].keys()) if rows else None
         ds = detect_dataset(name, cols) or dataset
         if not ds:
@@ -752,7 +842,7 @@ def import_file(db: Session, business_id: int, user_id: Optional[int], user_name
                 raise ApiError(422, "no_matching_sheets", "No sheet matched a dataset. Name sheets Products, Sales, Returns, "
                                                           "Supplier Quotes, Logistics or Mandate.")
     else:
-        raise ApiError(415, "unsupported_format", "Upload a .csv or .xlsx file.")
+        raise ApiError(415, "unsupported_format", "Upload a .csv, .xlsx or tab-separated .txt file.")
     jobs.sort(key=lambda j: ORDER.index(j[0]))
     results = []
     for ds, rows, sheet in jobs:

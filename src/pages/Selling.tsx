@@ -23,18 +23,20 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge'
 import { Slider } from '@/components/ui/slider'
 import type { PricingRuleConfig } from '@/data/models'
+import { ChannelPricingDialog } from '@/components/selling/ChannelPricingDialog'
 import { ProfitCalculator } from '@/components/selling/ProfitCalculator'
 
 type ChannelId = 'amazon' | 'flipkart' | 'meesho' | 'shopify' | 'instagram'
 
 interface ApiMarketplace {
-  id: ChannelId; name: string; commissionPct: number; fixedFee: number
+  id: ChannelId; name: string; commissionPct: number; fixedFee: number; shippingPerUnit: number
   connection: 'connected' | 'credentials_only' | 'not_connected'; connectionNote: string
   listings: number; revenue: number; orders: number; units: number; pendingOrders: number
 }
 interface ApiListing {
   id: string; channel: ChannelId; channelName: string; sku: string; productName: string; title: string
-  price: number; mrp: number | null; stock: number; status: 'active' | 'paused' | 'out_of_stock'; listingStatus: 'active' | 'paused'
+  /** The price this channel sells at; ownPrice = it doesn't follow the catalogue price. */
+  price: number; ownPrice: boolean; cataloguePrice: number; mrp: number | null; stock: number; status: 'active' | 'paused' | 'out_of_stock'; listingStatus: 'active' | 'paused'
   ordersCount: number; unitsSold: number; revenue: number
 }
 interface ApiOrder {
@@ -105,7 +107,8 @@ export default function Selling() {
   const [busyOrder, setBusyOrder] = useState<string | null>(null)
 
   // Reprice Modal State
-  const [repriceModal, setRepriceModal] = useState<{ open: boolean; sku: string; currentPrice: number; name: string } | null>(null)
+  const [repriceModal, setRepriceModal] = useState<{ open: boolean; sku: string; currentPrice: number; name: string; channel?: ChannelId } | null>(null)
+  const [channelPricing, setChannelPricing] = useState<{ sku: string; name: string } | null>(null)
   const [newPriceInput, setNewPriceInput] = useState('')
   const [repriceReason, setRepriceReason] = useState('Optimize for competitor pricing and seasonal demand')
 
@@ -215,7 +218,7 @@ export default function Selling() {
       return
     }
     setRepricing(true)
-    const res = await executeReprice(repriceModal.sku, priceNum, 'Seller Manual Reprice', repriceReason.trim())
+    const res = await executeReprice(repriceModal.sku, priceNum, 'Seller Manual Reprice', repriceReason.trim(), repriceModal.channel)
     setRepricing(false)
     if (res.success || res.queuedForApproval) {
       setRepriceModal(null)
@@ -247,7 +250,7 @@ export default function Selling() {
     <div className="space-y-6">
       <PageHeader
         title="Multi-Marketplace Selling & Dynamic Pricing"
-        subtitle="One catalogue price and one shared stock pool across every channel. Orders are recorded here; no marketplace API is connected."
+        subtitle="Sell at one price or set a price for each channel, from one shared stock pool. Orders are recorded here; no marketplace API is connected."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -395,6 +398,7 @@ export default function Selling() {
                     <TableCell className="tabular font-bold text-xs whitespace-nowrap text-foreground">
                       {money(l.price)}
                       {l.mrp ? <span className="ml-1 text-[10px] line-through text-muted-foreground font-normal">{money(l.mrp)}</span> : null}
+                      <span className="block text-[10px] font-normal text-muted-foreground">{l.ownPrice ? `Own price · catalogue ${money(l.cataloguePrice)}` : 'Catalogue price'}</span>
                     </TableCell>
                     <TableCell className="tabular text-xs whitespace-nowrap">
                       <span className={cx('font-semibold', l.stock <= 15 ? 'text-danger' : 'text-foreground')}>{l.stock} units</span>
@@ -413,12 +417,15 @@ export default function Selling() {
                           size="sm"
                           onClick={() => {
                             const rupees = l.price / 100
-                            setRepriceModal({ open: true, sku: l.sku, currentPrice: rupees, name: l.productName })
+                            setRepriceModal({ open: true, sku: l.sku, currentPrice: rupees, name: l.productName, channel: l.ownPrice ? l.channel : undefined })
                             setNewPriceInput(String(rupees))
                           }}
                           className="h-7 text-[11px] gap-1 text-brand-soft hover:text-brand"
                         >
                           <Tag className="h-3 w-3" /> Reprice
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => setChannelPricing({ sku: l.sku, name: l.productName })} className="h-7 gap-1 text-[11px] text-brand-soft hover:text-brand">
+                          <Layers className="h-3 w-3" /> Channel prices
                         </Button>
                         <Button variant="ghost" size="sm" onClick={() => toggleListing(l)} className="h-7 text-[11px]" aria-label={l.listingStatus === 'active' ? 'Pause listing' : 'Resume listing'}>
                           {l.listingStatus === 'active' ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
@@ -456,7 +463,7 @@ export default function Selling() {
               </Card>
             ))}
           </div>
-          <p className="text-[11px] text-muted-foreground">Net margin is estimated after channel commission, GST included in the price, ₹45/unit shipping and ₹15/unit packaging. Every order is added to Sales Analytics.</p>
+          <p className="text-[11px] text-muted-foreground">Net margin is estimated after GST, each channel’s commission, fixed fee and shipping, and ₹15/unit packaging. Every order is added to Sales Analytics.</p>
 
           <div className="card-surface overflow-x-auto">
             <Table>
@@ -571,7 +578,7 @@ export default function Selling() {
                         onValueCommit={([v]) => { void updatePricingRules({ minNetMarginPct: v }).then(() => setRuleDraft((d) => ({ ...d, minNetMarginPct: undefined }))) }}
                       />
                       <p className="text-[10px] text-muted-foreground">
-                        Net margin on the worst channel you sell on, after GST, fees, shipping, packaging and returns. Saved to your mandate.
+                        Checked on every channel with that channel’s own fees, after GST, fees, shipping, packaging and returns. Saved to your mandate.
                       </p>
                     </div>
 
@@ -627,6 +634,7 @@ export default function Selling() {
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-foreground">{item.productName}</span>
                           <span className="font-mono text-muted-foreground text-[10px]">({item.sku})</span>
+                          {item.channelName && <Badge variant="secondary" className="text-[10px]">{item.channelName} only</Badge>}
                           <Badge
                             variant="outline"
                             className={cx(
@@ -653,8 +661,7 @@ export default function Selling() {
                           : <span className="text-success font-medium">✓ Within mandate{item.marginPct !== undefined ? ` · margin ${item.marginPct}%` : ''}</span>}
                         <span>·</span>
                         <span>Agent: {item.agentResponsible}</span>
-                        <span>·</span>
-                        <span className="font-mono">{item.expectedProfitImpact}</span>
+                        {item.expectedProfitImpact && <><span>·</span><span className="font-mono">{item.expectedProfitImpact}</span></>}
                       </div>
                     </div>
                   ))}
@@ -793,7 +800,7 @@ export default function Selling() {
               <Label>MRP (₹, optional)</Label>
               <Input type="number" min={0} value={draft.mrp} onChange={(e) => setDraft({ ...draft, mrp: e.target.value })} className="h-9 text-xs" />
             </div>
-            <p className="text-[11px] text-muted-foreground">The listing sells at your catalogue price and from your shared stock. Change the price with Reprice so every channel stays in step.</p>
+            <p className="text-[11px] text-muted-foreground">The listing starts at your catalogue price and sells from your shared stock. To charge a different price here, use Channel prices after you publish it.</p>
           </div>
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => setCreateOpen(false)}>Cancel</Button>
@@ -872,13 +879,15 @@ export default function Selling() {
         </DialogContent>
       </Dialog>
 
+      {channelPricing && <ChannelPricingDialog key={channelPricing.sku} sku={channelPricing.sku} name={channelPricing.name} onClose={() => setChannelPricing(null)} />}
+
       {/* Manual Reprice Modal */}
       <Dialog open={!!repriceModal} onOpenChange={(o) => !o && setRepriceModal(null)}>
         <DialogContent className="border-border bg-popover sm:max-w-md">
           {repriceModal && (
             <>
               <DialogHeader>
-                <DialogTitle className="text-base">Reprice: {repriceModal.name}</DialogTitle>
+                <DialogTitle className="text-base">Reprice{repriceModal.channel ? ` on ${CHANNEL_NAMES[repriceModal.channel]}` : ''}: {repriceModal.name}</DialogTitle>
               </DialogHeader>
 
               <div className="space-y-3 py-2 text-xs">
@@ -886,6 +895,10 @@ export default function Selling() {
                   <span className="text-muted-foreground">Current Price:</span>
                   <strong className="text-base text-foreground font-mono">{formatINR(repriceModal.currentPrice)}</strong>
                 </div>
+
+                <p className="text-[11px] text-muted-foreground">{repriceModal.channel
+                  ? 'This channel has its own price, so only its price changes.'
+                  : 'This changes the catalogue price, and every channel that follows it.'}</p>
 
                 <div className="space-y-1">
                   <Label>New Price (INR)</Label>
@@ -910,7 +923,7 @@ export default function Selling() {
 
                 <div className="rounded-lg border border-border bg-card/60 p-2.5 text-[11px] text-muted-foreground space-y-1">
                   <p className="font-semibold text-foreground">Backend Guardrail Check:</p>
-                  <p>• Minimum Net Margin Floor: {pricingRules.minNetMarginPct}% (every channel)</p>
+                  <p>• Minimum Net Margin Floor: {pricingRules.minNetMarginPct}% ({repriceModal.channel ? 'this channel' : 'every channel at this price'})</p>
                   <p>• Suggested prices: whole rupees{pricingRules.charmPricing ? ', ending in 9' : ''}</p>
                   <p>• Max Single Price Movement: ±{pricingRules.maxPriceChangePct}%</p>
                   <p>• Max Discount: {pricingRules.maxDiscountPct}%</p>

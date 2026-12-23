@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .models import (
-    RFQ, ActivityEvent, AgentCall, AgentRun, Approval, AuthSession, EmailVerification, ImportBatch, Business, CompetitorPrice, Escrow, LogisticsQuote, Mandate, Negotiation,
+    RFQ, ActivityEvent, AgentCall, AgentOutcome, AgentRun, Approval, ChannelFee, SettlementLine, AuthSession, EmailVerification, ImportBatch, Business, CompetitorPrice, Escrow, LogisticsQuote, Mandate, Negotiation,
     MarketplaceListing, MarketplaceOrder, NegotiationMessage, PriceChange, Product, ReturnStat, SalesChannelDaily, SalesDaily, ServiceAgent,
     StockMovement, Supplier, SupplierQuote, User, WalletTxn, FestivalEvent,
 )
@@ -127,14 +127,19 @@ def split_demo_day(units: int, orders: int, weights: dict[str, float], rng: rand
     return {c: (u[c], o.get(c, 0)) for c in weights if u[c]}
 
 
-def add_demo_day(db: Session, bid: int, sku: str, day: date, units: int, orders: int, price: int) -> None:
-    """One day's demo sales: the total row plus its channel split."""
-    db.add(SalesDaily(business_id=bid, day=day, sku=sku, units=units, orders=orders, revenue=units * price))
+def add_demo_day(db: Session, bid: int, sku: str, day: date, units: int, orders: int, price: int,
+                 channel_prices: dict[str, int] | None = None) -> None:
+    """One day's demo sales: the total row plus its channel split. ``channel_prices``: channels with a price of their own."""
     if not units:
+        db.add(SalesDaily(business_id=bid, day=day, sku=sku, units=0, orders=orders, revenue=0))
         return
+    revenue = 0
     weights = {c: DEMO_CHANNEL_MIX[c] for c in demo_channels(sku)}
     for c, (cu, co) in split_demo_day(units, orders, weights, random.Random(f"demo-channels:{sku}:{day.isoformat()}")).items():
-        db.add(SalesChannelDaily(business_id=bid, day=day, sku=sku, channel=c, units=cu, orders=co, revenue=cu * price))
+        sold = cu * (channel_prices or {}).get(c, price)
+        revenue += sold
+        db.add(SalesChannelDaily(business_id=bid, day=day, sku=sku, channel=c, units=cu, orders=co, revenue=sold))
+    db.add(SalesDaily(business_id=bid, day=day, sku=sku, units=units, orders=orders, revenue=revenue))
 
 
 def seed_network(db: Session) -> None:
@@ -200,7 +205,7 @@ def clear_store(db: Session, bid: int) -> None:
     # and escrow balances only make sense next to the ledger that funded them.
     neg_ids = select(Negotiation.id).where(Negotiation.business_id == bid)
     db.execute(delete(NegotiationMessage).where(NegotiationMessage.negotiation_id.in_(neg_ids)))
-    for model in (ImportBatch, Approval, Escrow, StockMovement, PriceChange, MarketplaceOrder, MarketplaceListing, Negotiation, RFQ, SalesDaily, SalesChannelDaily, FestivalEvent, ReturnStat, CompetitorPrice, WalletTxn,
+    for model in (AgentOutcome, SettlementLine, ChannelFee, ImportBatch, Approval, Escrow, StockMovement, PriceChange, MarketplaceOrder, MarketplaceListing, Negotiation, RFQ, SalesDaily, SalesChannelDaily, FestivalEvent, ReturnStat, CompetitorPrice, WalletTxn,
                   ActivityEvent, AgentCall, Product):
         db.execute(delete(model).where(model.business_id == bid))
     for model in (SupplierQuote, LogisticsQuote, Supplier):  # the seller's own imported network data
@@ -239,7 +244,9 @@ def load_demo_business(db: Session, business: Business, user: User, with_deals: 
             units = max(0, round(p["avg"] * growth * weekly * noise))
             # Most orders are single units; a share are multi-unit baskets.
             orders = units if units < 2 else max(1, round(units / (1.08 + rng.random() * 0.2)))
-            add_demo_day(db, bid, p["sku"], day, units, orders, rupees(p["price"]))
+            repriced = DEMO_REPRICE if with_deals and p["sku"] == DEMO_REPRICE["sku"] else None
+            price = repriced["old_price"] if repriced and d > repriced["days_ago"] else p["price"]
+            add_demo_day(db, bid, p["sku"], day, units, orders, rupees(price))
 
     for pin, city, sku, orders, rets in DEMO_RETURNS:
         db.add(ReturnStat(business_id=bid, pincode=pin, city=city, sku=sku, orders=orders, returns=rets))
@@ -288,6 +295,8 @@ def load_demo_business(db: Session, business: Business, user: User, with_deals: 
     ensure_mandate(db, business)
     if with_deals:
         _seed_demo_deals(db, business, user)
+        _seed_demo_reprice(db, business)
+        _seed_demo_payouts(db, business)
     business.demo_loaded = True
     business.agent_status = "active"
     db.commit()
@@ -297,7 +306,7 @@ def load_demo_business(db: Session, business: Business, user: User, with_deals: 
 DEMO_DEALS = [
     ("BOT-004", "SUP-B", 100, 290, timedelta(days=6), "released"),
     ("EAR-001", "SUP-B", 150, 182, timedelta(days=2), "dispatched"),
-    ("LED-005", "SUP-B", 50, 590, timedelta(hours=20), "locked"),
+    ("LED-005", "SUP-B", 50, 590, timedelta(hours=26), "locked"),
     ("YOG-002", "SUP-C", 100, 370, timedelta(hours=3), "offer"),
 ]
 
@@ -321,7 +330,7 @@ def _seed_demo_deals(db: Session, business: Business, user: User) -> None:
         try:
             rfq, neg, _ = neg_svc.create_rfq(db, bid, user.id, supplier_id=supplier_id, sku=sku, quantity=qty,
                                              target_unit_price=rupees(target), delivery_location=business.location_text or "Jaipur",
-                                             delivery_days=7, idempotency_key=f"demo-deal-{sku}")
+                                             delivery_days=7, idempotency_key=f"demo-deal-{sku}", origin="agent")
             esc = None
             if neg.strategy_status == "pending_approval":
                 # The sample deals show the seller approving EcomMind's negotiation plan.
@@ -341,6 +350,75 @@ def _seed_demo_deals(db: Session, business: Business, user: User) -> None:
         except ApiError:
             continue  # e.g. the seller paused all agents before reloading the demo; the rest of the demo still loads
         _backdate_deal(db, rfq, neg, esc, now - ago)
+
+
+# A price change EcomMind made in the demo's recent past, so its result can be measured on the sample sales.
+DEMO_REPRICE = {"sku": "BOT-004", "old_price": 629, "days_ago": 9}
+
+
+def _seed_demo_reprice(db: Session, business: Business) -> None:
+    from .services import pricing, unit_economics as ue
+
+    p = db.scalar(select(Product).where(Product.business_id == business.id, Product.sku == DEMO_REPRICE["sku"]))
+    m = ensure_mandate(db, business)
+    old, when = rupees(DEMO_REPRICE["old_price"]), _today_at(6, 0) - timedelta(days=DEMO_REPRICE["days_ago"])
+    ev = pricing.evaluate(p, p.price, m, "agent", ue.selling_channels(db, p), old_price=old)
+    pc = PriceChange(id=new_id("PRC"), business_id=business.id, sku=p.sku, product_name=p.name, old_price=old, new_price=p.price,
+                     pct_change=ev.pct_change, margin_pct=ev.margin_pct, reason="Cheapest competitor rose; moved up inside your price band.",
+                     source="agent", actor="EcomMind", seller_override=False, safeguards=ev.safeguards(m), created_at=when)
+    db.add(pc)
+    db.add(ActivityEvent(business_id=business.id, time=when, agent="EcomMind", product=p.name, status="success", ref=pc.id,
+                         action=f"Repriced {p.name}: {pricing.inr(old)} → {pricing.inr(p.price)} ({ev.pct_change:+g}%)", detail=pc.reason))
+
+
+def _seed_demo_payouts(db: Session, business: Business) -> None:
+    """Sample orders taken from the demo's recorded sales, and the payouts a marketplace report would show for them.
+
+    Most payouts are exactly what was expected. A few carry the mistakes sellers look for: a commission above the
+    rate, a heavier shipping slab, a penalty, tax collected at the old rate and a payout that never came."""
+    from .services import orders as orders_svc, settlements, unit_economics as ue
+
+    db.flush()
+    bid, today = business.id, ist_today()
+    channels = ue.channels(db, bid)
+    products = {p.sku: p for p in db.scalars(select(Product).where(Product.business_id == bid)).all()}
+    prefix = {"amazon": "408-55", "flipkart": "OD43", "meesho": "2190", "shopify": "UN-1", "instagram": "IG-7"}
+    order = ["amazon", "flipkart", "meesho", "amazon", "flipkart", "shopify", "amazon", "meesho", "instagram"]
+    skus = list(products)
+    for i in range(27):
+        day, channel, c = today - timedelta(days=13 + i), order[i % len(order)], channels[order[i % len(order)]]
+        sale = next((s for s in (db.scalar(select(SalesChannelDaily).where(
+            SalesChannelDaily.business_id == bid, SalesChannelDaily.day == day, SalesChannelDaily.channel == channel,
+            SalesChannelDaily.sku == skus[(i + k) % len(skus)])) for k in range(len(skus))) if s and s.units), None)
+        if not sale:
+            continue
+        p = products[sale.sku]
+        placed = datetime.combine(day, time(11, 0), IST).astimezone(timezone.utc) + timedelta(minutes=17 * i)
+        delivered = placed + timedelta(days=3)
+        ref = f"{prefix[channel]}{70412 + i * 137}"
+        o = MarketplaceOrder(id=new_id("ORD"), business_id=bid, channel=channel, listing_id=f"LST-{channel[:3].upper()}-{p.sku}-{bid}",
+                             sku=p.sku, product_name=p.name, **orders_svc.order_money(p, c, sale.revenue // sale.units, 1),
+                             status="returned" if i in (11, 20) else "delivered", sale_day=day, external_order_id=ref,
+                             idempotency_key=f"demo-order-{i}", created_at=placed, dispatched_at=placed + timedelta(days=1),
+                             delivered_at=delivered, returned_at=delivered + timedelta(days=4) if i in (11, 20) else None)
+        db.add(o)
+        settled = day + timedelta(days=11)
+        if settled >= today or i == 16:  # not due yet, or the one the marketplace missed
+            continue
+        x = settlements.expected(o)
+        paid = {"commission": x["commission"] - (o.fixed_fee if o.status == "delivered" else x["commission"]), "fixed_fee": o.fixed_fee,
+                "shipping_fee": x["shipping"], "other_fee": 0, "tcs": x["tcs"], "tds": x["tds"]}
+        if i == 9:
+            paid["commission"] = round(o.gross_amount * 0.17)
+        elif i == 10:
+            paid["shipping_fee"] = rupees(72)
+        elif i == 15:
+            paid["other_fee"] = rupees(50)
+        elif i == 12:
+            paid["tcs"] *= 2
+        paid["gst_on_fees"] = round((paid["commission"] + paid["fixed_fee"] + paid["shipping_fee"] + paid["other_fee"]) * 0.18)
+        db.add(SettlementLine(business_id=bid, channel=channel, order_ref=ref, settlement_ref=f"{channel[:3].upper()}-{settled:%d%m%y}",
+                              settled_on=settled, sale_amount=x["sale"], net_payout=x["sale"] - sum(paid.values()), **paid))
 
 
 def _backdate_deal(db: Session, rfq: RFQ, neg: Negotiation, esc: Escrow | None, start: datetime) -> None:
@@ -404,6 +482,8 @@ def refresh_demo_sales(db: Session, business: Business) -> int:
         days = set(db.scalars(select(SalesDaily.day).where(SalesDaily.business_id == business.id, SalesDaily.sku == p.sku)).all())
         if not days:
             continue  # this SKU never had demo history (e.g. re-created by hand); leave it alone
+        own_prices = dict(db.execute(select(MarketplaceListing.channel, MarketplaceListing.price).where(
+            MarketplaceListing.business_id == business.id, MarketplaceListing.sku == p.sku, MarketplaceListing.price.is_not(None))).all())
         day = max(min(days), today - timedelta(days=89))
         while day <= today:
             if day not in days:
@@ -411,7 +491,7 @@ def refresh_demo_sales(db: Session, business: Business) -> int:
                 # A channel split left behind without its day total is replaced along with it.
                 db.execute(delete(SalesChannelDaily).where(SalesChannelDaily.business_id == business.id,
                                                            SalesChannelDaily.sku == p.sku, SalesChannelDaily.day == day))
-                add_demo_day(db, business.id, p.sku, day, units, orders, p.price)
+                add_demo_day(db, business.id, p.sku, day, units, orders, p.price, own_prices)
                 added += 1
             day += timedelta(days=1)
     if added:

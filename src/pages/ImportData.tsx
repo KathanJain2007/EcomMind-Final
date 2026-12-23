@@ -35,6 +35,7 @@ const SLOTS: SlotDef[] = [
   { key: 'returns', sampleKey: 'returns', label: 'Returns_By_Pincode.csv', desc: 'Orders and returns per pincode. Feeds return risk.', cols: ['pincode', 'sku', 'orders', 'returns'], optional: ['city'] },
   { key: 'supplier_quotes', sampleKey: 'suppliers', label: 'Supplier_Quotes.csv', desc: 'Your suppliers’ unit prices. Used for supplier recommendations.', cols: ['supplier', 'sku', 'unit_price', 'delivery_days'], optional: ['moq', 'available_qty', 'valid_until'] },
   { key: 'logistics', sampleKey: 'logistics', label: 'Logistics_Quotes.csv', desc: 'Courier costs and delivery times.', cols: ['courier', 'cost_per_500g', 'eta_days'], optional: ['service', 'rating', 'cod'] },
+  { key: 'settlements', sampleKey: 'settlements', label: 'Marketplace_Payouts.csv', desc: 'The payout or settlement report you download from Amazon, Flipkart or Meesho. Checked against your recorded orders on the Payouts page.', cols: ['order_id', 'net_payout'], optional: ['channel', 'settlement_id', 'settlement_date', 'sale_amount', 'commission', 'fixed_fee', 'shipping_fee', 'other_fee', 'gst_on_fees', 'tcs', 'tds'] },
   { key: 'mandate', sampleKey: 'mandate', label: 'Seller_Mandate.csv', desc: 'Your autonomous spending limits (₹).', cols: ['daily_budget', 'max_order_value', 'max_per_call_cost'], optional: [] },
 ]
 
@@ -75,7 +76,7 @@ export default function ImportData() {
       for (const file of Array.from(files)) {
         if (file.size > 10 * 1024 * 1024) { toast.error(`${file.name} exceeds the 10 MB limit`); continue }
         const lower = file.name.toLowerCase()
-        if (!lower.endsWith('.csv') && !lower.endsWith('.xlsx')) { toast.error(`${file.name}: upload CSV or XLSX files only`); continue }
+        if (!/\.(csv|xlsx|txt|tsv)$/.test(lower)) { toast.error(`${file.name}: upload CSV or XLSX files, or a .txt payout report`); continue }
         try {
           afterImport(await uploadImport(file, { dataset: target }))
         } catch (e) {
@@ -103,7 +104,8 @@ export default function ImportData() {
 
   const loadSamples = async () => {
     // Real imports of the sample files, through the same service as any upload.
-    await handleFiles(SLOTS.map(sampleFile))
+    // Payouts are left out: their order numbers only mean something next to the orders they pay for.
+    await handleFiles(SLOTS.filter((s) => s.key !== 'settlements').map(sampleFile))
   }
 
   return (
@@ -158,9 +160,9 @@ export default function ImportData() {
             <p className="text-sm font-medium">{busy ? 'Importing…' : 'Drag & drop files here'}</p>
             <p className="mt-1 text-xs text-muted-foreground">
               Uploading to: <span className="font-medium text-brand-soft">{SLOTS.find((s) => s.key === target)?.label}</span> — filenames auto-match the right dataset.
-              One XLSX workbook with sheets named Products, Sales, Returns, Supplier Quotes, Logistics or Mandate works too.
+              One XLSX workbook with sheets named Products, Sales, Returns, Supplier Quotes, Logistics, Payouts or Mandate works too.
             </p>
-            <p className="mt-1 text-[11px] text-muted-foreground/70">CSV or XLSX · max 10 MB per file · re-uploading the same file changes nothing</p>
+            <p className="mt-1 text-[11px] text-muted-foreground/70">CSV or XLSX (payout reports can also be .txt) · max 10 MB per file · re-uploading the same file changes nothing</p>
             <div className="mt-4 flex gap-2">
               <Button size="sm" className="btn-glow border-0 text-white" onClick={() => fileRef.current?.click()} disabled={busy}>
                 <Upload className="h-3.5 w-3.5" aria-hidden /> Browse files
@@ -178,7 +180,7 @@ export default function ImportData() {
                 <Download className="h-3.5 w-3.5" aria-hidden /> Download sample
               </Button>
             </div>
-            <input ref={fileRef} type="file" accept=".csv,.xlsx" multiple className="sr-only" aria-label="Upload data files" onChange={(e) => { if (e.target.files) void handleFiles(e.target.files); e.target.value = '' }} />
+            <input ref={fileRef} type="file" accept=".csv,.xlsx,.txt,.tsv" multiple className="sr-only" aria-label="Upload data files" onChange={(e) => { if (e.target.files) void handleFiles(e.target.files); e.target.value = '' }} />
           </div>
         </CardContent>
       </Card>

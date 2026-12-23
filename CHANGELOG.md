@@ -1,5 +1,42 @@
 # Changelog
 
+## Phase 3: profit and pricing (2026-12-23)
+
+### Added
+- **Net profit.**
+  - Net profit = revenue − GST − commission − fixed fees − shipping − packaging − returns and failed deliveries − product cost.
+  - One service (`backend/app/services/profit.py`) feeds Overview, Sales Analytics, the financial report and the new P&L page, so a period shows the same figure on each.
+- **Profit & Loss page** (`/profit`). Any period up to 365 days or a calendar month, filtered by channel and product, broken down by channel, product and month, with CSV export.
+- **Your own fee rates.** Commission, fee per order and shipping per unit can be set for each channel on the P&L page. They replace the estimates in profit, channel prices, guardrails and new orders.
+- **Channel prices** (Selling → Channel prices).
+  - One price everywhere, a price per channel, or **equal net margin**, which works out each channel's price from its own fees.
+  - The mandate's margin floor, price band and discount cap are checked for each channel separately. A channel that needs approval doesn't hold up the others.
+  - Festival markdowns also reach channels that have their own price.
+- **Payouts page** (`/payouts`).
+  - Imports marketplace payout reports: CSV, Excel, or Amazon's tab-separated settlement file.
+  - Compares each payout with what the order should have paid, and flags fee overcharges, unexplained short payments, overdue payouts and TCS/TDS differences. Claims export as CSV.
+- **Agent results** (Agent Activity → Agent results). Each executed negotiation, restock and reprice has an outcome, shown next to what the agents charged. Negotiation savings are recorded amounts; stockouts avoided and margin changes are labelled estimates, each with its working.
+- **Demo data.** 27 sample orders with payout reports, a past reprice and agent deals. "Reload Demo" recreates the same set.
+- **Tests.** `backend/tests/test_phase3.py` and `src/lib/finance.test.ts`.
+
+### Changed
+- **Overview "Estimated Profit" is now "Net Profit"**, with gross profit underneath. The figure is lower because it now includes GST and every fee.
+- **Returns cost more than before.** A returned unit now loses its margin (the sale is refunded) and pays shipping back. Net margins and floor prices shift slightly everywhere, including the Profit Calculator.
+- Sales Analytics shows net profit and net margin per product and channel.
+- A smaller loss than last period now counts as an improvement.
+- The landing page screenshot shows the new Overview.
+
+### Limits
+- Product cost, return rates and fee rates are today's values applied to the whole period; their history isn't stored.
+- Payouts match on the marketplace's order number, so orders need that number recorded.
+- Only Amazon's settlement columns were confirmed against official documentation. Flipkart and Meesho reports are read by common column names and need testing with real files.
+
+### Still simulated
+- All money. The P&L and Payouts pages only report; nothing is paid, collected or claimed.
+- Marketplace connections. Payout reports are files you upload, and channel prices have to be changed in your seller account too.
+- Fee rates are published estimates until you enter your own.
+- The demo's orders, payout reports and agent deals.
+
 ## Phase 2: landing page, public pages, path routes, SEO and sign-up (2026-12-10)
 
 ### Added

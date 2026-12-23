@@ -13,7 +13,7 @@ from ..deps import current_business, idempotency_key
 from ..errors import ApiError
 from ..integrations import marketplaces as mk
 from ..models import Business, MarketplaceListing, MarketplaceOrder, Product, StockMovement
-from ..services import metrics
+from ..services import metrics, unit_economics as ue
 from ..services import orders as svc
 from ..services.ledger import log_activity
 
@@ -36,10 +36,11 @@ def marketplaces(days: int = Query(default=30, ge=1, le=365), biz: Business = De
     w = metrics.window(days)
     sales = {c["channel"]: c for c in metrics.by_channel(db, biz.id, w)}
     out = []
-    for ch in mk.CHANNELS.values():
+    for ch in ue.channels(db, biz.id).values():
         status, note = mk.connection_status(ch)
         c = sales.get(ch.id, {"revenue": 0, "orders": 0, "units": 0})
         out.append({"id": ch.id, "name": ch.name, "commissionPct": ch.commission_pct, "fixedFee": ch.fixed_fee,
+                    "shippingPerUnit": ch.shipping_per_unit,
                     "connection": status, "connectionNote": note, "credentialsRequired": list(ch.credential_env),
                     "apiDocs": ch.docs, "listings": int(lc.get(ch.id, 0)), "revenue": c["revenue"], "orders": c["orders"],
                     "units": c["units"], "pendingOrders": int(pending.get(ch.id, 0))})
@@ -86,7 +87,7 @@ def update_listing(listing_id: str, body: ListingPatch, biz: Business = Depends(
     if not l or l.business_id != biz.id:
         raise ApiError(404, "listing_not_found", "Listing not found.")
     p = db.scalar(select(Product).where(Product.business_id == biz.id, Product.sku == l.sku))
-    if body.mrp is not None and p and body.mrp < p.price:
+    if body.mrp is not None and p and body.mrp < svc.price_on(l, p):
         raise ApiError(422, "invalid_mrp", "MRP can't be below the selling price.", field="mrp")
     if body.status and body.status != l.status:
         l.status = body.status

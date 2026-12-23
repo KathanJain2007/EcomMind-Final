@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import {
   Activity as ActivityIcon, ArrowDown, ArrowUp, BarChart3, ChevronLeft, ChevronRight, CircleCheck, CircleX, Download,
-  FileText, Handshake, KeyRound, Loader2, OctagonAlert, Package, Search, ShieldCheck, Wallet, X, Zap,
+  FileText, Handshake, KeyRound, Loader2, OctagonAlert, Package, Search, PiggyBank, ShieldCheck, Wallet, X, Zap,
 } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { toast } from 'sonner'
@@ -13,6 +13,7 @@ import { cx, formatDateTime, formatPaise } from '@/lib/format'
 import { ChartCard, ChartEmpty, ChartSkeleton, MetricCard, PageHeader, PanelError, StatusBadge } from '@/components/common'
 import { ActivityTimeline } from '@/components/ActivityTimeline'
 import { ApprovalsPanel, MandatesPanel } from '@/components/activity/AutonomyPanels'
+import { AgentResults } from '@/components/activity/AgentResults'
 import { ReportsManager } from '@/components/ReportsManager'
 import { CountUp } from '@/components/CountUp'
 import { CHART_ANIMATE, tooltipStyle } from '@/lib/chartTheme'
@@ -28,6 +29,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 const TABS = [
   { id: 'overview', label: 'Activity overview', icon: ActivityIcon },
+  { id: 'results', label: 'Agent results', icon: PiggyBank },
   { id: 'executions', label: 'Execution history', icon: Zap },
   { id: 'transactions', label: 'Transaction history', icon: Wallet },
   { id: 'log', label: 'Activity log', icon: FileText },
@@ -191,6 +193,7 @@ export default function Activity() {
       </div>
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
         {tab === 'overview' && <OverviewTab onOpen={setTab} />}
+        {tab === 'results' && <AgentResults />}
         {tab === 'executions' && <ExecutionsTab />}
         {tab === 'transactions' && <TransactionsTab />}
         {tab === 'log' && <LogTab />}

@@ -85,7 +85,7 @@ interface SalesReport {
 }
 interface FinancialReport {
   window: MetricWindow
-  lines: Record<'revenue' | 'gst' | 'commission' | 'shipping' | 'packaging' | 'returns' | 'cogs' | 'grossProfit' | 'netContribution', number>
+  lines: Record<'revenue' | 'gst' | 'commission' | 'fixedFees' | 'shipping' | 'packaging' | 'returns' | 'cogs' | 'grossProfit' | 'netProfit', number>
   netMarginPct: number | null
   method: string
 }
@@ -192,19 +192,20 @@ export function ReportsManager() {
           ['GST collected', 'Tax', `-${formatPaise(l.gst)}`, pct(l.gst), '18% taken out of the selling price'],
           ['Cost of Goods Sold (COGS)', 'Procurement Expense', `-${formatPaise(l.cogs)}`, pct(l.cogs), 'Units sold × current unit cost'],
           ['Gross Profit', 'Operating Margin', formatPaise(l.grossProfit), pct(l.grossProfit), 'Revenue minus COGS'],
-          ['Marketplace Commissions & Fees', 'Channel Fees', `-${formatPaise(l.commission)}`, pct(l.commission), 'Each channel\'s commission % and fixed fee per order'],
-          ['Shipping', 'Fulfilment', `-${formatPaise(l.shipping)}`, pct(l.shipping), '₹45 per unit'],
+          ['Marketplace Commissions', 'Channel Fees', `-${formatPaise(l.commission)}`, pct(l.commission), 'Each channel\'s commission %'],
+          ['Marketplace Fixed Fees', 'Channel Fees', `-${formatPaise(l.fixedFees)}`, pct(l.fixedFees), 'Each channel\'s fee per order'],
+          ['Shipping', 'Fulfilment', `-${formatPaise(l.shipping)}`, pct(l.shipping), 'Each channel\'s shipping rate per unit'],
           ['Packaging', 'Fulfilment', `-${formatPaise(l.packaging)}`, pct(l.packaging), '₹15 per unit'],
-          ['Expected Returns', 'Reverse Logistics', `-${formatPaise(l.returns)}`, pct(l.returns), 'Return rate × (two-way shipping + packaging)'],
-          ['Net Contribution', 'Bottom Line', formatPaise(l.netContribution), `${r.netMarginPct ?? 0}%`, 'Before overheads and income tax'],
+          ['Expected Returns', 'Reverse Logistics', `-${formatPaise(l.returns)}`, pct(l.returns), 'Return rate × (refunded margin + shipping back)'],
+          ['Net Profit', 'Bottom Line', formatPaise(l.netProfit), `${r.netMarginPct ?? 0}%`, 'Before overheads and income tax'],
         ]
         const summaryCards: PDFSummaryCard[] = [
           { label: 'Gross Revenue', value: formatPaise(l.revenue) },
           { label: 'Gross Profit', value: formatPaise(l.grossProfit) },
-          { label: 'Net Contribution', value: formatPaise(l.netContribution) },
+          { label: 'Net Profit', value: formatPaise(l.netProfit) },
           { label: 'Net Margin', value: `${r.netMarginPct ?? 0}%` },
         ]
-        return { headers, rows, summaryCards, note: `${r.window.label} ${r.method}`, totalRevenue: l.revenue / 100, profitEstimate: l.netContribution / 100 }
+        return { headers, rows, summaryCards, note: `${r.window.label} ${r.method}`, totalRevenue: l.revenue / 100, profitEstimate: l.netProfit / 100 }
       }
 
       case 'supplier': {

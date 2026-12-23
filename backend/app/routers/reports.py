@@ -14,13 +14,12 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..deps import current_business
 from ..errors import ApiError
-from ..integrations import marketplaces as mk
 from ..models import Business, Product
-from ..services import intelligence, metrics, replenishment, supplier_ledger, unit_economics as ue
+from ..services import intelligence, metrics, profit, replenishment, supplier_ledger
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
-CHANNEL_NAMES = {c.id: c.name for c in mk.CHANNELS.values()} | {metrics.UNASSIGNED: "Unassigned"}
+CHANNEL_NAMES = profit.CHANNEL_NAMES
 
 
 def _pct(part: float, whole: float) -> Optional[float]:
@@ -49,37 +48,11 @@ def sales(days: int = Query(default=30, ge=1, le=365), sku: Optional[str] = None
 
 @router.get("/financial")
 def financial(days: int = Query(default=30, ge=1, le=365), biz: Business = Depends(current_business), db: Session = Depends(get_db)):
-    """Contribution estimate per channel with the Profit Calculator's fee model. Fees are estimates until
-    settlement reports are imported (Phase 3)."""
+    """The P&L totals (services/profit.py) as a report: the same figures as the P&L page and Overview."""
     w = metrics.window(days)
-    products = {p.sku: p for p in db.scalars(select(Product).where(Product.business_id == biz.id)).all()}
-    lines = {"revenue": 0, "gst": 0, "commission": 0, "shipping": 0, "packaging": 0, "returns": 0, "cogs": 0}
-    chans = list(mk.CHANNELS.values())
-    avg = mk.Channel("unassigned", "Unassigned", sum(c.commission_pct for c in chans) / len(chans),
-                     round(sum(c.fixed_fee for c in chans) / len(chans)))
-    for p in products.values():
-        for ch in metrics.by_channel(db, biz.id, w, skus=[p.sku]):
-            if not ch["units"]:
-                continue
-            c = mk.get(ch["channel"]) or avg
-            unit_price = ch["revenue"] / ch["units"]
-            e = ue.unit_economics(price=round(unit_price), cost=p.cost, commission_pct=c.commission_pct, fixed_fee=0,
-                                  return_rate=p.return_rate or 0.0)
-            lines["revenue"] += ch["revenue"]
-            lines["gst"] += round(e.gst * ch["units"])
-            lines["commission"] += round(ch["revenue"] * c.commission_pct / 100 + c.fixed_fee * ch["orders"])
-            lines["shipping"] += e.shipping * ch["units"]
-            lines["packaging"] += e.packaging * ch["units"]
-            lines["returns"] += round(e.returns * ch["units"])
-            lines["cogs"] += p.cost * ch["units"]
-    net = lines["revenue"] - sum(v for k, v in lines.items() if k != "revenue")
-    lines["grossProfit"] = lines["revenue"] - lines["cogs"]
-    lines["netContribution"] = net
-    return {"window": w.out(), "lines": lines, "netMarginPct": _pct(net, lines["revenue"]),
-            "grossMarginPct": _pct(lines["grossProfit"], lines["revenue"]),
-            "method": "Revenue from your sales records. GST is taken out of the price (18%); commission and fixed fees per channel "
-                      "(unassigned sales use the average across channels); ₹45 shipping and ₹15 packaging per unit; expected returns "
-                      "from each product's return rate; COGS at current unit cost. Fees are estimates until you import settlement reports."}
+    t = profit.totals(db, biz.id, w)
+    return {"window": w.out(), "lines": t, "netMarginPct": t["netMarginPct"], "grossMarginPct": t["grossMarginPct"],
+            "method": profit.METHOD}
 
 
 @router.get("/inventory")

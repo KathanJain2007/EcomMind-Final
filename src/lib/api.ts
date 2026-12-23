@@ -197,6 +197,9 @@ export interface ApiPriceChange {
   id: string
   sku: string
   productName: string
+  /** null = the catalogue price */
+  channel: string | null
+  channelName: string | null
   oldPrice: number
   newPrice: number
   pctChange: number

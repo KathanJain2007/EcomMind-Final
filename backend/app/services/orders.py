@@ -18,6 +18,7 @@ from ..errors import ApiError
 from ..integrations import marketplaces as mk
 from ..models import MarketplaceListing, MarketplaceOrder, Product, ReturnStat, SalesChannelDaily, SalesDaily, StockMovement
 from ..security import new_id
+from . import unit_economics as ue
 from .ledger import IST, log_activity
 
 LOW_STOCK_DAYS = 7
@@ -85,6 +86,11 @@ def _return_stat(db: Session, business_id: int, pincode: str, city: Optional[str
 
 # --------------------------------------------------------------------------- listings
 
+def price_on(l: MarketplaceListing, p: Product) -> int:
+    """What a listing sells at: its channel's own price, otherwise the catalogue price."""
+    return l.price or p.price
+
+
 def listing_stats(db: Session, business_id: int) -> dict[str, dict]:
     rows = db.execute(select(MarketplaceOrder.listing_id, MarketplaceOrder.quantity, MarketplaceOrder.gross_amount, MarketplaceOrder.status)
                       .where(MarketplaceOrder.business_id == business_id)).all()
@@ -108,7 +114,8 @@ def listing_out(l: MarketplaceListing, p: Optional[Product], stats: dict) -> dic
     if p and p.paused and status == "active":
         status = "paused"
     return {"id": l.id, "channel": l.channel, "channelName": ch.name if ch else l.channel, "sku": l.sku,
-            "productName": p.name if p else l.sku, "title": l.title, "price": p.price if p else 0, "mrp": l.mrp,
+            "productName": p.name if p else l.sku, "title": l.title, "price": price_on(l, p) if p else 0,
+            "ownPrice": l.price is not None, "cataloguePrice": p.price if p else 0, "mrp": l.mrp,
             "stock": stock, "status": status, "listingStatus": l.status, "externalListingId": l.external_listing_id,
             "commissionPct": ch.commission_pct if ch else 0, "ordersCount": st["orders"], "unitsSold": st["units"],
             "revenue": st["revenue"], "createdAt": l.created_at.isoformat(), "updatedAt": l.updated_at.isoformat()}
@@ -141,11 +148,22 @@ def order_out(o: MarketplaceOrder) -> dict:
     iso = lambda d: d.isoformat() if d else None  # noqa: E731
     return {"id": o.id, "channel": o.channel, "channelName": ch.name if ch else o.channel, "listingId": o.listing_id,
             "sku": o.sku, "productName": o.product_name, "quantity": o.quantity, "unitPrice": o.unit_price,
-            "grossAmount": o.gross_amount, "commission": o.commission, "shippingCost": o.shipping_cost,
+            "grossAmount": o.gross_amount, "commission": o.commission, "fixedFee": o.fixed_fee, "shippingCost": o.shipping_cost,
             "packagingCost": o.packaging_cost, "taxAmount": o.tax_amount, "netProfit": o.net_profit, "status": o.status,
             "customerCity": o.customer_city, "customerState": o.customer_state, "customerPincode": o.customer_pincode,
             "externalOrderId": o.external_order_id, "createdAt": iso(o.created_at), "dispatchedAt": iso(o.dispatched_at),
             "deliveredAt": iso(o.delivered_at), "cancelledAt": iso(o.cancelled_at), "returnedAt": iso(o.returned_at)}
+
+
+def order_money(p: Product, ch: mk.Channel, unit_price: int, quantity: int) -> dict:
+    """The amounts stored on an order when it is recorded, at the seller's fee rates for the channel."""
+    gross = unit_price * quantity
+    commission = round(gross * ch.commission_pct / 100) + ch.fixed_fee
+    shipping, packaging = ch.shipping_per_unit * quantity, mk.PACKAGING_PER_UNIT * quantity
+    tax = round(gross * mk.GST_PCT / (100 + mk.GST_PCT))
+    return {"quantity": quantity, "unit_price": unit_price, "unit_cost": p.cost, "gross_amount": gross, "commission": commission,
+            "fixed_fee": ch.fixed_fee, "shipping_cost": shipping, "packaging_cost": packaging, "tax_amount": tax,
+            "net_profit": gross - tax - p.cost * quantity - commission - shipping - packaging}
 
 
 def place_order(db: Session, business_id: int, *, channel: str, sku: str, quantity: int, idempotency_key: str,
@@ -155,7 +173,7 @@ def place_order(db: Session, business_id: int, *, channel: str, sku: str, quanti
                                                         MarketplaceOrder.idempotency_key == idempotency_key))
     if existing:
         return existing, True
-    ch = mk.get(channel)
+    ch = ue.channels(db, business_id).get(channel)
     if not ch:
         raise ApiError(422, "unknown_channel", "Unknown sales channel.", field="channel")
     p = db.scalar(select(Product).where(Product.business_id == business_id, Product.sku == sku.upper()))
@@ -171,16 +189,11 @@ def place_order(db: Session, business_id: int, *, channel: str, sku: str, quanti
     order_id = new_id("ORD")
     adjust_stock(db, p, -quantity, "sale", f"{ch.name} order {order_id}", channel=channel, ref=order_id)
 
-    gross = p.price * quantity
-    commission = round(gross * ch.commission_pct / 100) + ch.fixed_fee
-    shipping, packaging = mk.SHIPPING_PER_UNIT * quantity, mk.PACKAGING_PER_UNIT * quantity
-    tax = round(gross * mk.GST_PCT / (100 + mk.GST_PCT))
-    net = gross - tax - p.cost * quantity - commission - shipping - packaging
+    money = order_money(p, ch, price_on(listing, p), quantity)
+    gross, net = money["gross_amount"], money["net_profit"]
     today = datetime.now(IST).date()
     o = MarketplaceOrder(id=order_id, business_id=business_id, channel=channel, listing_id=listing.id, sku=p.sku,
-                         product_name=p.name, quantity=quantity, unit_price=p.price, unit_cost=p.cost, gross_amount=gross,
-                         commission=commission, shipping_cost=shipping, packaging_cost=packaging, tax_amount=tax,
-                         net_profit=net, status="confirmed", sale_day=today, customer_city=customer_city,
+                         product_name=p.name, **money, status="confirmed", sale_day=today, customer_city=customer_city,
                          customer_state=customer_state, customer_pincode=customer_pincode,
                          external_order_id=external_order_id, idempotency_key=idempotency_key)
     db.add(o)

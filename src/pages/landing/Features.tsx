@@ -95,8 +95,8 @@ export default function Features() {
         </Reveal>
 
         <div className="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-12" onPointerMove={moveCardGlow}>
-          <Feature index={0} icon={LayoutDashboard} title="Business Overview" className="lg:col-span-4" visual={pills(['Revenue', 'Orders', 'Products', 'Inventory value', 'Estimated profit', 'Active agents'])}>
-            Revenue, orders, products, inventory value, estimated profit and active agents at a glance.
+          <Feature index={0} icon={LayoutDashboard} title="Business Overview" className="lg:col-span-4" visual={pills(['Revenue', 'Orders', 'Products', 'Inventory value', 'Net profit', 'Active agents'])}>
+            Revenue, orders, products, inventory value, net profit and active agents at a glance.
           </Feature>
 
           <Feature
