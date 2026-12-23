@@ -12,6 +12,9 @@ The rule after Phase 1: every number a seller sees comes from stored records thr
 | Profit | `backend/app/services/profit.py` | Every P&L line, computed per stored daily sale and summed; totals, by product, channel and month |
 | Channel pricing | `backend/app/services/channel_pricing.py` | A product's price on each channel and the equal-net-margin prices; every change goes through Pricing |
 | Payouts | `backend/app/services/settlements.py` | Expected payout per order, compared with imported payout reports |
+| Forecasting | `backend/app/services/forecasting.py` | The one demand model: level, trend, weekday and festival effects, ranges and backtests. Used by Insights, Inventory and the replenishment engine |
+| Stock | `backend/app/services/stock.py` | Every stock change, stock per location, and bundle stock from components |
+| COD and returns | `backend/app/services/cod.py` | Order risk score, pincode rules, confirmations and failed deliveries |
 | Agent results | `backend/app/services/outcomes.py` | The outcome of each executed negotiation, restock and reprice, against agent spend |
 | Pricing | `backend/app/services/pricing.py` | Guardrails on the net margin of the worst active channel; no price cuts while stock cover is below lead time + safety days |
 | Supplier ledger | `backend/app/services/supplier_ledger.py` | Purchase orders, scores and alerts, all derived from escrows joined to negotiations |
@@ -28,6 +31,9 @@ The rule after Phase 1: every number a seller sees comes from stored records thr
 | Sales Analytics | summary, daily, `/api/analytics/products`, `/api/analytics/channels` | — | — |
 | Profit & Loss | `/api/profit` (period or month, channel, product), fee rates `/api/channel-fees/{channel}` | — | — |
 | Payouts | `/api/settlements` | — | payout reports from `/api/imports` |
+| AI Insights | `/api/products/{sku}/intelligence`, `/api/analytics/forecast-accuracy` | recommended stock (engine) | — |
+| COD & Returns | `/api/cod` | risk score and suggested pincode rules | orders, pincode rules |
+| Escrow | `/api/escrows` | — | receipts, disputes, evidence files |
 | Agent Activity → Agent results | `/api/agent-roi` | — | — |
 | Selling | `/api/marketplaces?days=30` (channel revenue/orders from metrics, Unassigned card), listings, orders, stock movements | price suggestions from `pricing.suggest_price`; `/api/products/{sku}/channel-prices` | `/api/orders`, `/api/stock-movements` |
 | Inventory | products; drawer `/api/products/{sku}/intelligence` (includes `replenishment`) | reorder plan `/api/analytics/reorder-plan` (engine), drawer Why panel and ranked quotes | stock movements |

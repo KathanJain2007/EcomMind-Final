@@ -6,7 +6,7 @@ import pytest
 
 from app import db as dbmod
 from app.models import AgentOutcome, Business, FestivalEvent, MarketplaceListing, MarketplaceOrder, Mandate, PriceChange, Product, SalesChannelDaily, SalesDaily
-from app.services import agent_runner, metrics, outcomes, profit
+from app.services import agent_runner, forecasting, metrics, outcomes, profit
 from tests.conftest import key, register
 
 COSTS = ("gst", "commission", "fixedFees", "shipping", "packaging", "returns", "cogs")
@@ -328,7 +328,12 @@ def test_reprice_outcome_is_measured_from_stored_sales(seller):
         w = lambda a, b: metrics.Window(today - timedelta(days=a), today - timedelta(days=b))  # noqa: E731
         before = profit.totals(db, biz.id, w(19, 6), skus=["LED-005"])["netProfit"] / 14
         after = profit.totals(db, biz.id, w(4, 1), skus=["LED-005"])["netProfit"] / 4
-        assert o.status == "measuring" and o.value == round((after - before) * 4) > 0
+        ctx = forecasting.context(db, biz.id)
+        season = (forecasting.festival_factor(ctx, p, today - timedelta(days=4), today - timedelta(days=1))
+                  / forecasting.festival_factor(ctx, p, today - timedelta(days=19), today - timedelta(days=6)))
+        if abs(season - 1) < 0.01:
+            season = 1
+        assert o.status == "measuring" and o.value == round((after - before * season) * 4) > 0
         value = o.value
         outcomes.refresh(db, biz.id)
         assert db.query(AgentOutcome).filter_by(kind="reprice").count() == 1 and o.value == value
@@ -374,7 +379,7 @@ def test_restock_counts_only_units_the_old_stock_could_not_cover(client):
         mv.resulting_stock = e.quantity + 4  # only 4 were left when it arrived
         db.commit()
         outcomes.refresh(db, e.business_id)
-        o = db.query(AgentOutcome).filter_by(kind="restock").one()
+        o = db.query(AgentOutcome).filter_by(kind="restock", sku="BOT-004").one()
         day = outcomes._day(e.delivered_at)
         sold = sum(s.units for s in db.query(SalesDaily).filter_by(business_id=e.business_id, sku="BOT-004") if day < s.day < metrics.ist_today())
         t = profit.totals(db, e.business_id, metrics.window(30), skus=["BOT-004"])

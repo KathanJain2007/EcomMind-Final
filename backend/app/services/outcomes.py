@@ -4,7 +4,8 @@
   restock      estimated  units sold after the delivery that the stock on hand before it couldn't have
                           covered × the product's net profit per unit, over the next 30 days
   reprice      estimated  net profit per day after the change minus net profit per day before it × days
-                          measured (up to 14 full days, or until the next price change)
+                          measured (up to 14 full days, or until the next price change). The days before
+                          are scaled by the festival calendar, so a festival isn't credited to the price
 
 Nobody can know for certain that a stockout was avoided or that a price caused a change in
 sales, so those two are labelled as estimates and keep the numbers they were worked out from.
@@ -22,7 +23,7 @@ from sqlalchemy.orm import Session
 from ..models import (
     RFQ, AgentOutcome, Approval, Escrow, MarketplaceListing, NegotiationMessage, PriceChange, Product, SalesDaily, StockMovement, WalletTxn,
 )
-from . import metrics, profit, supplier_ledger
+from . import forecasting, metrics, profit, supplier_ledger
 from .pricing import channel_name, inr
 
 RESTOCK_DAYS = 30
@@ -41,10 +42,10 @@ def _yesterday() -> date:
 
 def _negotiation(po: dict) -> dict:
     saved = po["savings"]
-    math = f"First offer {inr(po['quotedPrice'])}, agreed {inr(po['finalPrice'])}, {po['quantity']:,} units."
+    math = f"First offer {inr(po['quotedPrice'])}, agreed {inr(po['finalPrice'])}, {po['acceptedQty']:,} units."
     if po["status"] in ("cancelled", "refunded"):
         return {"status": "void", "value": 0, "projected": None, "why": f"{math} The deal was {po['status']}, so nothing was saved."}
-    if po["status"] in ("delivered", "released"):
+    if po["status"] in ("delivered", "disputed", "released"):
         return {"status": "final", "value": saved, "projected": None, "why": math}
     return {"status": "measuring", "value": 0, "projected": saved, "why": f"{math} Counted once the goods are delivered."}
 
@@ -66,13 +67,13 @@ def _restock(db: Session, e: Escrow) -> dict:
     sold = int(db.scalar(select(func.coalesce(func.sum(SalesDaily.units), 0)).where(
         SalesDaily.business_id == e.business_id, SalesDaily.sku == e.sku, SalesDaily.day >= start, SalesDaily.day <= end)) or 0)
     days = max(0, (end - start).days + 1)
-    saved = min(e.quantity, max(0, sold - before))
+    saved = min(mv.delta, max(0, sold - before))
     unit = _net_per_unit(db, e.business_id, e.sku)
-    why = (f"{before:,} units were in stock before the delivery of {e.quantity:,}. {sold:,} sold in the {days} full days since, so {saved:,} "
+    why = (f"{before:,} units were in stock before the delivery of {mv.delta:,}. {sold:,} sold in the {days} full days since, so {saved:,} "
            f"could not have been sold without it, at {inr(round(unit))} net profit each.")
     if days >= RESTOCK_DAYS:
         return {"status": "final", "value": round(saved * unit), "projected": None, "why": why}
-    likely = min(e.quantity, max(0, round(sold + p.avg_daily_sales * (RESTOCK_DAYS - days)) - before))
+    likely = min(mv.delta, max(0, round(sold + p.avg_daily_sales * (RESTOCK_DAYS - days)) - before))
     return {"status": "measuring", "value": round(saved * unit), "projected": round(likely * unit),
             "why": f"{why} At {p.avg_daily_sales:g} a day, about {likely:,} by day {RESTOCK_DAYS}."}
 
@@ -106,11 +107,19 @@ def _reprice(db: Session, pc: PriceChange) -> dict:
         return profit.totals(db, pc.business_id, w, skus=[pc.sku], channel=pc.channel, without=own)["netProfit"] / w.days
 
     old, new = per_day(base_start, changed - timedelta(days=1)), per_day(start, end)
+    season = ""
+    p = db.scalar(select(Product).where(Product.business_id == pc.business_id, Product.sku == pc.sku))
+    if p:
+        ctx = forecasting.context(db, pc.business_id)
+        ratio = forecasting.festival_factor(ctx, p, start, end) / forecasting.festival_factor(ctx, p, base_start, changed - timedelta(days=1))
+        if abs(ratio - 1) >= 0.01:
+            old *= ratio
+            season = f" (scaled by {ratio:.2f} for the festivals in your calendar)"
     days = (end - start).days + 1
     where = f" on {channel_name(pc.channel)}" if pc.channel else ""
     return {"status": "final" if done else "measuring", "value": round((new - old) * days), "projected": None,
             "why": f"{inr(pc.old_price)} → {inr(pc.new_price)}{where}. Net profit was {inr(round(old))} a day over the {(changed - base_start).days} days "
-                   f"before and {inr(round(new))} a day over the {days} full days since. Other things that changed sales are included too."}
+                   f"before{season} and {inr(round(new))} a day over the {days} full days since. Other things that changed sales are included too."}
 
 
 def refresh(db: Session, business_id: int) -> None:

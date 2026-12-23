@@ -26,7 +26,8 @@ export function DynIcon({ name, className }: { name: string; className?: string 
   return <Icon className={className} aria-hidden />
 }
 
-export function ProductIcon({ icon, className }: { icon: string; className?: string }) {
+export function ProductIcon({ icon, image, className }: { icon: string; image?: string | null; className?: string }) {
+  if (image) return <img src={image} alt="" className={cx('h-9 w-9 shrink-0 rounded-xl border border-border bg-white object-contain', className)} />
   return (
     <div className={cx('flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand-soft', className)}>
       <DynIcon name={icon} className="h-4.5 w-4.5" />

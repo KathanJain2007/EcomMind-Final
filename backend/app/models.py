@@ -6,7 +6,7 @@ from datetime import date, datetime, timezone
 from typing import Optional
 
 from sqlalchemy import (
-    JSON, BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint,
+    JSON, BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
@@ -152,6 +152,66 @@ class Product(Base):
     # equal_margin: channel prices aim at target_net_margin_pct on every channel
     channel_pricing: Mapped[str] = mapped_column(String(16), default="single")
     target_net_margin_pct: Mapped[Optional[float]] = mapped_column(Float)
+    # simple: has stock of its own · bundle: stock and cost are worked out from its components (bundle_items)
+    kind: Mapped[str] = mapped_column(String(12), default="simple")
+    # Products that are versions of one item (sizes, colours) share a group; options say how they differ.
+    variant_group: Mapped[Optional[str]] = mapped_column(String(80), index=True)
+    variant_options: Mapped[Optional[dict]] = mapped_column(JSON)
+    hsn_code: Mapped[Optional[str]] = mapped_column(String(8))
+    gst_rate: Mapped[float] = mapped_column(Float, default=18.0)  # percent, included in the selling price
+    image_id: Mapped[Optional[str]] = mapped_column(String(40))  # stored_files.id
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class BundleItem(Base):
+    """One component of a bundle: selling the bundle takes ``quantity`` units of it."""
+    __tablename__ = "bundle_items"
+    __table_args__ = (UniqueConstraint("business_id", "bundle_sku", "component_sku"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    bundle_sku: Mapped[str] = mapped_column(String(40), index=True)
+    component_sku: Mapped[str] = mapped_column(String(40), index=True)
+    quantity: Mapped[int] = mapped_column(Integer)
+
+
+class StockLocation(Base):
+    """A place that holds stock besides the main warehouse.
+
+    The main warehouse has no row: it holds whatever part of ``products.stock`` isn't in ``stock_levels``."""
+    __tablename__ = "stock_locations"
+    __table_args__ = (UniqueConstraint("business_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    kind: Mapped[str] = mapped_column(String(12))  # own | fba (sells on Amazon only) | flipkart (sells on Flipkart only)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class StockLevel(Base):
+    __tablename__ = "stock_levels"
+    __table_args__ = (UniqueConstraint("location_id", "sku"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("stock_locations.id", ondelete="CASCADE"), index=True)
+    sku: Mapped[str] = mapped_column(String(40), index=True)
+    quantity: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class StoredFile(Base):
+    """A small upload kept in the database: product images and dispute evidence."""
+    __tablename__ = "stored_files"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # product_image | evidence
+    ref: Mapped[str] = mapped_column(String(40), index=True)  # SKU or escrow id
+    file_name: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(40))
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
@@ -329,6 +389,10 @@ class Mandate(Base):
     # Pricing guardrail on channel net margin (after GST, fees, shipping, packaging and returns).
     min_net_margin_pct: Mapped[float] = mapped_column(Float, default=8)
     charm_pricing: Mapped[bool] = mapped_column(Boolean, default=True)  # suggested prices end in 9
+    # COD orders with a risk score from here up wait for the customer's confirmation before dispatch.
+    cod_confirm_score: Mapped[int] = mapped_column(Integer, default=60)
+    # Escrow pays the supplier this many days after the goods were checked in, unless there's a dispute.
+    escrow_auto_release_days: Mapped[int] = mapped_column(Integer, default=5)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
@@ -356,6 +420,10 @@ class Escrow(Base):
 
     pending -> locked -> dispatched -> delivered -> released
     pending -> cancelled;  locked | dispatched -> refunded
+    delivered -> disputed -> released | refunded
+
+    Only units that pass the quality check are paid for: settling pays ``paid_amount`` to the supplier
+    and returns ``refunded_amount`` to the wallet, and the two always add up to ``amount``.
     """
     __tablename__ = "escrows"
 
@@ -376,6 +444,13 @@ class Escrow(Base):
     courier: Mapped[Optional[str]] = mapped_column(String(80))
     tracking_id: Mapped[Optional[str]] = mapped_column(String(80))
     refund_reason: Mapped[Optional[str]] = mapped_column(String(300))
+    # Goods receipt. NULL on orders from before receipts were recorded: they count as complete.
+    received_qty: Mapped[Optional[int]] = mapped_column(BigInteger)
+    passed_qty: Mapped[Optional[int]] = mapped_column(BigInteger)
+    receipt_note: Mapped[Optional[str]] = mapped_column(String(300))
+    auto_release_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), index=True)  # also the end of the dispute window
+    paid_amount: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise
+    refunded_amount: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise
     lock_txn_id: Mapped[Optional[str]] = mapped_column(String(40))
     settle_txn_id: Mapped[Optional[str]] = mapped_column(String(40))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
@@ -385,6 +460,21 @@ class Escrow(Base):
     released_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
     refunded_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
     cancelled_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+
+
+class EscrowDispute(Base):
+    """The seller's claim against a delivery, raised before the escrow pays out."""
+    __tablename__ = "escrow_disputes"
+
+    escrow_id: Mapped[str] = mapped_column(ForeignKey("escrows.id", ondelete="CASCADE"), primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    reason: Mapped[str] = mapped_column(String(24))
+    detail: Mapped[str] = mapped_column(String(1000))
+    claim_amount: Mapped[int] = mapped_column(BigInteger)  # paise, on top of the refund for units that failed or never came
+    agreed_amount: Mapped[Optional[int]] = mapped_column(BigInteger)
+    resolution_note: Mapped[Optional[str]] = mapped_column(String(500))
+    opened_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
 
 
 class PriceChange(Base):
@@ -450,7 +540,7 @@ class MarketplaceOrder(Base):
     packaging_cost: Mapped[int] = mapped_column(BigInteger)
     tax_amount: Mapped[int] = mapped_column(BigInteger)  # GST included in the price
     net_profit: Mapped[int] = mapped_column(BigInteger)
-    status: Mapped[str] = mapped_column(String(12), index=True)  # confirmed | dispatched | delivered | cancelled | returned
+    status: Mapped[str] = mapped_column(String(12), index=True)  # confirmed | dispatched | delivered | cancelled | returned | rto
     sale_day: Mapped[date] = mapped_column(Date)  # India date the sale was counted in sales_daily
     customer_city: Mapped[Optional[str]] = mapped_column(String(80))
     customer_state: Mapped[Optional[str]] = mapped_column(String(80))
@@ -462,6 +552,43 @@ class MarketplaceOrder(Base):
     delivered_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
     cancelled_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
     returned_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    rto_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    payment_method: Mapped[Optional[str]] = mapped_column(String(8))  # prepaid | cod; NULL = not stated
+    risk_score: Mapped[Optional[int]] = mapped_column(Integer)  # 0-100, when the order was recorded
+    risk_reasons: Mapped[Optional[list]] = mapped_column(JSON)
+    confirmation: Mapped[Optional[str]] = mapped_column(String(12))  # needed | confirmed; NULL = not required
+    # Where its units came from: [{sku, locationId, quantity}]. NULL on older orders (main warehouse) and imported ones.
+    stock_taken: Mapped[Optional[list]] = mapped_column(JSON)
+    origin: Mapped[str] = mapped_column(String(12), default="recorded")  # recorded | import (never changes stock)
+
+
+class PincodeRule(Base):
+    """What to do with cash-on-delivery orders to a pincode, or to every pincode starting with a prefix."""
+    __tablename__ = "pincode_rules"
+    __table_args__ = (UniqueConstraint("business_id", "prefix"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    prefix: Mapped[str] = mapped_column(String(6))
+    action: Mapped[str] = mapped_column(String(12))  # prepaid_only | confirm
+    note: Mapped[Optional[str]] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class DeliveryIssue(Base):
+    """A failed delivery attempt (NDR: non-delivery report) and what was decided about it."""
+    __tablename__ = "delivery_issues"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey("marketplace_orders.id", ondelete="CASCADE"), index=True)
+    attempt: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(String(24))
+    note: Mapped[Optional[str]] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(12), default="open", index=True)  # open | reattempt | failed | delivered | rto | cancelled
+    next_attempt_on: Mapped[Optional[date]] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
 
 
 class ChannelFee(Base):
@@ -574,6 +701,19 @@ class ImportBatch(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
 
 
+class ImportMapping(Base):
+    """How the seller matched a file's columns to EcomMind's, reused for files with the same headers."""
+    __tablename__ = "import_mappings"
+    __table_args__ = (UniqueConstraint("business_id", "dataset", "signature"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    dataset: Mapped[str] = mapped_column(String(24))
+    signature: Mapped[str] = mapped_column(String(64))  # SHA-256 of the headers
+    mapping: Mapped[dict] = mapped_column(JSON)  # {our column: their header}
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
 class StockMovement(Base):
     """Every change to a product's stock, with what caused it."""
     __tablename__ = "stock_movements"
@@ -587,6 +727,7 @@ class StockMovement(Base):
     channel: Mapped[Optional[str]] = mapped_column(String(40))
     reason: Mapped[str] = mapped_column(String(300))
     ref: Mapped[Optional[str]] = mapped_column(String(40))
+    location_id: Mapped[Optional[int]] = mapped_column(Integer)  # stock_locations.id; NULL = main warehouse
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
 
 

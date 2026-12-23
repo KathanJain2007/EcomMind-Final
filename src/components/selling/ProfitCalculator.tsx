@@ -28,7 +28,7 @@ export function ProfitCalculator({ products, channels }: { products: Product[]; 
   const product = products.find((p) => p.sku === sku) ?? products[0]
   const fresh = (p?: Product) => ({
     price: p ? String(p.price) : '', cost: p ? String(p.cost) : '', returnRate: p ? String(Math.round(p.returnRate * 1000) / 10) : '5',
-    shipping: '', packaging: String(DEFAULTS.packaging), gst: String(DEFAULTS.gstPct), target: String(DEFAULTS.targetMarginPct),
+    shipping: '', packaging: String(DEFAULTS.packaging), gst: String(p?.gstRate ?? DEFAULTS.gstPct), target: String(DEFAULTS.targetMarginPct),
   })
   const [form, setForm] = useState(() => fresh(product))
   const pick = (next: string) => { setSku(next); setForm(fresh(products.find((p) => p.sku === next))) }

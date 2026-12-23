@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import {
   AlertTriangle, Calculator, CheckCircle2,
   Layers, Loader2, Pause, Play, Plus, RefreshCw,
@@ -9,7 +9,7 @@ import {
 import { toast } from 'sonner'
 import { useApp } from '@/store/AppContext'
 import { useApiQuery, useDataStore } from '@/store/DataStore'
-import { api, ApiError, newIdempotencyKey, type MetricWindow } from '@/lib/api'
+import { api, ApiError, newIdempotencyKey, type MetricWindow, type OrderRisk } from '@/lib/api'
 import { cx, formatINR, formatDate, formatDateTime, formatNum, formatPaise } from '@/lib/format'
 import { EmptyState, PageHeader, PanelError } from '@/components/common'
 import { Button } from '@/components/ui/button'
@@ -24,6 +24,7 @@ import { Badge } from '@/components/ui/badge'
 import { Slider } from '@/components/ui/slider'
 import type { PricingRuleConfig } from '@/data/models'
 import { ChannelPricingDialog } from '@/components/selling/ChannelPricingDialog'
+import { RiskBadge, RiskReasons } from '@/components/cod/Risk'
 import { ProfitCalculator } from '@/components/selling/ProfitCalculator'
 
 type ChannelId = 'amazon' | 'flipkart' | 'meesho' | 'shopify' | 'instagram'
@@ -36,13 +37,14 @@ interface ApiMarketplace {
 interface ApiListing {
   id: string; channel: ChannelId; channelName: string; sku: string; productName: string; title: string
   /** The price this channel sells at; ownPrice = it doesn't follow the catalogue price. */
-  price: number; ownPrice: boolean; cataloguePrice: number; mrp: number | null; stock: number; status: 'active' | 'paused' | 'out_of_stock'; listingStatus: 'active' | 'paused'
+  price: number; ownPrice: boolean; cataloguePrice: number; mrp: number | null; /** stock = what this channel can sell; totalStock = every location */ stock: number; totalStock: number; status: 'active' | 'paused' | 'out_of_stock'; listingStatus: 'active' | 'paused'
   ordersCount: number; unitsSold: number; revenue: number
 }
 interface ApiOrder {
   id: string; channel: ChannelId; channelName: string; sku: string; productName: string; quantity: number
   unitPrice: number; grossAmount: number; commission: number; netProfit: number
-  status: 'confirmed' | 'dispatched' | 'delivered' | 'cancelled' | 'returned'
+  status: 'confirmed' | 'dispatched' | 'delivered' | 'cancelled' | 'returned' | 'rto'
+  paymentMethod: 'cod' | 'prepaid' | null; riskScore: number | null; riskLevel: OrderRisk['level'] | null; confirmation: 'needed' | 'confirmed' | null; origin: string
   customerCity: string | null; customerState: string | null; customerPincode: string | null; externalOrderId: string | null
   createdAt: string
 }
@@ -51,16 +53,18 @@ interface ApiMovement { id: number; sku: string; productName: string; delta: num
 
 const CHANNEL_NAMES: Record<ChannelId, string> = { amazon: 'Amazon India', flipkart: 'Flipkart', meesho: 'Meesho', shopify: 'Shopify Storefront', instagram: 'Instagram Shopping' }
 const money = (p: number) => formatPaise(p, { decimals: p % 100 ? 2 : 0 })
-const NEXT_ACTIONS: Record<ApiOrder['status'], Array<{ action: 'dispatch' | 'deliver' | 'cancel' | 'return'; label: string }>> = {
+const NEXT_ACTIONS: Record<ApiOrder['status'], Array<{ action: 'dispatch' | 'deliver' | 'cancel' | 'return' | 'rto'; label: string }>> = {
   confirmed: [{ action: 'dispatch', label: 'Dispatch' }, { action: 'cancel', label: 'Cancel' }],
-  dispatched: [{ action: 'deliver', label: 'Delivered' }, { action: 'cancel', label: 'Cancel' }],
+  dispatched: [{ action: 'deliver', label: 'Delivered' }, { action: 'rto', label: 'Sent back' }, { action: 'cancel', label: 'Cancel' }],
   delivered: [{ action: 'return', label: 'Return' }],
   cancelled: [],
   returned: [],
+  rto: [],
 }
+const STATUS_LABEL: Partial<Record<ApiOrder['status'], string>> = { rto: 'Sent back (RTO)' }
 const MOVEMENT_LABEL: Record<string, string> = {
   sale: 'Sale', cancellation: 'Order cancelled', return: 'Customer return', restock_receipt: 'Supplier delivery',
-  adjustment: 'Manual adjustment', opening: 'Opening stock', import: 'Import',
+  adjustment: 'Manual adjustment', rto: 'Undelivered, sent back', transfer: 'Moved between locations', bundle: 'Bundle stock', opening: 'Opening stock', import: 'Import',
 }
 
 export default function Selling() {
@@ -102,7 +106,11 @@ export default function Selling() {
 
   // Record Order Dialog State
   const [orderOpen, setOrderOpen] = useState(false)
-  const [orderDraft, setOrderDraft] = useState({ channel: 'amazon' as ChannelId, sku: '', quantity: '1', city: '', state: '', pincode: '', externalId: '', key: '' })
+  const [orderDraft, setOrderDraft] = useState({ channel: 'amazon' as ChannelId, sku: '', quantity: '1', city: '', state: '', pincode: '', externalId: '', payment: 'prepaid' as 'prepaid' | 'cod', key: '' })
+  const checkQty = Number(orderDraft.quantity)
+  const riskQ = useApiQuery<OrderRisk>(orderOpen && orderDraft.sku && Number.isInteger(checkQty) && checkQty > 0 && checkQty <= 10_000
+    ? `/api/cod/check?${new URLSearchParams({ sku: orderDraft.sku, channel: orderDraft.channel, quantity: String(checkQty), payment: orderDraft.payment, ...(/^[1-9]\d{5}$/.test(orderDraft.pincode) ? { pincode: orderDraft.pincode } : {}) })}` : null, ['orders'])
+  const risk = riskQ.data
   const [orderError, setOrderError] = useState<string | null>(null)
   const [busyOrder, setBusyOrder] = useState<string | null>(null)
 
@@ -156,7 +164,7 @@ export default function Selling() {
 
   const openOrderDialog = () => {
     const firstActive = marketplaceListings.find((l) => l.status === 'active')
-    setOrderDraft({ channel: firstActive?.channel ?? 'amazon', sku: firstActive?.sku ?? '', quantity: '1', city: '', state: '', pincode: '', externalId: '', key: newIdempotencyKey('order') })
+    setOrderDraft({ channel: firstActive?.channel ?? 'amazon', sku: firstActive?.sku ?? '', quantity: '1', city: '', state: '', pincode: '', externalId: '', payment: 'prepaid', key: newIdempotencyKey('order') })
     setOrderError(null)
     setOrderOpen(true)
   }
@@ -172,7 +180,7 @@ export default function Selling() {
     try {
       const res = await api<{ order: ApiOrder; stock: number }>('/api/orders', {
         body: {
-          channel: orderDraft.channel, sku: orderDraft.sku, quantity: qty,
+          channel: orderDraft.channel, sku: orderDraft.sku, quantity: qty, paymentMethod: orderDraft.payment,
           customerCity: orderDraft.city.trim() || undefined, customerState: orderDraft.state.trim() || undefined,
           customerPincode: orderDraft.pincode.trim() || undefined, externalOrderId: orderDraft.externalId.trim() || undefined,
         },
@@ -189,13 +197,13 @@ export default function Selling() {
     }
   }
 
-  const orderAction = async (o: ApiOrder, action: 'dispatch' | 'deliver' | 'cancel' | 'return') => {
+  const orderAction = async (o: ApiOrder, action: 'dispatch' | 'deliver' | 'cancel' | 'return' | 'rto') => {
     if (busyOrder) return
     setBusyOrder(o.id)
     try {
       await api(`/api/orders/${o.id}/${action}`, { method: 'POST' })
       refreshCommerce()
-      if (action === 'cancel' || action === 'return') toast.info(`Order ${o.id} ${action === 'cancel' ? 'cancelled' : 'returned'}`, { description: `${o.quantity} units back in stock.` })
+      if (action === 'cancel' || action === 'return' || action === 'rto') toast.info(`Order ${o.id} ${action === 'cancel' ? 'cancelled' : action === 'rto' ? 'sent back undelivered' : 'returned'}`, { description: o.origin === 'import' ? 'Imported orders don’t change stock.' : `${o.quantity} units back in stock.` })
     } catch (e) {
       toast.error('Order not updated', { description: e instanceof ApiError ? e.message : undefined })
     } finally {
@@ -379,7 +387,7 @@ export default function Selling() {
             <Table>
               <TableHeader>
                 <TableRow className="border-border hover:bg-transparent">
-                  {['Channel', 'Product & SKU', 'Selling Price', 'Shared Stock', 'Units Sold', 'Revenue', 'Status'].map((h) => (
+                  {['Channel', 'Product & SKU', 'Selling Price', 'Stock It Can Sell', 'Units Sold', 'Revenue', 'Status'].map((h) => (
                     <TableHead key={h} className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{h}</TableHead>
                   ))}
                   <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground text-right">Actions</TableHead>
@@ -402,6 +410,7 @@ export default function Selling() {
                     </TableCell>
                     <TableCell className="tabular text-xs whitespace-nowrap">
                       <span className={cx('font-semibold', l.stock <= 15 ? 'text-danger' : 'text-foreground')}>{l.stock} units</span>
+                      {l.totalStock !== l.stock && <span className="block text-[10px] text-muted-foreground">{l.totalStock} across all locations</span>}
                     </TableCell>
                     <TableCell className="tabular text-xs text-muted-foreground whitespace-nowrap">{formatNum(l.unitsSold)} units</TableCell>
                     <TableCell className="tabular font-semibold text-xs text-success whitespace-nowrap">{money(l.revenue)}</TableCell>
@@ -488,6 +497,7 @@ export default function Selling() {
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
                       {[o.customerCity, o.customerState].filter(Boolean).join(', ') || '—'}{o.customerPincode ? ` · ${o.customerPincode}` : ''}
+                      {o.paymentMethod && <span className="mt-1 flex items-center gap-1.5">{o.paymentMethod === 'cod' ? 'COD' : 'Prepaid'}{o.riskLevel !== 'low' && <RiskBadge level={o.riskLevel} score={o.riskScore} />}</span>}
                     </TableCell>
                     <TableCell className="tabular font-bold text-xs whitespace-nowrap text-foreground">{money(o.grossAmount)}</TableCell>
                     <TableCell className="tabular text-xs text-danger whitespace-nowrap">−{money(o.commission)}</TableCell>
@@ -495,7 +505,9 @@ export default function Selling() {
                       {o.netProfit >= 0 ? '+' : '−'}{money(Math.abs(o.netProfit))}
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
-                      <Badge variant="outline" className={cx('text-[10px] uppercase', o.status === 'cancelled' || o.status === 'returned' ? 'text-muted-foreground' : o.status === 'delivered' ? 'text-success border-success/30' : '')}>{o.status}</Badge>
+                      <Badge variant="outline" className={cx('text-[10px] uppercase', o.status === 'cancelled' || o.status === 'returned' || o.status === 'rto' ? 'text-muted-foreground' : o.status === 'delivered' ? 'text-success border-success/30' : '')}>{STATUS_LABEL[o.status] ?? o.status}</Badge>
+                      {o.origin === 'import' && <span className="mt-0.5 block text-[10px] text-muted-foreground">Imported</span>}
+                      {o.confirmation === 'needed' && o.status === 'confirmed' && <Link to="/cod" className="mt-0.5 block text-[10px] font-medium text-warning hover:underline">Waiting for customer</Link>}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-right">
                       {busyOrder === o.id ? <Loader2 className="ml-auto h-3.5 w-3.5 animate-spin" /> : NEXT_ACTIONS[o.status].map((a) => (
@@ -864,6 +876,19 @@ export default function Selling() {
               </div>
             </div>
             <div className="space-y-1">
+              <Label>Payment</Label>
+              <Select value={orderDraft.payment} onValueChange={(v) => setOrderDraft({ ...orderDraft, payment: v as 'prepaid' | 'cod' })}>
+                <SelectTrigger className="h-9 text-xs" aria-label="Payment"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="prepaid">Prepaid</SelectItem><SelectItem value="cod">Cash on delivery</SelectItem></SelectContent>
+              </Select>
+            </div>
+            {risk && (risk.level !== 'low' || risk.confirm || risk.blocked) && (
+              <div className={cx('rounded-lg border px-3 py-2.5', risk.blocked ? 'border-danger/40 bg-danger/8' : 'border-warning/40 bg-warning/8')}>
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{risk.blocked ? 'This pincode takes prepaid orders only' : risk.confirm ? 'The customer must confirm before you ship' : 'Worth a second look'}</span><RiskBadge level={risk.level} score={risk.score} /></div>
+                <RiskReasons reasons={risk.reasons} />
+              </div>
+            )}
+            <div className="space-y-1">
               <Label htmlFor="order-ext">Channel order number (optional)</Label>
               <Input id="order-ext" value={orderDraft.externalId} maxLength={80} onChange={(e) => setOrderDraft({ ...orderDraft, externalId: e.target.value })} className="h-9 text-xs" />
             </div>
@@ -872,7 +897,7 @@ export default function Selling() {
           </div>
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => setOrderOpen(false)} disabled={!!busyOrder}>Cancel</Button>
-            <Button size="sm" onClick={submitOrder} disabled={!!busyOrder || !orderDraft.sku} className="btn-glow border-0 text-white">
+            <Button size="sm" onClick={submitOrder} disabled={!!busyOrder || !orderDraft.sku || !!risk?.blocked} className="btn-glow border-0 text-white">
               {busyOrder === 'new' ? 'Recording…' : 'Record Order'}
             </Button>
           </DialogFooter>

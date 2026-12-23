@@ -214,7 +214,9 @@ def test_purchase_orders_match_escrow(client):
         assert (p["quantity"], p["finalPrice"], p["total"]) == (e["quantity"], e["unitPrice"], e["amount"])
     b = next(s for s in perf["suppliers"] if s["supplierId"] == "SUP-B")
     assert b["orders"] == 3 and b["score"]["deliveryScore"] == 100
-    assert next(s for s in perf["suppliers"] if s["supplierId"] == "SUP-A")["score"] is None  # no history, no invented score
+    a = next(s for s in perf["suppliers"] if s["supplierId"] == "SUP-A")["score"]
+    assert a["basedOn"] == 1 and a["fulfilmentScore"] == 93  # 186 of 200 units arrived in good condition
+    assert next(s for s in perf["suppliers"] if s["supplierId"] == "SUP-C")["score"] is None  # no history, no invented score
 
 # --------------------------------------------------------------------------- negotiation strategy + registry
 

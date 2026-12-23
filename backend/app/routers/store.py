@@ -15,8 +15,7 @@ from ..errors import ApiError
 from ..models import AgentCall, Business, Mandate, Product, ServiceAgent, User, WalletTxn
 from ..security import new_id, sign
 from ..seed import load_demo_business
-from ..services import agent_calls, intelligence
-from ..services import orders as orders_svc
+from ..services import agent_calls, catalogue, intelligence, stock
 from ..services.ledger import budget_consumed_today, escrow_held, get_mandate, log_activity, wallet_balance, wallet_spent_today
 
 router = APIRouter(prefix="/api", tags=["store"])
@@ -28,7 +27,9 @@ def product_out(p: Product) -> dict:
     return {"sku": p.sku, "name": p.name, "category": p.category, "price": p.price, "cost": p.cost, "stock": p.stock,
             "avgDailySales": p.avg_daily_sales, "returnRate": p.return_rate, "icon": p.icon, "paused": p.paused,
             "coverageDays": intelligence.coverage_days(p), "status": intelligence.stock_status(p),
-            "marginPct": round((p.price - p.cost) / p.price * 100, 1) if p.price else None}
+            "marginPct": round((p.price - p.cost) / p.price * 100, 1) if p.price else None,
+            "kind": p.kind, "variantGroup": p.variant_group, "variantOptions": p.variant_options, "hsnCode": p.hsn_code,
+            "gstRate": p.gst_rate, "imageUrl": f"/api/files/{p.image_id}" if p.image_id else None}
 
 
 class ProductIn(BaseModel):
@@ -38,8 +39,12 @@ class ProductIn(BaseModel):
     price: int = Field(gt=0, description="paise")
     cost: int = Field(ge=0, description="paise")
     stock: int = Field(ge=0)
-    avgDailySales: float = Field(gt=0)
+    avgDailySales: float = Field(default=0, ge=0, description="0 or left out: the forecast starts from similar products")
     icon: str = Field(default="package", max_length=40)
+    hsnCode: Optional[str] = Field(default=None, max_length=12)
+    gstRate: float = 18
+    variantGroup: Optional[str] = Field(default=None, max_length=80)
+    variantOptions: Optional[dict[str, str]] = None
 
 
 @router.get("/products")
@@ -65,10 +70,13 @@ def add_product(body: ProductIn, biz: Business = Depends(current_business), db: 
     if db.scalar(select(Product.id).where(Product.business_id == biz.id, func.upper(Product.sku) == sku)):
         raise ApiError(409, "sku_taken", "A product with this SKU already exists.", field="sku")
     p = Product(business_id=biz.id, sku=sku, name=body.name.strip(), category=body.category, price=body.price,
-                cost=body.cost, stock=body.stock, avg_daily_sales=body.avgDailySales, icon=body.icon)
+                cost=body.cost, stock=body.stock, avg_daily_sales=body.avgDailySales, icon=body.icon,
+                hsn_code=catalogue.check_hsn(body.hsnCode), gst_rate=catalogue.check_gst(body.gstRate))
     db.add(p)
     db.flush()
-    orders_svc.record_movement(db, p, p.stock, "opening", "Opening stock (product added)")
+    if body.variantGroup:
+        catalogue.set_variant(db, p, body.variantGroup, body.variantOptions)
+    stock.record(db, p, p.stock, "opening", "Opening stock (product added)")
     log_activity(db, biz.id, agent="Seller", action=f"Product added manually: {p.name}", product=p.name, status="success",
                  detail=f"SKU {sku} · {p.stock} units @ ₹{p.price / 100:,.0f}")
     db.commit()
@@ -83,6 +91,10 @@ class ProductPatch(BaseModel):
     cost: Optional[int] = Field(default=None, ge=0, description="paise")
     avgDailySales: Optional[float] = Field(default=None, gt=0)
     paused: Optional[bool] = None
+    hsnCode: Optional[str] = Field(default=None, max_length=12, description="empty text clears it")
+    gstRate: Optional[float] = None
+    variantGroup: Optional[str] = Field(default=None, max_length=80, description="empty text takes it out of its group")
+    variantOptions: Optional[dict[str, str]] = None
 
 
 @router.patch("/products/{sku}")
@@ -90,6 +102,8 @@ def edit_product(sku: str, body: ProductPatch, biz: Business = Depends(current_b
     p = db.scalar(select(Product).where(Product.business_id == biz.id, Product.sku == sku.upper()))
     if not p:
         raise ApiError(404, "product_not_found", f"{sku.upper()} isn't in your catalogue.")
+    if body.cost is not None and p.kind == "bundle" and body.cost != p.cost:
+        raise ApiError(409, "bundle_cost", "A bundle's cost comes from its components. Change theirs instead.", field="cost")
     if body.cost is not None and body.cost >= p.price:
         raise ApiError(422, "invalid_cost", "Unit cost must be below the selling price.", field="cost")
     changes: list[str] = []
@@ -102,6 +116,19 @@ def edit_product(sku: str, body: ProductPatch, biz: Business = Depends(current_b
     if body.cost is not None and body.cost != p.cost:
         changes.append(f"unit cost ₹{p.cost / 100:,.2f} → ₹{body.cost / 100:,.2f}")
         p.cost = body.cost
+        stock.refresh_bundles(db, biz.id, p.sku)
+    if body.hsnCode is not None and catalogue.check_hsn(body.hsnCode) != p.hsn_code:
+        p.hsn_code = catalogue.check_hsn(body.hsnCode)
+        changes.append(f"HSN {p.hsn_code or 'cleared'}")
+    if body.gstRate is not None and catalogue.check_gst(body.gstRate) != p.gst_rate:
+        changes.append(f"GST {p.gst_rate:g}% → {body.gstRate:g}%")
+        p.gst_rate = body.gstRate
+    if body.variantGroup is not None or body.variantOptions is not None:
+        before = (p.variant_group, p.variant_options)
+        catalogue.set_variant(db, p, body.variantGroup if body.variantGroup is not None else p.variant_group,
+                              body.variantOptions if body.variantOptions is not None else p.variant_options)
+        if (p.variant_group, p.variant_options) != before:
+            changes.append(f"variant of {p.variant_group}" if p.variant_group else "no longer a variant")
     if body.avgDailySales is not None and body.avgDailySales != p.avg_daily_sales:
         changes.append(f"avg daily sales {p.avg_daily_sales:g} → {body.avgDailySales:g}")
         p.avg_daily_sales = body.avgDailySales
@@ -311,9 +338,7 @@ def product_intelligence(sku: str, days: int = Query(default=14, ge=7, le=60), b
     from ..services import replenishment
     m = get_mandate(db, biz.id)
     plan = replenishment.plan_product(db, p, m)
-    f = intelligence.forecast(db, p, days)
-    f.pop("predictedDaily", None)
-    f.pop("historyDaily", None)
+    f = intelligence.chart_forecast(db, p, days)
     f["reorderQty"] = plan["reorderQty"]  # one engine decides how much to reorder
     out = {"product": product_out(p), "forecast": f, "pricing": intelligence.price_suggestion(db, p, m), "replenishment": plan}
     db.commit()

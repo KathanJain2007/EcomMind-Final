@@ -10,7 +10,7 @@ import { useNavigate } from 'react-router'
 import {
   Activity, BarChart3, Bot, Boxes, Calculator, CheckCheck, ClipboardList, Factory, Flame, Handshake, Keyboard,
   LayoutDashboard, Moon, Package, Pause, Play, Plus, RefreshCw, Settings, ShieldCheck, ShoppingBag, Sparkles, Sun,
-  Upload, Wallet, PiggyBank, HandCoins,
+  Upload, Wallet, PiggyBank, HandCoins, PackageX,
 } from 'lucide-react'
 import {
   Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut,
@@ -31,6 +31,7 @@ const PAGES = [
   { route: '/analytics', label: 'Sales Analytics', icon: BarChart3, key: 'a' },
   { route: '/insights', label: 'AI Insights', icon: Sparkles },
   { route: '/selling', label: 'Selling & Marketplaces', icon: ShoppingBag, key: 's' },
+  { route: '/cod', label: 'COD & Returns', icon: PackageX },
   { route: '/festivals', label: 'Festival Intelligence', icon: Flame, key: 'f' },
   { route: '/agents', label: 'Agent Marketplace', icon: Bot },
   { route: '/suppliers', label: 'Supplier Marketplace', icon: Factory, key: 'p' },

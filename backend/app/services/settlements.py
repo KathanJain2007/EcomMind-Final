@@ -5,7 +5,7 @@ Expected payout for a delivered order, from the amounts stored on it when it was
   sale value − commission and fixed fee − shipping (where the marketplace books it)
   − 18% GST on those fees − TCS (0.5% of the value before GST) − TDS (0.1% of the sale value)
 
-A returned order is refunded, so only the fixed fee, shipping both ways and their GST
+A returned or undelivered order is refunded, so only the fixed fee, shipping both ways and their GST
 are expected as a deduction. Payout reports come from uploaded files (services/imports.py);
 no marketplace is connected. A figure the report leaves out is not checked.
 
@@ -27,6 +27,7 @@ from . import metrics
 
 TOLERANCE = 2_00  # paise: differences up to ₹2 are rounding
 TAX_TOLERANCE = 1_00  # TCS and TDS are small amounts, so a smaller slip matters
+SENT_BACK = ("returned", "rto")
 FIELDS = ("sale_amount", "commission", "fixed_fee", "shipping_fee", "other_fee", "gst_on_fees", "tcs", "tds", "net_payout")
 FLAGS = {"commission": "Commission above the agreed rate", "shipping": "Shipping above the expected charge",
          "other": "Deduction that isn't in your fee rates", "short": "Paid less than expected", "missing": "Payout is overdue",
@@ -40,7 +41,7 @@ def expected(o: MarketplaceOrder) -> dict:
     if o.status == "cancelled":
         return zero
     shipping = o.shipping_cost if c.deducts_shipping else 0
-    if o.status == "returned":
+    if o.status in SENT_BACK:
         fees, shipping = o.fixed_fee or 0, shipping * 2
         gst = round((fees + shipping) * mk.FEE_GST_PCT / 100)
         return {**zero, "commission": fees, "shipping": shipping, "gstOnFees": gst, "net": -(fees + shipping + gst)}
@@ -132,7 +133,7 @@ def reconcile(db: Session, business_id: int, days: int, channel: Optional[str] =
         due = (max(delivered).astimezone(metrics.IST).date() + timedelta(days=c.payout_days)) if delivered else None
         if got:
             act = _actual(got)
-            flags, claim = _check(exp, act, returned=any(o.status == "returned" for o in orders))
+            flags, claim = _check(exp, act, returned=any(o.status in SENT_BACK for o in orders))
             status = "review" if any(f["kind"] not in ("tcs", "tds") for f in flags) else "matched"
         elif due:
             act, claim = None, exp["net"] if due < today else 0

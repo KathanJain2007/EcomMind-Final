@@ -14,8 +14,8 @@ add up to each other exactly.
 
 Fee rates are the seller's own where they have set them, otherwise the published
 estimates (integrations/marketplaces.py). Sales without a channel use the average
-rates across the seller's channels. Unit cost, return rate and fee rates are the
-current ones: their history isn't stored yet.
+rates across the seller's channels. Unit cost, GST rate, return rate and fee rates
+are the current ones: their history isn't stored yet.
 """
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def average_channel(channels: dict[str, mk.Channel]) -> mk.Channel:
 
 def line(p: Product, c: mk.Channel, units: int, orders: int, revenue: int) -> dict:
     """P&L lines for some units of one product sold on one channel."""
-    gst = revenue * mk.GST_PCT / (100 + mk.GST_PCT)
+    gst = revenue * p.gst_rate / (100 + p.gst_rate)
     commission = revenue * c.commission_pct / 100
     cogs, shipping = units * p.cost, units * c.shipping_per_unit
     returns = ue.return_cost(revenue - gst - commission - cogs, p.return_rate or 0.0, shipping)
@@ -149,9 +149,9 @@ def fee_rates(db: Session, business_id: int) -> list[dict]:
             for cid, c in ue.channels(db, business_id).items()]
 
 
-METHOD = ("Revenue comes from your sales records. GST (18%) is inside the selling price. Commission, fixed fees and shipping use "
+METHOD = ("Revenue comes from your sales records. GST is inside the selling price, at each product's own rate. Commission, fixed fees and shipping use "
           "your channel fee rates; sales with no channel use the average of your channels. Packaging is ₹15 per unit. Returns are "
-          "expected from each product's return rate: the refunded margin plus shipping back. Product cost, return rates and fee "
+          "expected from each product's return rate: the refunded margin plus shipping back. Product cost, GST rates, return rates and fee "
           "rates are today's, applied to the whole period. Agent spend, ads and overheads are not included.")
 
 

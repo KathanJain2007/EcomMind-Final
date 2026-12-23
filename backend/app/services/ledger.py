@@ -46,7 +46,7 @@ def budget_consumed_today(db: Session, business_id: int) -> int:
 def escrow_held(db: Session, business_id: int) -> int:
     from ..models import Escrow
     return int(db.scalar(select(func.coalesce(func.sum(Escrow.amount), 0)).where(
-        Escrow.business_id == business_id, Escrow.status.in_(["locked", "dispatched", "delivered"]))) or 0)
+        Escrow.business_id == business_id, Escrow.status.in_(["locked", "dispatched", "delivered", "disputed"]))) or 0)
 
 
 def limits_out(db: Session, business_id: int, m: Mandate) -> dict:

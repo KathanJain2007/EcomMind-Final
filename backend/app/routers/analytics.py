@@ -45,7 +45,7 @@ def summary(days: int = Days, category: str | None = None, biz: Business = Depen
                    "grossProfit": m["deltas"]["grossProfit"], "avgOrderValue": m["deltas"]["avgOrderValue"]},
         "productCount": len(products),
         "needsAttention": sum(s in ("Critical", "Low Stock", "Out of Stock") for s in statuses),
-        "inventoryValue": sum(p.stock * p.cost for p in products),
+        "inventoryValue": sum(p.stock * p.cost for p in products if p.kind != "bundle"),  # a bundle's units are its components'
         # The EcomMind core agent + the specialist agents in the registry, when not paused.
         "activeAgents": (online + 1) if agents_running else 0,
         "agentsDiscovered": online + suppliers,
@@ -98,10 +98,23 @@ def forecast(sku: str, days: int = Query(default=14, ge=7, le=60), biz: Business
     if not p:
         from ..errors import ApiError
         raise ApiError(404, "product_not_found", "Product not found.")
-    f = intelligence.forecast(db, p, days)
-    f.pop("predictedDaily", None)
-    f.pop("historyDaily", None)
-    return f
+    return intelligence.chart_forecast(db, p, days)
+
+
+@router.get("/forecast-accuracy")
+def forecast_accuracy(biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    """How well the forecast predicted the last 14 days, for every product."""
+    from ..services import forecasting
+    ctx = forecasting.context(db, biz.id)
+    rows = []
+    for p in db.scalars(select(Product).where(Product.business_id == biz.id).order_by(Product.id)).all():
+        f = forecasting.forecast(ctx, p)
+        rows.append({"sku": p.sku, "name": p.name, "icon": p.icon, "basis": f["basis"], "basisNote": f["basisNote"],
+                     "demand30": f["demand30"], "range30": f["range30"], "backtest": f["backtest"]})
+    tested = [r["backtest"] for r in rows if r["backtest"]]
+    avg = lambda k: round(sum(t[k] for t in tested) / len(tested)) if tested else None  # noqa: E731
+    return {"products": rows, "tested": len(tested), "accuracyPct": avg("accuracyPct"), "totalAccuracyPct": avg("totalAccuracyPct"),
+            "inRangePct": avg("inRangePct"), "days": forecasting.TEST_DAYS, "method": forecasting.METHOD}
 
 
 @router.get("/returns")

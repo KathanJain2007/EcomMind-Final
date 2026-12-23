@@ -4,15 +4,13 @@ analytics endpoints AND by the paid service agents, so a forecast bought from
 the Demand Forecast Agent matches the forecast chart."""
 from __future__ import annotations
 
-from collections import defaultdict
-from datetime import date, timedelta
-from statistics import mean
+from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import CompetitorPrice, LogisticsQuote, Mandate, Product, ReturnStat, SalesDaily
-from .metrics import ist_today
+from ..models import LogisticsQuote, Mandate, Product, ReturnStat
+from . import forecasting
 
 HIGH_RISK_RETURN_RATE = 0.15
 
@@ -36,79 +34,18 @@ def stock_status(p: Product) -> str:
     return "In Stock"
 
 
-def _daily_units(db: Session, business_id: int, sku: str, days: int) -> dict[date, int]:
-    """Units per full IST day, ending yesterday (today is still in progress)."""
-    last = ist_today() - timedelta(days=1)
-    since = last - timedelta(days=days - 1)
-    rows = db.execute(
-        select(SalesDaily.day, SalesDaily.units).where(
-            SalesDaily.business_id == business_id, SalesDaily.sku == sku, SalesDaily.day >= since, SalesDaily.day <= last)
-    ).all()
-    out = {since + timedelta(days=i): 0 for i in range(days)}
-    for d, u in rows:
-        out[d] = out.get(d, 0) + u
-    return out
-
-
-def _model(history: dict[date, int]) -> tuple[float, dict[int, float]]:
-    """Level = mean of the last 14 days; weekday factors from the full window."""
-    days = sorted(history)
-    values = [history[d] for d in days]
-    level = mean(values[-14:]) if values else 0.0
-    overall = mean(values) if values else 0.0
-    by_dow: dict[int, list[int]] = defaultdict(list)
-    for d in days:
-        by_dow[d.weekday()].append(history[d])
-    factors = {k: (mean(v) / overall if overall else 1.0) for k, v in by_dow.items()}
-    return level, factors
-
-
-def forecast(db: Session, product: Product, history_days: int = 14) -> dict:
-    """Seasonal-naive forecast: recent level x weekday factor.
-
-    Confidence comes from a backtest: fit on data up to 14 days ago, predict the
-    last 14 days, and report 1 - MAPE. No fixed numbers.
-    """
-    full = _daily_units(db, product.business_id, product.sku, 70)
-    if not any(full.values()):
-        level = product.avg_daily_sales
-        factors: dict[int, float] = {}
-        confidence = None
-    else:
-        level, factors = _model(full)
-        days = sorted(full)
-        train = {d: full[d] for d in days[:-14]}
-        test = days[-14:]
-        confidence = None
-        if len(train) >= 28:
-            lvl, fac = _model(train)
-            errors = [abs(full[d] - lvl * fac.get(d.weekday(), 1.0)) / full[d] for d in test if full[d] > 0]
-            if errors:
-                confidence = round(max(0.0, 1 - mean(errors)) * 100)
-
-    # Forecast from today onwards (today's sales aren't in the history yet).
-    today = ist_today()
-    predicted = [(today + timedelta(days=i), level * factors.get((today + timedelta(days=i)).weekday(), 1.0)) for i in range(60)]
-    demand7 = round(sum(v for _, v in predicted[:7]))
-    demand30 = round(sum(v for _, v in predicted[:30]))
+def forecast(db: Session, product: Product, history_days: int = 14, ctx: Optional[forecasting.Context] = None) -> dict:
+    """The product's demand forecast (services/forecasting.py). Pass ``ctx`` when forecasting several products."""
+    f = forecasting.forecast(ctx or forecasting.context(db, product.business_id), product, history_days)
     # Indicative only (charts); reorder decisions come from services/replenishment.py.
-    safety = round(level * 5)
-    reorder = max(0, demand30 - product.stock + safety)
+    safety = round(f["demand30"] / 30 * 5)
+    return {**f, "recommendedStock": f["demand30"] + safety, "reorderQty": max(0, f["demand30"] - product.stock + safety)}
 
-    hist = sorted(full.items())[-history_days:]
-    series = [{"date": d.isoformat(), "actual": u} for d, u in hist]
-    series += [{"date": d.isoformat(), "predicted": round(v, 1)} for d, v in predicted[:7]]
-    return {
-        "sku": product.sku, "productName": product.name,
-        "series": series,
-        "demand7": demand7, "demand30": demand30,
-        "recommendedStock": demand30 + safety, "reorderQty": reorder,
-        "confidencePct": confidence,
-        # Daily point forecast from today, 60 days ahead (used by the replenishment engine).
-        "predictedDaily": [round(v, 3) for _, v in predicted],
-        "historyDaily": [u for _, u in sorted(full.items())],
-        "method": "Recent 14-day level x weekday seasonality; confidence = 1 - MAPE on a 14-day backtest.",
-    }
+
+def chart_forecast(db: Session, product: Product, history_days: int) -> dict:
+    """The forecast without the day-by-day inputs other services use."""
+    f = forecast(db, product, history_days)
+    return {k: v for k, v in f.items() if k not in ("predictedDaily", "historyDaily", "sigma")}
 
 
 def price_suggestion(db: Session, product: Product, mandate: Mandate) -> dict:

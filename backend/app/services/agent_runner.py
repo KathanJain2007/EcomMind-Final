@@ -41,7 +41,7 @@ from ..models import (
     AgentRun, Approval, Business, CompetitorPrice, Escrow, Negotiation, Product, Supplier, SupplierQuote, User,
 )
 from ..security import new_id
-from . import approvals, channel_pricing, intelligence, negotiation, outcomes, pricing, replenishment, unit_economics as ue
+from . import approvals, channel_pricing, escrow, forecasting, intelligence, negotiation, outcomes, pricing, replenishment, unit_economics as ue
 from .ledger import get_mandate, log_activity
 
 log = logging.getLogger(__name__)
@@ -255,6 +255,11 @@ def run_for_business(db: Session, biz: Business, trigger: str) -> AgentRun:
     db.add(run)
     db.flush()
     m = get_mandate(db, biz.id)
+    try:
+        with db.begin_nested():
+            escrow.release_due(db, biz.id)  # deliveries whose dispute window ended
+    except Exception:  # noqa: BLE001 - settling must not stop the rest of the check
+        log.exception("agent run %s: settling due escrows failed", run.id)
     skip = None
     if biz.agent_status == "paused":
         skip = "EcomMind is paused. Start it on the Overview page to resume checks."
@@ -269,8 +274,11 @@ def run_for_business(db: Session, biz: Business, trigger: str) -> AgentRun:
     products = db.scalars(select(Product).where(Product.business_id == biz.id, Product.paused.is_(False))
                           .order_by(Product.id)).all()
     priced = set(db.scalars(select(CompetitorPrice.sku).where(CompetitorPrice.business_id == biz.id)).all())
+    ctx = forecasting.context(db, biz.id)
     for p in products:
-        item = replenishment.plan_product(db, p, m)
+        if p.kind == "bundle":
+            continue  # its components are restocked instead
+        item = replenishment.plan_product(db, p, m, ctx=ctx)
         if item["urgency"] == "now" and item["reorderQty"] > 0:
             r.step("restock", p, lambda p=p, item=item: _restock(r, p, level, item))
     if m.pricing_mode != "manual":

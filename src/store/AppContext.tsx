@@ -111,7 +111,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const catalog = useMemo<Product[]>(() => {
     return (productsQ.data?.products ?? []).map((p) => ({
       sku: p.sku, name: p.name, category: p.category, price: p.price / 100, cost: p.cost / 100, stock: p.stock,
-      avgDailySales: p.avgDailySales, returnRate: p.returnRate, icon: p.icon, paused: p.paused,
+      avgDailySales: p.avgDailySales, returnRate: p.returnRate, icon: p.icon, paused: p.paused, gstRate: p.gstRate,
     }))
   }, [productsQ.data])
   const activity = useMemo<ActivityEvent[]>(() => (eventsQ.data?.items ?? []).map((e) => ({

@@ -97,7 +97,7 @@ def selling_channels(db: Session, p: Product) -> list[mk.Channel]:
 
 def on_channel(p: Product, price: int, c: mk.Channel) -> Economics:
     return unit_economics(price=price, cost=p.cost, commission_pct=c.commission_pct, fixed_fee=c.fixed_fee,
-                          return_rate=p.return_rate or 0.0, shipping=c.shipping_per_unit, channel=c.id)
+                          return_rate=p.return_rate or 0.0, shipping=c.shipping_per_unit, gst_pct=p.gst_rate, channel=c.id)
 
 
 def by_channel(p: Product, price: int, channels: Iterable[mk.Channel]) -> list[Economics]:
@@ -106,7 +106,7 @@ def by_channel(p: Product, price: int, channels: Iterable[mk.Channel]) -> list[E
 
 def channel_price_for_margin(p: Product, c: mk.Channel, margin_pct: float) -> Optional[int]:
     return price_for_margin(cost=p.cost, commission_pct=c.commission_pct, fixed_fee=c.fixed_fee, shipping=c.shipping_per_unit,
-                            return_rate=p.return_rate or 0.0, margin_pct=margin_pct)
+                            return_rate=p.return_rate or 0.0, margin_pct=margin_pct, gst_pct=p.gst_rate)
 
 
 def worst(p: Product, price: int, channels: Iterable[mk.Channel]) -> Economics:

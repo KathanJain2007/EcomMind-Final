@@ -28,6 +28,14 @@ export function downloadSampleRows(slotKey: string): Record<string, string>[] {
       return LOGISTICS_QUOTES.map((q) => ({
         courier: q.courier, cost_per_500g: String(q.costPer500g), eta_days: String(q.etaDays),
       }))
+    case 'orders':
+      // Made-up orders that show the layout; replace them with your own.
+      return PRODUCTS.slice(0, 4).map((p, i) => ({
+        order_id: `SAMPLE-${1001 + i}`, date: `2026-12-${10 + i}`, sku: p.sku, units: String(1 + (i % 2)), channel: SAMPLE_CHANNELS[i],
+        revenue: String(p.price * (1 + (i % 2))), status: i === 3 ? 'shipped' : 'delivered', payment_method: i % 2 ? 'COD' : 'Prepaid', pincode: ['560001', '110001', '400001', '600001'][i],
+      }))
+    case 'order_returns':
+      return [{ order_id: 'SAMPLE-1002', channel: 'Flipkart', sku: 'YOG-002', return_date: '2026-12-16', return_type: 'customer return' }]
     case 'settlements':
       // Replace the order numbers with the marketplace order numbers on your recorded orders.
       return [

@@ -9,24 +9,29 @@ Ledger effects (WalletTxn.amount is the effect on the seller's available balance
   lock     -amount  kind=escrow_lock     funds leave the wallet into escrow
   release        0  kind=escrow_release  escrow pays the supplier (gross_amount = amount)
   refund   +amount  kind=refund          escrow returns funds to the wallet
+
+After delivery the seller records a goods receipt. Settling pays the supplier for the units
+that passed and refunds the rest, so release and refund can both appear once for one escrow
+and always add up to the locked amount. All money is simulated.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..errors import ApiError
-from ..models import RFQ, Escrow, Negotiation, Product, StockMovement, Supplier, WalletTxn
+from ..models import RFQ, Escrow, EscrowDispute, Negotiation, StoredFile, Supplier, WalletTxn
 from ..security import new_id, sign
+from . import files, stock
 from .ledger import budget_consumed_today, get_mandate, log_activity, wallet_balance
 
-ACTIVE = ("locked", "dispatched", "delivered")
+ACTIVE = ("locked", "dispatched", "delivered", "disputed")
 LABELS = {
     "pending": "Awaiting funds", "locked": "Money locked", "dispatched": "Goods dispatched",
-    "delivered": "Delivery confirmed", "released": "Payment released", "refunded": "Refunded", "cancelled": "Cancelled",
+    "delivered": "Delivery confirmed", "disputed": "In dispute", "released": "Payment released", "refunded": "Refunded", "cancelled": "Cancelled",
 }
 
 
@@ -50,7 +55,13 @@ def out(e: Escrow, txns: Optional[list[WalletTxn]] = None) -> dict:
         "createdAt": iso(e.created_at), "lockedAt": iso(e.locked_at), "dispatchedAt": iso(e.dispatched_at),
         "deliveredAt": iso(e.delivered_at), "releasedAt": iso(e.released_at), "refundedAt": iso(e.refunded_at),
         "cancelledAt": iso(e.cancelled_at),
+        "receivedQty": e.received_qty, "passedQty": e.passed_qty, "receiptNote": e.receipt_note, "autoReleaseAt": iso(e.auto_release_at),
+        "paidAmount": e.paid_amount, "refundedAmount": e.refunded_amount,
     }
+    if e.status in ("delivered", "disputed"):
+        o["dueToSupplier"], o["dueToWallet"] = split(e)
+    if e.status == "released" and e.refunded_amount:
+        o["statusLabel"] = "Part paid, part refunded"
     if txns is not None:
         o["ledger"] = [{"id": t.id, "time": iso(t.time), "kind": t.kind, "amount": t.amount,
                         "grossAmount": t.gross_amount, "status": t.status, "memo": t.memo, "signature": t.signature}
@@ -154,41 +165,161 @@ def dispatch(db: Session, e: Escrow, courier: Optional[str], tracking_id: Option
 
 
 def confirm_delivery(db: Session, e: Escrow) -> None:
+    """Everything arrived and passed: a goods receipt with nothing missing."""
     if e.status == "delivered":
         return
-    if not _cas(db, e, ("dispatched",), status="delivered", delivered_at=_now()):
+    receive(db, e, e.quantity, e.quantity)
+
+
+def receive(db: Session, e: Escrow, received: int, passed: int, note: Optional[str] = None) -> None:
+    """Goods receipt. Units that pass the quality check go into stock and are paid for; the rest is refunded
+    when the escrow settles, on release or automatically once the dispute window ends."""
+    if not 0 < received <= e.quantity:
+        raise ApiError(422, "invalid_quantity", f"Received units must be between 1 and the {e.quantity:,} ordered. "
+                                                "If nothing arrived, refund the escrow instead.", field="received")
+    if not 0 <= passed <= received:
+        raise ApiError(422, "invalid_quantity", f"Units that passed can't be more than the {received:,} received.", field="passed")
+    days = get_mandate(db, e.business_id).escrow_auto_release_days
+    now = _now()
+    if not _cas(db, e, ("dispatched",), status="delivered", delivered_at=now, received_qty=received, passed_qty=passed,
+                receipt_note=(note or "").strip()[:300] or None, auto_release_at=now + timedelta(days=days)):
         raise ApiError(409, "invalid_transition", f"Delivery can only be confirmed after dispatch (this escrow is {LABELS[e.status].lower()}).")
-    # Goods received: stock goes up, with a movement record.
-    product = db.scalar(select(Product).where(Product.business_id == e.business_id, Product.sku == e.sku))
-    if product:
-        db.execute(update(Product).where(Product.id == product.id).values(stock=Product.stock + e.quantity))
-        db.refresh(product)
-        db.add(StockMovement(business_id=e.business_id, sku=e.sku, delta=e.quantity, resulting_stock=product.stock,
-                             kind="restock_receipt", channel="supplier", reason=f"Delivery received from {e.supplier_name}", ref=e.id))
-    log_activity(db, e.business_id, agent="Seller", action="Delivery confirmed", product=e.product_name, status="success",
-                 detail=f"{e.id} · {e.quantity} units added to stock", ref=e.id)
+    product = stock.find(db, e.business_id, e.sku)
+    if product and passed:
+        stock.adjust(db, product, passed, "restock_receipt", f"Delivery received from {e.supplier_name}", channel="supplier", ref=e.id)
+    short, failed = e.quantity - received, received - passed
+    problems = ", ".join(x for x in (f"{short:,} missing" if short else "", f"{failed:,} failed the quality check" if failed else "") if x)
+    log_activity(db, e.business_id, agent="Seller", action="Delivery confirmed" if not problems else f"Delivery received: {problems}",
+                 product=e.product_name, status="warning" if problems else "success",
+                 detail=f"{e.id} · {passed:,} units added to stock" + (f" · {inr(split(e)[1])} will be refunded" if problems else ""), ref=e.id)
+
+
+def split(e: Escrow, agreed: int = 0) -> tuple[int, int]:
+    """(to the supplier, back to the wallet) for a received order; ``agreed`` is an extra refund from a dispute."""
+    pay = (e.quantity if e.passed_qty is None else e.passed_qty) * e.unit_price - agreed
+    return pay, e.amount - pay
+
+
+def _settle(db: Session, e: Escrow, expected: str, pay: int, back: int, *, by: str, why: str) -> None:
+    now = _now()
+    pay_id, back_id = new_id("TXN"), new_id("TXN")
+    status = "released" if pay else "refunded"
+    if not _cas(db, e, (expected,), status=status, settle_txn_id=pay_id if pay else back_id, paid_amount=pay, refunded_amount=back,
+                auto_release_at=None, **({"released_at": now} if pay else {"refunded_at": now, "refund_reason": why[:300]})):
+        raise ApiError(409, "invalid_transition", f"Payment can only be released after delivery is confirmed (this escrow is {LABELS[e.status].lower()}).")
+    supplier = e.supplier_name.split("—")[0].strip()
+    if pay:
+        db.add(WalletTxn(id=pay_id, business_id=e.business_id, time=now, counterparty=e.supplier_name, kind="escrow_release",
+                         amount=0, gross_amount=pay, status="Released", signature=sign(pay_id, e.id, pay, now.isoformat()),
+                         memo=f"{inr(pay)} paid from escrow {e.id} to the supplier", ref=e.id))
+    if back:
+        db.add(WalletTxn(id=back_id, business_id=e.business_id, time=now, counterparty=f"Escrow — {supplier}", kind="refund", amount=back,
+                         gross_amount=back, status="Refunded", signature=sign(back_id, e.id, back, now.isoformat()),
+                         memo=f"Escrow {e.id}: {inr(back)} returned · {why}"[:300], ref=e.id))
+    db.execute(update(WalletTxn).where(WalletTxn.id == e.lock_txn_id).values(status="Released" if pay else "Refunded"))
+    action = f"{inr(pay)} released to {supplier}" if pay else f"{inr(back)} refunded from escrow"
+    log_activity(db, e.business_id, agent=by, action=action, product=e.product_name, amount=pay or back, status="success" if pay else "warning",
+                 detail=f"{e.id} · {why}" + (f" · {inr(back)} refunded to your wallet" if pay and back else ""), ref=e.id)
+
+
+def _shortfall(e: Escrow) -> str:
+    received = e.quantity if e.received_qty is None else e.received_qty
+    passed = received if e.passed_qty is None else e.passed_qty
+    parts = [f"{e.quantity - received:,} units missing" if received < e.quantity else "", f"{received - passed:,} failed the quality check" if passed < received else ""]
+    return ", ".join(x for x in parts if x) or "delivery confirmed"
 
 
 def release(db: Session, e: Escrow) -> None:
+    """Pay for the units that passed and refund the rest."""
     if e.status == "released":
         return
-    txn_id, now = new_id("TXN"), _now()
-    if not _cas(db, e, ("delivered",), status="released", released_at=now, settle_txn_id=txn_id):
-        raise ApiError(409, "invalid_transition", f"Payment can only be released after delivery is confirmed (this escrow is {LABELS[e.status].lower()}).")
-    db.add(WalletTxn(id=txn_id, business_id=e.business_id, time=now, counterparty=e.supplier_name, kind="escrow_release",
-                     amount=0, gross_amount=e.amount, status="Released",
-                     signature=sign(txn_id, e.id, e.amount, now.isoformat()),
-                     memo=f"{inr(e.amount)} paid from escrow {e.id} to the supplier", ref=e.id))
-    db.execute(update(WalletTxn).where(WalletTxn.id == e.lock_txn_id).values(status="Released"))
-    log_activity(db, e.business_id, agent="EcomMind", action=f"{inr(e.amount)} released to {e.supplier_name.split('—')[0].strip()}",
-                 product=e.product_name, amount=e.amount, status="success", detail=f"{e.id} · delivery confirmed", ref=e.id)
+    if e.status == "disputed":
+        raise ApiError(409, "dispute_open", "Settle the dispute first: that decides how much the supplier is paid.")
+    pay, back = split(e)
+    _settle(db, e, "delivered", pay, back, by="EcomMind", why=_shortfall(e))
+
+
+# --------------------------------------------------------------------------- disputes
+
+DISPUTE_REASONS = {"damaged": "Damaged goods", "wrong_item": "Wrong item", "poor_quality": "Below the agreed quality", "wrong_quantity": "Quantity is wrong",
+                   "other": "Something else"}
+MAX_EVIDENCE_FILES = 6
+
+
+def get_dispute(db: Session, e: Escrow) -> Optional[EscrowDispute]:
+    return db.get(EscrowDispute, e.id)
+
+
+def open_dispute(db: Session, e: Escrow, reason: str, detail: str, claim: int) -> EscrowDispute:
+    if e.status != "delivered" or get_dispute(db, e):
+        raise ApiError(409, "invalid_transition", "A dispute can be raised once, after delivery and before the payment is released.")
+    if e.auto_release_at and e.auto_release_at <= _now():
+        raise ApiError(409, "window_closed", "The dispute window has ended.")
+    pay, _ = split(e)
+    if not 0 < claim <= pay:
+        raise ApiError(422, "invalid_claim", f"Claim between ₹1 and the {inr(pay)} still due to the supplier. Missing and failed units are already refunded.",
+                       field="claimAmount")
+    if not _cas(db, e, ("delivered",), status="disputed", auto_release_at=None):
+        raise ApiError(409, "invalid_transition", "This escrow has just been settled.")
+    d = EscrowDispute(escrow_id=e.id, business_id=e.business_id, reason=reason, detail=detail, claim_amount=claim)
+    db.add(d)
+    db.flush()
+    log_activity(db, e.business_id, agent="Seller", action=f"Dispute raised: {DISPUTE_REASONS[reason].lower()}", product=e.product_name,
+                 amount=claim, status="warning", detail=f"{e.id} · claims {inr(claim)} · payment is on hold", ref=e.id)
+    return d
+
+
+def resolve_dispute(db: Session, e: Escrow, agreed: int, note: str) -> None:
+    """Record what the seller and the supplier agreed, and settle the escrow with it."""
+    d = get_dispute(db, e)
+    if e.status != "disputed" or not d:
+        raise ApiError(409, "no_open_dispute", "This escrow has no open dispute.")
+    pay, _ = split(e)
+    if not 0 <= agreed <= pay:
+        raise ApiError(422, "invalid_amount", f"The refund can be at most the {inr(pay)} still held for the supplier.", field="refundAmount")
+    d.agreed_amount, d.resolution_note, d.resolved_at = agreed, note, _now()
+    pay, back = split(e, agreed)
+    _settle(db, e, "disputed", pay, back, by="Seller", why=f"dispute settled: {inr(agreed)} refund agreed")
+
+
+def evidence(db: Session, e: Escrow) -> list[StoredFile]:
+    return list(db.scalars(select(StoredFile).where(StoredFile.business_id == e.business_id, StoredFile.kind == "evidence", StoredFile.ref == e.id)
+                           .order_by(StoredFile.created_at)).all())
+
+
+def add_evidence(db: Session, e: Escrow, file_name: str, data: bytes) -> StoredFile:
+    if e.status not in ("delivered", "disputed"):
+        raise ApiError(409, "invalid_transition", "Evidence can be added between delivery and settlement.")
+    if len(evidence(db, e)) >= MAX_EVIDENCE_FILES:
+        raise ApiError(409, "too_many_files", f"You can add up to {MAX_EVIDENCE_FILES} files.", field="file")
+    return files.save(db, e.business_id, kind="evidence", ref=e.id, file_name=file_name, data=data)
+
+
+def release_due(db: Session, business_id: int) -> int:
+    """Settle deliveries whose dispute window ended. Runs on the daily check and whenever escrows are opened.
+    Does nothing while all agents are paused: no money moves on its own then."""
+    due = db.scalars(select(Escrow).where(Escrow.business_id == business_id, Escrow.status == "delivered", Escrow.auto_release_at.is_not(None),
+                                          Escrow.auto_release_at <= _now())).all()
+    if not due or get_mandate(db, business_id).agents_paused:
+        return 0
+    n = 0
+    for e in due:
+        pay, back = split(e)
+        try:
+            with db.begin_nested():
+                _settle(db, e, "delivered", pay, back, by="EcomMind", why=f"dispute window ended · {_shortfall(e)}")
+            n += 1
+        except ApiError:
+            pass  # settled by another request a moment ago
+    return n
 
 
 def refund(db: Session, e: Escrow, reason: str) -> None:
     if e.status == "refunded":
         return
     txn_id, now = new_id("TXN"), _now()
-    if not _cas(db, e, ("locked", "dispatched"), status="refunded", refunded_at=now, settle_txn_id=txn_id, refund_reason=reason):
+    if not _cas(db, e, ("locked", "dispatched"), status="refunded", refunded_at=now, settle_txn_id=txn_id, refund_reason=reason,
+                paid_amount=0, refunded_amount=e.amount):
         raise ApiError(409, "invalid_transition",
                        "Only escrows with money locked or goods in transit can be refunded "
                        f"(this one is {LABELS[e.status].lower()}).")

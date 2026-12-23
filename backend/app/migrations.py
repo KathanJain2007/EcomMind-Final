@@ -150,6 +150,40 @@ def _m12_profit_and_pricing(conn: Connection) -> None:
                          "OR substr(idempotency_key, 1, 9) = 'approval-'")
 
 
+def _m13_operations(conn: Connection) -> None:
+    # bundle_items, stock_locations, stock_levels, stored_files, escrow_disputes, pincode_rules, delivery_issues and
+    # import_mappings are new tables (created by create_all).
+    stamp = "TIMESTAMP" if conn.dialect.name == "postgresql" else "DATETIME"
+    for table, column, ddl in [
+        ("products", "kind", "VARCHAR(12) DEFAULT 'simple'"),
+        ("products", "variant_group", "VARCHAR(80)"),
+        ("products", "variant_options", "JSON"),
+        ("products", "hsn_code", "VARCHAR(8)"),
+        ("products", "gst_rate", "FLOAT DEFAULT 18"),
+        ("products", "image_id", "VARCHAR(40)"),
+        ("mandates", "cod_confirm_score", "INTEGER DEFAULT 60"),
+        ("mandates", "escrow_auto_release_days", "INTEGER DEFAULT 5"),
+        ("escrows", "received_qty", "BIGINT"),
+        ("escrows", "passed_qty", "BIGINT"),
+        ("escrows", "receipt_note", "VARCHAR(300)"),
+        ("escrows", "auto_release_at", stamp),
+        ("escrows", "paid_amount", "BIGINT"),
+        ("escrows", "refunded_amount", "BIGINT"),
+        ("marketplace_orders", "rto_at", stamp),
+        ("marketplace_orders", "payment_method", "VARCHAR(8)"),
+        ("marketplace_orders", "risk_score", "INTEGER"),
+        ("marketplace_orders", "risk_reasons", "JSON"),
+        ("marketplace_orders", "confirmation", "VARCHAR(12)"),
+        ("marketplace_orders", "stock_taken", "JSON"),
+        ("marketplace_orders", "origin", "VARCHAR(12) DEFAULT 'recorded'"),
+        ("stock_movements", "location_id", "INTEGER"),
+    ]:
+        _add_column(conn, table, column, ddl)
+    # Every existing deal that was settled paid or returned the whole amount.
+    conn.exec_driver_sql("UPDATE escrows SET paid_amount = amount, refunded_amount = 0 WHERE status = 'released' AND paid_amount IS NULL")
+    conn.exec_driver_sql("UPDATE escrows SET paid_amount = 0, refunded_amount = amount WHERE status = 'refunded' AND paid_amount IS NULL")
+
+
 # From this version on, migrations also run on Postgres: the live database
 # already exists there, so create_all alone can't add columns to it.
 ALL_DIALECTS_FROM = 9
@@ -167,6 +201,7 @@ MIGRATIONS: list[tuple[int, Callable[[Connection], None]]] = [
     (10, _m10_bigint_money),
     (11, _m11_one_source_of_truth),
     (12, _m12_profit_and_pricing),
+    (13, _m13_operations),
 ]
 
 

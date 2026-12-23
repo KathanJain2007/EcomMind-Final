@@ -20,9 +20,11 @@ from .models import (
     RFQ, ActivityEvent, AgentCall, AgentOutcome, AgentRun, Approval, ChannelFee, SettlementLine, AuthSession, EmailVerification, ImportBatch, Business, CompetitorPrice, Escrow, LogisticsQuote, Mandate, Negotiation,
     MarketplaceListing, MarketplaceOrder, NegotiationMessage, PriceChange, Product, ReturnStat, SalesChannelDaily, SalesDaily, ServiceAgent,
     StockMovement, Supplier, SupplierQuote, User, WalletTxn, FestivalEvent,
+    BundleItem, DeliveryIssue, EscrowDispute, ImportMapping, PincodeRule, StockLevel, StockLocation, StoredFile,
 )
 from .security import new_id, sign
 from .services import registry
+from .services.festivals import network_events, uplift
 from .services.metrics import ist_today
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -63,11 +65,11 @@ LOGISTICS = [
 ]
 
 DEMO_PRODUCTS = [
-    dict(sku="EAR-001", name="Wireless Earbuds", category="Electronics", price=1499, cost=780, stock=100, avg=20, rr=0.06, icon="headphones"),
-    dict(sku="YOG-002", name="Yoga Mat", category="Fitness", price=899, cost=420, stock=240, avg=6, rr=0.04, icon="stretch"),
-    dict(sku="PHN-003", name="Phone Case", category="Accessories", price=349, cost=95, stock=180, avg=14, rr=0.19, icon="smartphone"),
-    dict(sku="BOT-004", name="Insulated Water Bottle", category="Home & Kitchen", price=649, cost=310, stock=75, avg=5, rr=0.03, icon="bottle"),
-    dict(sku="LED-005", name="LED Desk Lamp", category="Electronics", price=1199, cost=640, stock=12, avg=3, rr=0.05, icon="lamp"),
+    dict(sku="EAR-001", name="Wireless Earbuds", category="Electronics", price=1499, cost=780, stock=100, avg=20, rr=0.06, icon="headphones", hsn="8518"),
+    dict(sku="YOG-002", name="Yoga Mat", category="Fitness", price=899, cost=420, stock=240, avg=6, rr=0.04, icon="stretch", hsn="9506"),
+    dict(sku="PHN-003", name="Phone Case", category="Accessories", price=349, cost=95, stock=180, avg=14, rr=0.19, icon="smartphone", hsn="3926"),
+    dict(sku="BOT-004", name="Insulated Water Bottle", category="Home & Kitchen", price=649, cost=310, stock=75, avg=5, rr=0.03, icon="bottle", hsn="9617"),
+    dict(sku="LED-005", name="LED Desk Lamp", category="Electronics", price=1199, cost=640, stock=12, avg=3, rr=0.05, icon="lamp", hsn="9405"),
 ]
 
 DEMO_RETURNS = [
@@ -205,7 +207,7 @@ def clear_store(db: Session, bid: int) -> None:
     # and escrow balances only make sense next to the ledger that funded them.
     neg_ids = select(Negotiation.id).where(Negotiation.business_id == bid)
     db.execute(delete(NegotiationMessage).where(NegotiationMessage.negotiation_id.in_(neg_ids)))
-    for model in (AgentOutcome, SettlementLine, ChannelFee, ImportBatch, Approval, Escrow, StockMovement, PriceChange, MarketplaceOrder, MarketplaceListing, Negotiation, RFQ, SalesDaily, SalesChannelDaily, FestivalEvent, ReturnStat, CompetitorPrice, WalletTxn,
+    for model in (EscrowDispute, StoredFile, DeliveryIssue, PincodeRule, ImportMapping, BundleItem, StockLevel, StockLocation, AgentOutcome, SettlementLine, ChannelFee, ImportBatch, Approval, Escrow, StockMovement, PriceChange, MarketplaceOrder, MarketplaceListing, Negotiation, RFQ, SalesDaily, SalesChannelDaily, FestivalEvent, ReturnStat, CompetitorPrice, WalletTxn,
                   ActivityEvent, AgentCall, Product):
         db.execute(delete(model).where(model.business_id == bid))
     for model in (SupplierQuote, LogisticsQuote, Supplier):  # the seller's own imported network data
@@ -222,7 +224,7 @@ def load_demo_business(db: Session, business: Business, user: User, with_deals: 
 
     for p in DEMO_PRODUCTS:
         db.add(Product(business_id=bid, sku=p["sku"], name=p["name"], category=p["category"], price=rupees(p["price"]),
-                       cost=rupees(p["cost"]), stock=p["stock"], avg_daily_sales=p["avg"], return_rate=p["rr"], icon=p["icon"]))
+                       cost=rupees(p["cost"]), stock=p["stock"], avg_daily_sales=p["avg"], return_rate=p["rr"], icon=p["icon"], hsn_code=p["hsn"]))
         db.add(StockMovement(business_id=bid, sku=p["sku"], delta=p["stock"], resulting_stock=p["stock"], kind="opening",
                              reason="Opening stock (demo data)", created_at=_today_at(8, 0) - DEMO_HISTORY_START))
         # Listed on every channel (Instagram only for small items); price and stock come from the product.
@@ -233,6 +235,7 @@ def load_demo_business(db: Session, business: Business, user: User, with_deals: 
     # 90 days of daily sales: slow growth, weekly seasonality, fixed-seed noise.
     rng = random.Random(20261031)
     today = ist_today()
+    events = network_events()
     for p in DEMO_PRODUCTS:
         trend = 0.75 + rng.random() * 0.15
         for d in range(89, -1, -1):
@@ -241,7 +244,8 @@ def load_demo_business(db: Session, business: Business, user: User, with_deals: 
             dow = day.weekday()  # Mon=0
             weekly = 1.25 if dow >= 5 else 1.12 if dow == 4 else 0.95
             noise = 0.55 + rng.random() * 0.9
-            units = max(0, round(p["avg"] * growth * weekly * noise))
+            # Festivals lift the sample sales as the calendar says, so the forecast has real events to learn from.
+            units = max(0, round(p["avg"] * growth * weekly * noise * uplift(events, p["category"], day)))
             # Most orders are single units; a share are multi-unit baskets.
             orders = units if units < 2 else max(1, round(units / (1.08 + rng.random() * 0.2)))
             repriced = DEMO_REPRICE if with_deals and p["sku"] == DEMO_REPRICE["sku"] else None
@@ -297,6 +301,7 @@ def load_demo_business(db: Session, business: Business, user: User, with_deals: 
         _seed_demo_deals(db, business, user)
         _seed_demo_reprice(db, business)
         _seed_demo_payouts(db, business)
+        _seed_demo_operations(db, business)
     business.demo_loaded = True
     business.agent_status = "active"
     db.commit()
@@ -306,6 +311,7 @@ def load_demo_business(db: Session, business: Business, user: User, with_deals: 
 DEMO_DEALS = [
     ("BOT-004", "SUP-B", 100, 290, timedelta(days=6), "released"),
     ("EAR-001", "SUP-B", 150, 182, timedelta(days=2), "dispatched"),
+    ("PHN-003", "SUP-A", 200, 84, timedelta(days=4), "received"),
     ("LED-005", "SUP-B", 50, 590, timedelta(hours=26), "locked"),
     ("YOG-002", "SUP-C", 100, 370, timedelta(hours=3), "offer"),
 ]
@@ -341,8 +347,10 @@ def _seed_demo_deals(db: Session, business: Business, user: User) -> None:
                     approvals_svc.approve(db, a, user)
             if outcome != "offer":
                 esc = neg_svc.accept_offer(db, neg, user.id)
-                if outcome in ("dispatched", "released"):
+                if outcome in ("dispatched", "received", "released"):
                     escrow_svc.dispatch(db, esc, "BlueDart Surface Express", f"BD{bid:04d}{sku.replace('-', '')}")
+                if outcome == "received":  # a few units short and a few damaged: the rest is paid when the dispute window ends
+                    escrow_svc.receive(db, esc, 192, 186, "One carton arrived torn")
                 if outcome == "released":
                     escrow_svc.confirm_delivery(db, esc)
                     escrow_svc.release(db, esc)
@@ -421,6 +429,38 @@ def _seed_demo_payouts(db: Session, business: Business) -> None:
                               settled_on=settled, sale_amount=x["sale"], net_payout=x["sale"] - sum(paid.values()), **paid))
 
 
+def _seed_demo_operations(db: Session, business: Business) -> None:
+    """A bundle, a second stock location and a few of today's orders with delivery risk, all through the real services."""
+    from .services import catalogue, cod, orders as orders_svc, stock
+
+    db.flush()
+    bid = business.id
+    db.add(PincodeRule(business_id=bid, prefix="110001", action="confirm", note="Nearly a third of orders here came back"))
+    fba = StockLocation(business_id=bid, name="Amazon FBA Mumbai", kind="fba")
+    db.add(fba)
+    db.flush()
+    stock.transfer(db, stock.find(db, bid, "EAR-001"), 30, None, fba.id, "FBA inbound shipment")
+    kit = catalogue.create_bundle(db, bid, sku="FIT-KIT", name="Fitness Starter Kit", category="Fitness", price=rupees(1399),
+                                  items=[("YOG-002", 1), ("BOT-004", 1)], hsn_code=None, gst_rate=None)
+    db.add(MarketplaceListing(id=f"LST-SHO-{kit.sku}-{bid}", business_id=bid, channel="shopify", sku=kit.sku, title=kit.name,
+                              mrp=rupees(1899), status="active"))
+    db.flush()
+    for i, (channel, sku, qty, city, state, pin, pay, failed) in enumerate([
+        ("meesho", "PHN-003", 3, "New Delhi", "Delhi", "110001", "cod", None),
+        ("flipkart", "PHN-003", 1, "Ahmedabad", "Gujarat", "380001", "cod", "phone_unreachable"),
+        ("shopify", "FIT-KIT", 1, "Pune", "Maharashtra", "411001", "prepaid", None),
+    ]):
+        o, _ = orders_svc.place_order(db, bid, channel=channel, sku=sku, quantity=qty, idempotency_key=f"demo-cod-{i}", customer_city=city,
+                                      customer_state=state, customer_pincode=pin, payment_method=pay)
+        db.flush()
+        if failed:
+            o.confirmation = "confirmed" if o.confirmation else None
+            db.flush()
+            orders_svc.transition(db, o, "dispatch")
+            cod.report_failure(db, o, failed, None)
+    db.flush()
+
+
 def _backdate_deal(db: Session, rfq: RFQ, neg: Negotiation, esc: Escrow | None, start: datetime) -> None:
     step = timedelta(minutes=6)
     messages = db.scalars(select(NegotiationMessage).where(NegotiationMessage.negotiation_id == neg.id)
@@ -440,6 +480,8 @@ def _backdate_deal(db: Session, rfq: RFQ, neg: Negotiation, esc: Escrow | None, 
         if esc.delivered_at:
             esc.delivered_at = start + timedelta(days=3)
             milestones.append(esc.delivered_at)
+            if esc.auto_release_at:
+                esc.auto_release_at = esc.delivered_at + timedelta(days=ensure_mandate(db, db.get(Business, esc.business_id)).escrow_auto_release_days)
             for mv in db.scalars(select(StockMovement).where(StockMovement.ref == esc.id)).all():
                 mv.created_at = esc.delivered_at
         if esc.released_at:
@@ -454,7 +496,7 @@ def _backdate_deal(db: Session, rfq: RFQ, neg: Negotiation, esc: Escrow | None, 
     db.flush()
 
 
-def _demo_day_units(sku: str, avg: float, day: date) -> tuple[int, int]:
+def _demo_day_units(sku: str, avg: float, day: date, lift: float = 1.0) -> tuple[int, int]:
     """Units and orders for one demo SKU on one day after the seeded window.
 
     Seeded from (sku, day), so every refresh produces the same numbers for the
@@ -462,7 +504,7 @@ def _demo_day_units(sku: str, avg: float, day: date) -> tuple[int, int]:
     rng = random.Random(f"demo-sales:{sku}:{day.isoformat()}")
     dow = day.weekday()
     weekly = 1.25 if dow >= 5 else 1.12 if dow == 4 else 0.95
-    units = max(0, round(avg * weekly * (0.55 + rng.random() * 0.9)))
+    units = max(0, round(avg * weekly * (0.55 + rng.random() * 0.9) * lift))
     orders = units if units < 2 else max(1, round(units / (1.08 + rng.random() * 0.2)))
     return units, orders
 
@@ -475,9 +517,11 @@ def refresh_demo_sales(db: Session, business: Business) -> int:
     ~60%, empty forecasts and "order 0 units" restock tips. Only the sample
     SKUs are filled, and only on days that have no row yet."""
     avg = {p["sku"]: p["avg"] for p in DEMO_PRODUCTS}
+    categories = {p["sku"]: p["category"] for p in DEMO_PRODUCTS}
     products = db.scalars(select(Product).where(Product.business_id == business.id, Product.sku.in_(list(avg)))).all()
     today = ist_today()
     added = 0
+    events = network_events()
     for p in products:
         days = set(db.scalars(select(SalesDaily.day).where(SalesDaily.business_id == business.id, SalesDaily.sku == p.sku)).all())
         if not days:
@@ -487,7 +531,7 @@ def refresh_demo_sales(db: Session, business: Business) -> int:
         day = max(min(days), today - timedelta(days=89))
         while day <= today:
             if day not in days:
-                units, orders = _demo_day_units(p.sku, avg[p.sku], day)
+                units, orders = _demo_day_units(p.sku, avg[p.sku], day, uplift(events, categories[p.sku], day))
                 # A channel split left behind without its day total is replaced along with it.
                 db.execute(delete(SalesChannelDaily).where(SalesChannelDaily.business_id == business.id,
                                                            SalesChannelDaily.sku == p.sku, SalesChannelDaily.day == day))

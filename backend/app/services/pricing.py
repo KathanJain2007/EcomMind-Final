@@ -298,7 +298,7 @@ def suggest_price(db: Session, p: Product, m: Mandate) -> dict:
     lower = max(band_low, floor or 0)
 
     plan = replenishment.plan_product(db, p, m)
-    on_hand_cover = replenishment.cover_days(p.stock, replenishment.intelligence.forecast(db, p)["predictedDaily"])
+    on_hand_cover = plan["onHandCoverDays"]
     daily = plan["forecastDaily"] or 0
     safety_days = round(plan["safetyStock"] / daily, 1) if daily else 0.0
     needed = plan["leadTimeDays"] + safety_days

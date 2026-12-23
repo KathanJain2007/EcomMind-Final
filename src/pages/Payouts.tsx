@@ -169,7 +169,7 @@ export default function Payouts() {
                     <TableRow key={x.orderId} className="border-border">
                       <TableCell className="whitespace-nowrap font-mono text-xs">{x.externalOrderId ?? x.orderId}<span className="block font-sans text-[11px] text-muted-foreground">{formatDate(x.saleDay)}</span></TableCell>
                       <TableCell className="whitespace-nowrap text-xs font-medium">{x.channelName}</TableCell>
-                      <TableCell className="min-w-40 text-xs">{x.productName}<span className="block text-[11px] text-muted-foreground">{x.quantity} unit{x.quantity === 1 ? '' : 's'}{x.orderStatus === 'returned' ? ' · returned' : ''}</span></TableCell>
+                      <TableCell className="min-w-40 text-xs">{x.productName}<span className="block text-[11px] text-muted-foreground">{x.quantity} unit{x.quantity === 1 ? '' : 's'}{x.orderStatus === 'returned' ? ' · returned' : x.orderStatus === 'rto' ? ' · sent back undelivered' : ''}</span></TableCell>
                       <TableCell className="tabular whitespace-nowrap text-right text-xs">{money(x.expected.net)}</TableCell>
                       <TableCell className="tabular whitespace-nowrap text-right text-xs">{x.actual ? money(x.actual.net) : '—'}</TableCell>
                       <TableCell className="tabular whitespace-nowrap text-right text-sm font-semibold">{x.claim ? money(x.claim) : '—'}</TableCell>

@@ -20,7 +20,7 @@
       "destination": "/index.html"
     },
     {
-      "source": "/:page(overview|verify-email|onboarding|inventory|selling|festivals|analytics|insights|agents|suppliers|negotiations|activity|profit|payouts|wallet|escrow|reports|settings|import)",
+      "source": "/:page(overview|verify-email|onboarding|inventory|selling|cod|festivals|analytics|insights|agents|suppliers|negotiations|activity|profit|payouts|wallet|escrow|reports|settings|import)",
       "destination": "/index.html"
     }
   ],
