@@ -63,9 +63,11 @@ def _actual(rows: list[SettlementLine]) -> dict:
             "gstOnFees": a["gst_on_fees"], "tcs": a["tcs"], "tds": a["tds"], "net": a["net_payout"]}
 
 
-def _check(exp: dict, act: dict) -> tuple[list[dict], int]:
+def _check(exp: dict, act: dict, returned: bool = False) -> tuple[list[dict], int]:
     """Flags for one paid order, and how much to claim back from the marketplace."""
     flags = []
+    if returned and act["net"] >= exp["net"] - TOLERANCE:
+        return flags, 0  # paid before the return, and the marketplace hasn't taken the refund back yet
 
     def flag(kind: str, amount: int, why: str) -> None:
         flags.append({"kind": kind, "label": FLAGS[kind], "amount": amount, "why": why})
@@ -130,7 +132,7 @@ def reconcile(db: Session, business_id: int, days: int, channel: Optional[str] =
         due = (max(delivered).astimezone(metrics.IST).date() + timedelta(days=c.payout_days)) if delivered else None
         if got:
             act = _actual(got)
-            flags, claim = _check(exp, act)
+            flags, claim = _check(exp, act, returned=any(o.status == "returned" for o in orders))
             status = "review" if any(f["kind"] not in ("tcs", "tds") for f in flags) else "matched"
         elif due:
             act, claim = None, exp["net"] if due < today else 0
@@ -246,4 +248,5 @@ def widen(rows: list[dict[str, str]]) -> list[dict[str, str]]:
             t["shipping_fee"] -= amount
         else:
             t["other_fee"] -= amount
-    return [{"order_id": oid, **meta[(oid, sid)], **{k: f"{v:.2f}" for k, v in t.items()}} for (oid, sid), t in out.items()]
+    # "_signed": deductions are already positive here, so the import doesn't need to work out the file's sign.
+    return [{"order_id": oid, "_signed": "1", **meta[(oid, sid)], **{k: f"{v:.2f}" for k, v in t.items()}} for (oid, sid), t in out.items()]

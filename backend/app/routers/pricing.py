@@ -44,7 +44,8 @@ def change_price(sku: str, body: PriceChangeIn, user: User = Depends(current_use
                  db: Session = Depends(get_db)):
     result, obj = svc.request_change(db, biz.id, sku, body.newPrice, reason=body.reason.strip(), source=body.source,
                                      actor=_actor(body.actor, body.source, user), user_id=user.id,
-                                     expected_price=body.expectedPrice, channel=body.channel)
+                                     expected_price=body.expectedPrice, channel=body.channel,
+                                     manual=body.source == "seller")
     db.commit()
     if result == "queued":
         return JSONResponse(status_code=202, content={"change": None, "approval": approvals.out(obj)})

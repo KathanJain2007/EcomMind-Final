@@ -193,6 +193,8 @@ def _hold_margin(r: _Run, p: Product, level: int) -> None:
     for l in channel_pricing.listings_for(r.db, p):
         c, price = channels[l.channel], l.price or p.price
         want = channel_pricing.off_target(p, c, price, target, m) if l.status == "active" else None
+        if want and channel_pricing.on_campaign(r.db, p, l.channel):
+            continue  # a festival markdown is meant to be off target; the margin is restored once the festival ends
         if want:
             now = ue.on_channel(p, price, c).margin_pct
             _propose_price(r, p, level, price, want, f"{c.name} earns {now:.1f}% net at {inr(price)}; your target is {target:g}% on every channel.",
@@ -278,8 +280,11 @@ def run_for_business(db: Session, biz: Business, trigger: str) -> AgentRun:
             elif p.sku in priced:
                 r.step("price", p, lambda p=p: _reprice(r, p, level))
 
-    with db.begin_nested():
-        outcomes.refresh(db, biz.id)  # measure earlier actions once a day, even if nobody opens the results page
+    try:
+        with db.begin_nested():
+            outcomes.refresh(db, biz.id)  # measure earlier actions once a day, even if nobody opens the results page
+    except Exception:  # noqa: BLE001 - measuring must not undo what this run did
+        log.exception("agent run %s: measuring earlier actions failed", run.id)
     run.actions = r.actions
     run.summary = _summary(r.actions)[:500]
     run.finished_at = datetime.now(timezone.utc)

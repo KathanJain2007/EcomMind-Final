@@ -158,7 +158,7 @@ def _validate_price(new_price: int, p: Product) -> None:
 
 def apply(db: Session, p: Product, ev: Evaluation, m: Mandate, *, reason: str, source: str, actor: str,
           user_id: Optional[int], override: bool, ref: Optional[str] = None, listing: Optional[MarketplaceListing] = None,
-          follow_catalogue: bool = False) -> PriceChange:
+          follow_catalogue: bool = False, manual: bool = False) -> PriceChange:
     # Compare-and-set on the price we evaluated, so two concurrent changes can't
     # both be computed from the same old price.
     if listing is None:
@@ -170,8 +170,8 @@ def apply(db: Session, p: Product, ev: Evaluation, m: Mandate, *, reason: str, s
     if res.rowcount != 1:
         raise ApiError(409, "price_changed", "The price changed while this request was processing. Review it and try again.")
     db.refresh(p if listing is None else listing)
-    if listing is not None and not follow_catalogue and p.channel_pricing == "single":
-        p.channel_pricing = "custom"
+    if listing is not None and not follow_catalogue and (manual or p.channel_pricing == "single"):
+        p.channel_pricing, p.target_net_margin_pct = "custom", None
     channel = listing.channel if listing is not None else None
     where = f" on {channel_name(channel)}" if channel else ""
     pc = PriceChange(id=new_id("PRC"), business_id=p.business_id, sku=p.sku, product_name=p.name, old_price=ev.old_price,
@@ -189,14 +189,19 @@ def apply(db: Session, p: Product, ev: Evaluation, m: Mandate, *, reason: str, s
 
 def change_price(db: Session, business_id: int, sku: str, new_price: int, *, reason: str, source: str, actor: str,
                  user_id: Optional[int], approved: bool = False, expected_price: Optional[int] = None,
-                 ref: Optional[str] = None, channel: Optional[str] = None, follow_catalogue: bool = False) -> PriceChange:
+                 ref: Optional[str] = None, channel: Optional[str] = None, follow_catalogue: bool = False,
+                 manual: bool = False) -> PriceChange:
     """Change the catalogue price, or with ``channel`` that one listing's price. ``follow_catalogue`` drops the
-    channel's own price, so it sells at the catalogue price again."""
+    channel's own price, so it sells at the catalogue price again. ``manual``: the seller typed this channel's price,
+    so the product stops aiming at an equal margin."""
     if source not in SOURCES:
         raise ApiError(422, "invalid_source", "Unknown price change source.", field="source")
     p = get_product(db, business_id, sku)
     listing = get_listing(db, p, channel) if channel else None
     old_price = (listing.price or p.price) if listing is not None else p.price
+    if follow_catalogue and approved and new_price != p.price:
+        raise ApiError(409, "price_changed", f"The catalogue price of {p.name} is now {inr(p.price)}, not {inr(new_price)}. Review the change again.",
+                       details={"currentPrice": old_price})
     if follow_catalogue:
         new_price = p.price
     where = f" on {channel_name(channel)}" if channel else ""
@@ -221,7 +226,8 @@ def change_price(db: Session, business_id: int, sku: str, new_price: int, *, rea
                                 "violations": ev.violations, "safeguards": ev.safeguards(m),
                                 "monthlyImpact": _monthly_impact(db, p, new_price - old_price, channel)})
     return apply(db, p, ev, m, reason=reason, source=source, actor=actor, user_id=user_id,
-                 override=bool(ev.violations), ref=ref, listing=listing, follow_catalogue=follow_catalogue)
+                 override=bool(ev.violations), ref=ref, listing=listing, follow_catalogue=follow_catalogue,
+                 manual=manual)
 
 
 def out(pc: PriceChange) -> dict:
@@ -239,7 +245,7 @@ def price_key(sku: str, new_price: int, channel: Optional[str] = None) -> str:
 
 def request_change(db: Session, business_id: int, sku: str, new_price: int, *, reason: str, source: str, actor: str,
                    user_id: Optional[int], expected_price: Optional[int] = None, channel: Optional[str] = None,
-                   follow_catalogue: bool = False):
+                   follow_catalogue: bool = False, manual: bool = False):
     """Apply the change if the mandate allows it; otherwise put it in the approval queue.
 
     Returns ("applied", PriceChange) or ("queued", Approval)."""
@@ -247,7 +253,7 @@ def request_change(db: Session, business_id: int, sku: str, new_price: int, *, r
     try:
         return "applied", change_price(db, business_id, sku, new_price, reason=reason, source=source, actor=actor,
                                        user_id=user_id, expected_price=expected_price, channel=channel,
-                                       follow_catalogue=follow_catalogue)
+                                       follow_catalogue=follow_catalogue, manual=manual)
     except ApiError as e:
         if e.code != "needs_approval":
             raise
@@ -262,7 +268,7 @@ def request_change(db: Session, business_id: int, sku: str, new_price: int, *, r
             title=f"Reprice {d['productName']}{f' on {channel_name(channel)}' if channel else ''}: {inr(d['oldPrice'])} → {inr(d['newPrice'])} ({pct:+g}%)",
             description=f"{reason} · {e.message}", reasons=d["violations"], financial_impact=d["monthlyImpact"],
             payload={"sku": d["sku"], "newPrice": d["newPrice"], "expectedPrice": d["oldPrice"], "reason": reason,
-                     "source": source, "safeguards": d["safeguards"], "channel": channel, "followCatalogue": follow_catalogue},
+                     "source": source, "safeguards": d["safeguards"], "channel": channel, "followCatalogue": follow_catalogue, "manual": manual},
             dedupe_key=price_key(d["sku"], d["newPrice"], channel))
         return "queued", a
 

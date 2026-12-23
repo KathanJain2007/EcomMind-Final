@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app import db as dbmod
-from app.models import AgentOutcome, Business, MarketplaceOrder, Mandate, PriceChange, Product, SalesChannelDaily, SalesDaily
+from app.models import AgentOutcome, Business, FestivalEvent, MarketplaceListing, MarketplaceOrder, Mandate, PriceChange, Product, SalesChannelDaily, SalesDaily
 from app.services import agent_runner, metrics, outcomes, profit
 from tests.conftest import key, register
 
@@ -379,3 +379,121 @@ def test_restock_counts_only_units_the_old_stock_could_not_cover(client):
         sold = sum(s.units for s in db.query(SalesDaily).filter_by(business_id=e.business_id, sku="BOT-004") if day < s.day < metrics.ist_today())
         t = profit.totals(db, e.business_id, metrics.window(30), skus=["BOT-004"])
         assert o.credited and o.value == round(max(0, sold - 4) * t["netProfit"] / t["units"]) > 0 and o.projected >= o.value
+
+
+# ------------------------------------------------------------------- review fixes
+
+def test_approving_a_return_to_the_catalogue_price_keeps_the_reviewed_price(seller):
+    with dbmod.SessionLocal() as db:
+        db.query(MarketplaceListing).filter_by(sku="YOG-002", channel="amazon").one().price = 129900
+        db.commit()
+    r = seller.put("/api/products/YOG-002/channel-prices", json={"mode": "single"}).json()["results"][0]
+    assert r["status"] == "queued"
+    with dbmod.SessionLocal() as db:
+        db.query(Product).filter_by(sku="YOG-002").one().price = 69900
+        db.commit()
+    a = seller.post(f"/api/approvals/{r['approvalId']}/approve")
+    assert a.status_code == 409 and a.json()["error"]["code"] == "price_changed"
+    assert prices(seller, "YOG-002")["amazon"]["price"] == 129900
+
+
+def test_payout_upload_never_touches_sales(seller):
+    day = (metrics.ist_today() - timedelta(days=2)).isoformat()
+    before = seller.get("/api/analytics/summary?days=7").json()["revenue"]
+    text = f"order_id,order_date,sku,quantity,my_share\nX1,{day},EAR-001,1,900\n"
+    b = up(seller, "report.csv", text, "settlements").json()["batches"][0]
+    assert b["dataset"] == "settlements" and b["status"] == "failed" and "net_payout" in b["errors"][0]["message"]
+    assert seller.get("/api/analytics/summary?days=7").json()["revenue"] == before
+
+
+def test_payouts_without_a_settlement_number_add_up(seller):
+    order(seller, ext="TWO")
+    for d, net in ((3, 1000), (1, 152.07)):
+        day = (metrics.ist_today() - timedelta(days=d)).isoformat()
+        up(seller, "amazon.csv", f"order_id,settlement_date,net_payout\nTWO,{day},{net}\n")
+    row = seller.get("/api/settlements").json()["rows"][0]
+    assert row["actual"]["net"] == 115207 and row["claim"] == 0
+
+
+def test_amazon_file_with_mostly_refunds_keeps_its_signs(seller):
+    order(seller, ext="408-A")
+    cols = "settlement-id\torder-id\tamount-type\tamount-description\tamount\n"
+    rows = [("408-A", "ItemPrice", "Principal", "1499"), ("408-A", "ItemFees", "Commission", "-300")]
+    rows += [(f"408-R{i}", "ItemFees", "RefundCommission", "217") for i in range(3)]
+    up(seller, "settlement.txt", cols + "".join("9\t" + "\t".join(r) + "\n" for r in rows))
+    row = seller.get("/api/settlements").json()["rows"][0]
+    assert row["actual"]["commission"] == 30000 and row["flags"][0]["kind"] == "commission"
+
+
+def test_paid_order_returned_later_is_not_flagged(seller):
+    o = order(seller, ext="LATE")
+    up(seller, "amazon.csv", "order_id,commission,fixed_fee,shipping_fee,net_payout\nLATE,217.36,25,45,1152.07\n")
+    seller.post(f"/api/orders/{o['id']}/return")
+    row = seller.get("/api/settlements").json()["rows"][0]
+    assert row["status"] == "matched" and row["flags"] == [] and row["claim"] == 0
+
+
+def _equal_margin(c):
+    c.put("/api/products/EAR-001/channel-prices", json={"mode": "equal_margin", "targetNetMarginPct": 15})
+    for a in c.get("/api/approvals?status=pending").json()["approvals"]:
+        c.post(f"/api/approvals/{a['id']}/approve")
+
+
+def test_typing_a_channel_price_ends_the_equal_margin_mode(seller):
+    _equal_margin(seller)
+    now = prices(seller)["amazon"]["price"]
+    r = seller.post("/api/products/EAR-001/price", json={"newPrice": now + 2000, "reason": "My own price", "channel": "amazon"})
+    if r.status_code == 202:
+        seller.post(f"/api/approvals/{r.json()['approval']['id']}/approve")
+    view = seller.get("/api/products/EAR-001/channel-prices").json()
+    assert view["mode"] == "custom" and view["targetNetMarginPct"] is None
+
+
+def test_agent_leaves_a_running_campaign_alone_and_counts_it_once(seller):
+    _equal_margin(seller)
+    seller.get("/api/festivals")
+    with dbmod.SessionLocal() as db:
+        e = db.query(FestivalEvent).filter(FestivalEvent.end_date >= metrics.ist_today()).first()
+        fest, cat = e.key, db.query(Product).filter_by(sku="EAR-001").one().price
+    r = seller.post("/api/products/prices", json={"changes": [{"sku": "EAR-001", "newPrice": round(cat * 0.75)}], "reason": "Festival", "source": "festival", "ref": fest})
+    assert r.status_code == 202  # a 25% cut is above the discount cap
+    assert seller.post(f"/api/approvals/{r.json()['approval']['id']}/approve").status_code == 200
+    sale = {c: v["price"] for c, v in prices(seller).items()}
+    with dbmod.SessionLocal() as db:
+        db.query(Mandate).update({"autonomy_level": 3, "pricing_mode": "autonomous"})
+        db.commit()
+        biz = db.query(Business).one()
+        agent_runner.run_for_business(db, biz, "manual")
+        db.commit()
+        kinds = [(o.channel, o.credited) for o in db.query(AgentOutcome).filter_by(kind="reprice", sku="EAR-001").all()]
+        assert (None, True) in kinds and ("amazon", True) in kinds  # approved campaigns are listed
+        own = {l.channel for l in db.query(MarketplaceListing).filter_by(sku="EAR-001") if l.price}
+        w = metrics.window(30)
+        rest = profit.totals(db, biz.id, w, skus=["EAR-001"], without=own)["netProfit"]
+        parts = sum(profit.totals(db, biz.id, w, skus=["EAR-001"], channel=c)["netProfit"] for c in own)
+        assert rest + parts == profit.totals(db, biz.id, w, skus=["EAR-001"])["netProfit"]
+        pending = [a for a in db.query(PriceChange).filter_by(sku="EAR-001", source="agent").all()]
+        assert pending == []
+    assert {c: v["price"] for c, v in prices(seller).items()} == sale
+
+
+def test_failed_measuring_never_loses_a_run(seller, monkeypatch):
+    def boom(*_):
+        raise RuntimeError("measuring failed")
+    monkeypatch.setattr(outcomes, "refresh", boom)
+    assert seller.post("/api/agent/runs").json()["run"]["status"] == "completed"
+
+
+def test_two_requests_measuring_at_once_do_not_clash(seller, monkeypatch):
+    seller.post("/api/products/YOG-002/price", json={"newPrice": 94900, "reason": "Agent price", "source": "festival"})
+    real = outcomes._reprice
+    with dbmod.SessionLocal() as db:
+        def other_request_first(session, pc):
+            result = real(session, pc)
+            session.add(AgentOutcome(business_id=pc.business_id, kind="reprice", ref=pc.id, sku=pc.sku, product_name=pc.product_name, actor="x",
+                                     status="measuring", basis="estimated", value=0, why={"text": ""}, executed_at=pc.created_at))
+            session.flush()
+            return result
+        monkeypatch.setattr(outcomes, "_reprice", other_request_first)
+        outcomes.refresh(db, db.query(Business).one().id)
+        assert db.query(AgentOutcome).filter_by(kind="reprice").count() == 1

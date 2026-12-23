@@ -84,10 +84,12 @@ def lines(db: Session, business_id: int, w: metrics.Window, *, category: Optiona
 
 
 def totals(db: Session, business_id: int, w: metrics.Window, *, category: Optional[str] = None,
-           skus: Optional[Iterable[str]] = None, channel: Optional[str] = None) -> dict:
+           skus: Optional[Iterable[str]] = None, channel: Optional[str] = None, without: Iterable[str] = ()) -> dict:
+    """P&L totals; ``without`` leaves out those channels."""
     t = _empty()
-    for *_, ln in lines(db, business_id, w, category=category, skus=skus, channel=channel):
-        _add(t, ln)
+    for _, _, ch, ln in lines(db, business_id, w, category=category, skus=skus, channel=channel):
+        if ch not in without:
+            _add(t, ln)
     return finish(t)
 
 

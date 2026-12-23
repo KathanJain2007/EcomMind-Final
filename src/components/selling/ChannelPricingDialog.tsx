@@ -66,6 +66,8 @@ export function ChannelPricingDialog({ sku, name, onClose }: { sku: string; name
 
   const save = async () => {
     if (!saved || badPrice || (mode === 'equal_margin' && !targetOk)) return
+    // Only the prices that were changed: the other channels keep following the catalogue price.
+    const edited = rows.filter((r) => r.next !== r.c.price)
     setBusy(true)
     setError(null)
     try {
@@ -73,8 +75,8 @@ export function ChannelPricingDialog({ sku, name, onClose }: { sku: string; name
         method: 'PUT',
         body: {
           mode, targetNetMarginPct: mode === 'equal_margin' ? targetNum : undefined,
-          prices: mode === 'custom' ? Object.fromEntries(rows.map((r) => [r.c.channel, r.next])) : undefined,
-          expectedPrices: mode === 'custom' ? Object.fromEntries(rows.map((r) => [r.c.channel, r.c.price])) : undefined,
+          prices: mode === 'custom' ? Object.fromEntries(edited.map((r) => [r.c.channel, r.next])) : undefined,
+          expectedPrices: mode === 'custom' ? Object.fromEntries(edited.map((r) => [r.c.channel, r.c.price])) : undefined,
         },
       })
       setResults(res.results)
@@ -101,7 +103,7 @@ export function ChannelPricingDialog({ sku, name, onClose }: { sku: string; name
 
         {results ? (
           <ul className="divide-y divide-border rounded-xl border border-border">
-            {results.length === 0 && <li className="px-4 py-3 text-sm text-muted-foreground">Every channel already follows the catalogue price.</li>}
+            {results.length === 0 && <li className="px-4 py-3 text-sm text-muted-foreground">No channel price needed to change.</li>}
             {results.map((r) => {
               const s = RESULT[r.status]
               return (

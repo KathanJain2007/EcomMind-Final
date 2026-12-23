@@ -73,7 +73,7 @@ def _execute(db: Session, a: Approval, user: User) -> dict:
         pc = pricing.change_price(db, a.business_id, p["sku"], int(p["newPrice"]), reason=p.get("reason") or a.title,
                                   source="approval", actor=actor, user_id=user.id, approved=True,
                                   expected_price=p.get("expectedPrice"), ref=a.id, channel=p.get("channel"),
-                                  follow_catalogue=bool(p.get("followCatalogue")))
+                                  follow_catalogue=bool(p.get("followCatalogue")), manual=bool(p.get("manual")))
         return {"priceChangeId": pc.id, "sku": pc.sku, "newPrice": pc.new_price}
     if a.action_type == "bulk_price_change":
         from . import pricing

@@ -645,7 +645,7 @@ def _settlements(ctx: Ctx, rows: list[dict], fail: Callable[[int, str], None]) -
                 total += value(row, col) or 0
             except RowError:
                 pass  # reported below
-    sign = -1 if total < 0 else 1
+    sign = -1 if total < 0 and not any(r.get("_signed") for r in rows) else 1
 
     order_channel: dict[str, str] = {}
     for oid, ext, ch in ctx.db.execute(select(MarketplaceOrder.id, MarketplaceOrder.external_order_id, MarketplaceOrder.channel)
@@ -667,7 +667,8 @@ def _settlements(ctx: Ctx, rows: list[dict], fail: Callable[[int, str], None]) -
                 v = value(row, col)
                 vals[col] = None if v is None else v * sign
             day = _date(row, "settlement_date", required=False)
-            key = (channel, ref, _text(row, "settlement_id", 80, required=False) or "")
+            # Without a settlement number the date tells two payouts for the same order apart.
+            key = (channel, ref, _text(row, "settlement_id", 80, required=False) or (day.isoformat() if day else ""))
         except RowError as e:
             fail(int(row.get("_row") or i), str(e))
             continue
@@ -820,7 +821,8 @@ def import_file(db: Session, business_id: int, user_id: Optional[int], user_name
         if not name.endswith(".csv") and not (rows and set(settlements.REQUIRED) <= set(rows[0])):
             raise ApiError(415, "unsupported_format", "Upload a .csv or .xlsx file. A .txt file can only be a marketplace payout report.")
         cols = list(rows[0].keys()) if rows else None
-        ds = detect_dataset(name, cols) or dataset
+        # A file sent as a payout report is never read as anything else: it could overwrite the seller's sales.
+        ds = "settlements" if dataset == "settlements" else detect_dataset(name, cols) or dataset
         if not ds:
             raise ApiError(422, "unknown_dataset", "Couldn't tell which dataset this file is. Choose one, or name the file "
                                                    "like Products.csv, Sales_History.csv, Returns.csv or Supplier_Quotes.csv.")
@@ -830,6 +832,8 @@ def import_file(db: Session, business_id: int, user_id: Optional[int], user_name
         for sheet, rows in sheets.items():
             cols = list(rows[0].keys()) if rows else None
             ds = detect_dataset(sheet, cols)
+            if dataset == "settlements" and not (cols and set(settlements.REQUIRED) <= set(cols)):
+                continue  # the report's other sheets (ads, tax, summaries)
             if ds is None and dataset and len(sheets) == 1:
                 ds = dataset
             if ds:

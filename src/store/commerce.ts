@@ -83,7 +83,7 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
   const approvalQueue = useMemo<ApprovalQueueItem[]>(() => (approvalsQ.data?.approvals ?? []).map((a) => {
     const details: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(a.payload ?? {})) {
-      if (v === null || typeof v === 'object' || k === 'followCatalogue') continue
+      if (v === null || typeof v === 'object' || k === 'followCatalogue' || k === 'manual') continue
       details[k] = /price|amount|total/i.test(k) && typeof v === 'number' ? `₹${rupees(v).toLocaleString('en-IN')}` : v
     }
     if (a.reasons.length) details.needsApprovalBecause = a.reasons.join(', ')

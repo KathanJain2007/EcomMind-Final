@@ -16,10 +16,11 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..models import (
-    RFQ, AgentOutcome, Approval, Escrow, NegotiationMessage, PriceChange, Product, SalesDaily, StockMovement, WalletTxn,
+    RFQ, AgentOutcome, Approval, Escrow, MarketplaceListing, NegotiationMessage, PriceChange, Product, SalesDaily, StockMovement, WalletTxn,
 )
 from . import metrics, profit, supplier_ledger
 from .pricing import channel_name, inr
@@ -96,9 +97,13 @@ def _reprice(db: Session, pc: PriceChange) -> dict:
         return {"status": "final" if done else "measuring", "value": 0, "projected": None,
                 "why": "The price changed again before a full day of sales." if done else "Waiting for the first full day of sales at the new price."}
 
+    # Channels with their own price didn't move with the catalogue, and their changes have results of their own.
+    own = set() if pc.channel else set(db.scalars(select(MarketplaceListing.channel).where(
+        MarketplaceListing.business_id == pc.business_id, MarketplaceListing.sku == pc.sku, MarketplaceListing.price.is_not(None))).all())
+
     def per_day(a: date, b: date) -> float:
         w = metrics.Window(a, b)
-        return profit.totals(db, pc.business_id, w, skus=[pc.sku], channel=pc.channel)["netProfit"] / w.days
+        return profit.totals(db, pc.business_id, w, skus=[pc.sku], channel=pc.channel, without=own)["netProfit"] / w.days
 
     old, new = per_day(base_start, changed - timedelta(days=1)), per_day(start, end)
     days = (end - start).days + 1
@@ -117,7 +122,11 @@ def refresh(db: Session, business_id: int) -> None:
         o = known.get((kind, ref))
         vals = {"status": result["status"], "value": result["value"], "projected": result["projected"], "why": {"text": result["why"]}}
         if o is None:
-            db.add(AgentOutcome(business_id=business_id, kind=kind, ref=ref, **fields, **vals))
+            try:
+                with db.begin_nested():
+                    db.add(AgentOutcome(business_id=business_id, kind=kind, ref=ref, **fields, **vals))
+            except IntegrityError:
+                pass  # another request added the same outcome a moment ago
         elif any(getattr(o, k) != v for k, v in vals.items()):
             for k, v in vals.items():
                 setattr(o, k, v)
@@ -144,11 +153,13 @@ def refresh(db: Session, business_id: int) -> None:
             store("restock", e.id, _restock(db, e), **about, basis="estimated", credited=by_agent,
                   actor="EcomMind" if by_agent else "Seller", executed_at=e.delivered_at)
 
-    proposed = {a.id: a for a in db.scalars(select(Approval).where(Approval.business_id == business_id, Approval.status == "approved",
-                                                                   Approval.action_type.in_(("price_change", "bulk_price_change")))).all()}
+    approved = db.scalars(select(Approval).where(Approval.business_id == business_id, Approval.status == "approved",
+                                                                   Approval.action_type.in_(("price_change", "bulk_price_change")))).all()
+    # Found by the price changes each approval made: a campaign's changes carry the festival as their ref.
+    proposed = {cid: a for a in approved for cid in (a.result or {}).get("priceChangeIds") or [(a.result or {}).get("priceChangeId")]}
     for pc in db.scalars(select(PriceChange).where(PriceChange.business_id == business_id,
                                                    PriceChange.source.in_((*AGENT_SOURCES, "approval")))).all():
-        a = proposed.get(pc.ref) if pc.source == "approval" else None
+        a = proposed.get(pc.id) if pc.source == "approval" else None
         if pc.source == "approval" and not (a and a.payload.get("source") in AGENT_SOURCES):
             continue  # the seller's own price, sent through the approval queue
         if not frozen("reprice", pc.id):

@@ -22,8 +22,8 @@ from sqlalchemy.orm import Session
 
 from ..errors import ApiError
 from ..integrations import marketplaces as mk
-from ..models import Mandate, MarketplaceListing, Product
-from . import pricing, unit_economics as ue
+from ..models import FestivalEvent, Mandate, MarketplaceListing, PriceChange, Product
+from . import metrics, pricing, unit_economics as ue
 from .ledger import get_mandate
 
 MODES = ("single", "custom", "equal_margin")
@@ -50,6 +50,17 @@ def off_target(p: Product, c: mk.Channel, price: int, target_pct: float, m: Mand
     if want is None or want == price or abs(ue.on_channel(p, price, c).margin_pct - target_pct) <= MARGIN_TOLERANCE:
         return None
     return want
+
+
+def on_campaign(db: Session, p: Product, channel: str) -> bool:
+    """Whether the price this channel sells at now was set by a festival campaign that hasn't ended."""
+    listing = pricing.get_listing(db, p, channel)
+    last = db.scalar(select(PriceChange.ref).where(
+        PriceChange.business_id == p.business_id, PriceChange.sku == p.sku,
+        PriceChange.channel.is_(None) if listing.price is None else PriceChange.channel == channel)
+        .order_by(PriceChange.created_at.desc()).limit(1))
+    return last is not None and db.scalar(select(FestivalEvent.id).where(
+        FestivalEvent.business_id == p.business_id, FestivalEvent.key == last, FestivalEvent.end_date >= metrics.ist_today())) is not None
 
 
 def view(db: Session, p: Product, target_pct: Optional[float] = None) -> dict:
