@@ -10,7 +10,10 @@ Rules
   yet delivered (pending, locked or dispatched), so goods already on their way
   are never ordered twice.
 * Safety stock = z × σ(daily demand) × √(lead time), where z comes from the
-  seller's service level (default 95%) and σ from the last 28 days of sales.
+  seller's service level (default 95%) and σ from how far the last 28 days of
+  sales landed from the forecast (a festival peak isn't random demand).
+* Units used by bundles count as demand for their components. Bundles are never
+  ordered themselves.
 * Reorder point = forecast demand over the supplier's lead time + safety stock.
   Reorder when the stock position is at or below it.
 * Order quantity tops the position up to: demand over (lead time + 30-day
@@ -31,21 +34,20 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from datetime import date, timedelta
-from statistics import NormalDist, pstdev
+from statistics import NormalDist
 from typing import Optional
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from ..models import Escrow, Mandate, Product, Supplier, SupplierQuote
-from . import intelligence
+from ..models import BundleItem, Escrow, Mandate, Product, Supplier, SupplierQuote
+from . import forecasting, intelligence
 from .ledger import get_mandate
 from .metrics import ist_today
 
 REVIEW_DAYS = 30
 DEFAULT_LEAD_DAYS = 7  # used for the reorder point when no supplier has quoted
 INBOUND_STATUSES = ("pending", "locked", "dispatched")
-SIGMA_DAYS = 28
 
 RULE = ("Reorder when stock on hand + inbound ≤ reorder point (forecast demand over the supplier's lead time + safety stock). "
         "Order enough to cover lead time + {review} days + safety stock, rounded up to the minimum order. "
@@ -126,11 +128,18 @@ def evaluate_quote(inp: Inputs, z: float, unit_price: int, lead_days: int, moq: 
     }
 
 
-def _sigma(history: list[int], level: float) -> float:
-    recent = history[-SIGMA_DAYS:]
-    if len([v for v in recent if v]) >= 7:
-        return pstdev(recent)
-    return math.sqrt(max(level, 0.0))  # too little history: Poisson-like spread
+def with_bundles(db: Session, p: Product, f: dict, ctx: forecasting.Context) -> tuple[list[float], float, float]:
+    """Daily demand and σ including the bundles that use this product, and how much of the first 30 days they add."""
+    predicted, variance, extra = list(f["predictedDaily"]), f["sigma"] ** 2, 0.0
+    rows = db.execute(select(BundleItem.quantity, Product).join(
+        Product, (Product.business_id == BundleItem.business_id) & (Product.sku == BundleItem.bundle_sku)).where(
+        BundleItem.business_id == p.business_id, BundleItem.component_sku == p.sku, Product.paused.is_(False))).all()
+    for qty, bundle in rows:
+        b = forecasting.forecast(ctx, bundle)
+        predicted = [x + qty * y for x, y in zip(predicted, b["predictedDaily"])]
+        variance += (qty * b["sigma"]) ** 2
+        extra += qty * sum(b["predictedDaily"][:30])
+    return predicted, math.sqrt(variance), extra
 
 
 def inbound_for(db: Session, business_id: int, sku: str) -> tuple[int, list[dict]]:
@@ -152,15 +161,18 @@ def _short(name: str) -> str:
     return name.split("—")[0].strip()
 
 
-def plan_product(db: Session, p: Product, m: Optional[Mandate] = None, today: Optional[date] = None) -> dict:
+def plan_product(db: Session, p: Product, m: Optional[Mandate] = None, today: Optional[date] = None,
+                 ctx: Optional[forecasting.Context] = None) -> dict:
     """The full replenishment decision for one product, with its reasons."""
     m = m or get_mandate(db, p.business_id)
     today = today or ist_today()
-    f = intelligence.forecast(db, p)
-    predicted = f["predictedDaily"]
+    ctx = ctx or forecasting.context(db, p.business_id, today)
+    f = forecasting.forecast(ctx, p)
+    predicted, sigma, in_bundles = with_bundles(db, p, f, ctx)
+    demand30 = f["demand30"] + round(in_bundles)
     level = sum(predicted[:7]) / 7 if predicted else 0.0
     inbound, inbound_rows = inbound_for(db, p.business_id, p.sku)
-    inp = Inputs(stock=p.stock, inbound=inbound, predicted=predicted, sigma=_sigma(f["historyDaily"], level),
+    inp = Inputs(stock=p.stock, inbound=inbound, predicted=predicted, sigma=sigma,
                  service_level_pct=m.service_level_pct or 95, unit_margin=p.price - p.cost)
     z = z_score(inp.service_level_pct)
     cover = cover_days(inp.position, predicted)
@@ -217,7 +229,9 @@ def plan_product(db: Session, p: Product, m: Optional[Mandate] = None, today: Op
         {"label": "Stock on hand", "value": f"{p.stock:,} units"},
         {"label": "Inbound (undelivered escrow orders)", "value": f"{inbound:,} units" + (f" · {', '.join(r['escrowId'] for r in inbound_rows)}" if inbound_rows else "")},
         {"label": "Stock position", "value": f"{inp.position:,} units"},
-        {"label": "Forecast demand", "value": f"{level:.1f} units/day · {f['demand30']:,} over 30 days"},
+        {"label": "Forecast demand", "value": f"{level:.1f} units/day · {demand30:,} over 30 days"
+                                               + (f" · {round(in_bundles):,} of them in bundles" if in_bundles else "")
+                                               + (f" · includes {f['festival']['extraUnits']:,} for festivals" if f["festival"] and f["festival"]["extraUnits"] > 0 else "")},
         {"label": "Demand variability (σ, 28 days)", "value": f"{inp.sigma:.1f} units/day"},
         {"label": "Service level", "value": f"{inp.service_level_pct:g}% (z = {z:.2f})"},
         {"label": "Lead time", "value": f"{lead} days" + (f" ({chosen['supplierShort']})" if chosen else " (no valid quote; default)")},
@@ -249,7 +263,7 @@ def plan_product(db: Session, p: Product, m: Optional[Mandate] = None, today: Op
     return {
         "sku": p.sku, "name": p.name, "category": p.category, "icon": p.icon, "status": intelligence.stock_status(p),
         "stock": p.stock, "inbound": inbound, "inboundOrders": inbound_rows, "position": inp.position,
-        "forecastDaily": round(level, 1), "demand30": f["demand30"], "coverDays": cover, "stockoutDate": stockout,
+        "forecastDaily": round(level, 1), "demand30": demand30, "coverDays": cover, "onHandCoverDays": cover_days(p.stock, predicted), "stockoutDate": stockout,
         "leadTimeDays": lead, "safetyStock": basis["safetyStock"], "reorderPoint": rop, "orderUpTo": basis["orderUpTo"],
         "serviceLevelPct": inp.service_level_pct, "reorderQty": qty, "urgency": urgency, "paused": p.paused,
         "daysToReorderPoint": days_to_rop, "plannedQty": chosen["quantity"] if chosen else basis["need"],
@@ -276,8 +290,9 @@ def _quote_out(a: dict) -> dict:
 def plan(db: Session, business_id: int, *, include_paused: bool = False) -> list[dict]:
     m = get_mandate(db, business_id)
     today = ist_today()
-    stmt = select(Product).where(Product.business_id == business_id).order_by(Product.id)
-    items = [plan_product(db, p, m, today) for p in db.scalars(stmt).all() if include_paused or not p.paused]
+    ctx = forecasting.context(db, business_id, today)
+    stmt = select(Product).where(Product.business_id == business_id, Product.kind != "bundle").order_by(Product.id)
+    items = [plan_product(db, p, m, today, ctx) for p in db.scalars(stmt).all() if include_paused or not p.paused]
     order = {"now": 0, "soon": 1, "ok": 2}
     items.sort(key=lambda i: (order[i["urgency"]], i["coverDays"] if i["coverDays"] is not None else 10**6))
     return items

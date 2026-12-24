@@ -90,6 +90,25 @@ export async function api<T>(path: string, opts: RequestOpts = {}): Promise<T> {
   return data as T
 }
 
+/** Send a file (multipart). Text fields go in ``fields``; empty ones are left out. */
+export async function upload<T>(path: string, file: File | Blob, opts: { method?: string; name?: string; fields?: Record<string, string | null | undefined> } = {}): Promise<T> {
+  const form = new FormData()
+  form.append('file', file, opts.name ?? (file instanceof File ? file.name : 'file'))
+  for (const [k, v] of Object.entries(opts.fields ?? {})) if (v) form.append(k, v)
+  let res: Response
+  try {
+    res = await fetch(path, { method: opts.method ?? 'POST', body: form, credentials: 'same-origin', headers: { Accept: 'application/json' } })
+  } catch {
+    throw new ApiError(0, 'network_error', 'Can’t reach the EcomMind server. Check that the backend is running and try again.')
+  }
+  const data = await res.json().catch(() => undefined) as { error?: { code?: string; message?: string; field?: string } } | undefined
+  if (!res.ok) {
+    if (res.status === 401) window.dispatchEvent(new Event('ecommind:unauthorized'))
+    throw new ApiError(res.status, data?.error?.code ?? 'http_error', data?.error?.message ?? (res.status === 413 ? 'That file is too large to upload.' : 'The upload failed.'), data?.error?.field)
+  }
+  return data as T
+}
+
 /** A fresh key per logical request; reuse it when retrying that same request. */
 export function newIdempotencyKey(prefix = 'req'): string {
   const rand = typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -157,6 +176,67 @@ export interface ApiProduct {
   coverageDays: number | null
   status: 'In Stock' | 'Low Stock' | 'Critical' | 'Out of Stock' | 'Paused'
   marginPct: number | null
+  /** A bundle's stock and cost come from its components. */
+  kind: 'simple' | 'bundle'
+  variantGroup: string | null
+  variantOptions: Record<string, string> | null
+  hsnCode: string | null
+  gstRate: number
+  imageUrl: string | null
+}
+
+export interface ApiBundleItem { sku: string; name: string; icon: string; quantity: number; stock: number; cost: number; makes: number }
+export interface ApiBundle extends ApiProduct { items: ApiBundleItem[] }
+
+export interface ApiStockLocation { id: number | null; name: string; kind: 'main' | 'own' | 'fba' | 'flipkart'; kindLabel: string; servesOnly: string | null; units: number }
+export interface ApiStockByLocation {
+  locations: ApiStockLocation[]
+  products: { sku: string; name: string; icon: string; total: number; byLocation: { locationId: number | null; quantity: number }[] }[]
+  rule: string
+}
+
+/* ------------------------------------------------------------------ cash on delivery and failed deliveries */
+
+export interface OrderRisk {
+  score: number; level: 'low' | 'medium' | 'high'; reasons: { points: number; text: string }[]
+  /** The order waits for the customer's yes; blocked = this pincode takes prepaid orders only. */
+  confirm: boolean; confirmReason: string | null; blocked: boolean
+}
+export interface ApiCodOrder {
+  id: string; channelName: string; sku: string; productName: string; quantity: number; grossAmount: number; status: string
+  customerCity: string | null; customerPincode: string | null; externalOrderId: string | null; createdAt: string
+  paymentMethod: 'cod' | 'prepaid' | null; riskScore: number | null; riskLevel: OrderRisk['level'] | null; riskReasons: OrderRisk['reasons']
+  confirmation: 'needed' | 'confirmed' | null
+}
+export interface ApiDeliveryIssue {
+  id: number; attempt: number; maxAttempts: number; reason: string; reasonLabel: string; note: string | null
+  status: 'open' | 'reattempt'; nextAttemptOn: string | null; due: boolean; advice: { action: 'reattempt' | 'rto'; text: string }; order: ApiCodOrder
+}
+export interface ApiCod {
+  summary: { since: string; orders: number; codOrders: number; paymentKnown: number; codSharePct: number | null; codFinished: number; rtoOrders: number; codRtoPct: number | null
+    waitingConfirmation: number; highRiskOpen: number; openIssues: number; confirmScore: number; method: string }
+  orders: ApiCodOrder[]; issues: ApiDeliveryIssue[]
+  rules: { id: number; prefix: string; action: 'prepaid_only' | 'confirm'; note: string | null }[]
+  suggestions: { prefix: string; city: string; orders: number; returns: number; returnRatePct: number; action: 'prepaid_only' | 'confirm' }[]
+  reasons: Record<string, string>
+}
+
+/* ------------------------------------------------------------------ forecasting */
+
+export interface ForecastRange { p10: number; p50: number; p90: number }
+export interface ForecastBacktest { days: number; accuracyPct: number; totalAccuracyPct: number; inRangePct: number; sold: number; predicted: number }
+export interface ApiForecast {
+  sku: string; productName: string
+  series: { date: string; actual?: number; predicted?: number; low?: number; high?: number; festival?: number }[]
+  demand7: number; demand30: number; range7: ForecastRange; range30: ForecastRange
+  recommendedStock: number; reorderQty: number; confidencePct: number | null; backtest: ForecastBacktest | null
+  basis: 'history' | 'new' | 'none'; basisNote: string
+  festival: { days: number; extraUnits: number; responsePct: number } | null
+  method: string
+}
+export interface ApiForecastAccuracy {
+  products: { sku: string; name: string; icon: string; basis: ApiForecast['basis']; basisNote: string; demand30: number; range30: ForecastRange; backtest: ForecastBacktest | null }[]
+  tested: number; accuracyPct: number | null; totalAccuracyPct: number | null; inRangePct: number | null; days: number; method: string
 }
 
 export interface ApiMandate {
@@ -197,6 +277,9 @@ export interface ApiPriceChange {
   id: string
   sku: string
   productName: string
+  /** null = the catalogue price */
+  channel: string | null
+  channelName: string | null
   oldPrice: number
   newPrice: number
   pctChange: number
@@ -388,7 +471,7 @@ export interface ApiNegotiation {
   escrow: { id: string; status: EscrowStatus; statusLabel: string; amount: number; statusNote: string | null } | null
 }
 
-export type EscrowStatus = 'pending' | 'locked' | 'dispatched' | 'delivered' | 'released' | 'refunded' | 'cancelled'
+export type EscrowStatus = 'pending' | 'locked' | 'dispatched' | 'delivered' | 'disputed' | 'released' | 'refunded' | 'cancelled'
 
 export interface ApiEscrowLedgerEntry {
   id: string
@@ -426,8 +509,22 @@ export interface ApiEscrow {
   releasedAt: string | null
   refundedAt: string | null
   cancelledAt: string | null
+  /** Goods receipt: units that arrived, and how many passed the quality check. */
+  receivedQty: number | null
+  passedQty: number | null
+  receiptNote: string | null
+  /** When the supplier is paid automatically, unless a dispute is raised first. */
+  autoReleaseAt: string | null
+  paidAmount: number | null
+  refundedAmount: number | null
+  dueToSupplier?: number
+  dueToWallet?: number
   ledger?: ApiEscrowLedgerEntry[]
+  evidence?: ApiFile[]
+  dispute?: { reason: string; reasonLabel: string; detail: string; claimAmount: number; agreedAmount: number | null; resolutionNote: string | null; openedAt: string; resolvedAt: string | null } | null
 }
+
+export interface ApiFile { id: string; fileName: string; contentType: string; size: number; url: string; createdAt: string }
 
 export interface ApiEscrowSummary {
   byStatus: Record<EscrowStatus, { count: number; amount: number }>
@@ -437,6 +534,7 @@ export interface ApiEscrowSummary {
   released: number
   refunded: number
   total: number
+  autoReleaseDays: number
 }
 
 export interface Paged<T> {

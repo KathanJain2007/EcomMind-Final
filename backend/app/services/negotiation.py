@@ -356,7 +356,7 @@ def cancel(db: Session, neg: Negotiation) -> None:
 
 def create_rfq(db: Session, business_id: int, user_id: int, *, supplier_id: str, sku: str, quantity: int,
                target_unit_price: Optional[int], delivery_location: str, delivery_days: int, idempotency_key: str,
-               requested_by: str = "EcomMind") -> tuple[RFQ, Negotiation, bool]:
+               requested_by: str = "EcomMind", origin: str = "seller") -> tuple[RFQ, Negotiation, bool]:
     """Send a quotation request and open its negotiation (used by the API, approvals and the agent)."""
     from sqlalchemy import select
     from sqlalchemy.exc import IntegrityError
@@ -382,7 +382,7 @@ def create_rfq(db: Session, business_id: int, user_id: int, *, supplier_id: str,
     rfq = RFQ(id=new_id("RFQ"), business_id=business_id, user_id=user_id, supplier_id=supplier.id, supplier_name=supplier.name,
               sku=sku, product_name=product.name, quantity=quantity, target_unit_price=target_unit_price,
               delivery_location=delivery_location.strip(), delivery_days=delivery_days,
-              status="quotation_requested", idempotency_key=idempotency_key)
+              status="quotation_requested", idempotency_key=idempotency_key, origin=origin)
     neg = Negotiation(id=new_id("NEG"), rfq_id=rfq.id, business_id=business_id, supplier_id=supplier.id, sku=sku,
                       quantity=quantity, status="quotation_requested")
     db.add(rfq)

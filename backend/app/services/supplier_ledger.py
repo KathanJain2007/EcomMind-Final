@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Escrow, Negotiation, NegotiationMessage, Supplier
 
-PO_STATUS = {"pending": "Awaiting funds", "locked": "Paid into escrow", "dispatched": "Dispatched", "delivered": "Delivered",
+PO_STATUS = {"pending": "Awaiting funds", "locked": "Paid into escrow", "dispatched": "Dispatched", "delivered": "Delivered", "disputed": "In dispute",
              "released": "Completed", "refunded": "Refunded", "cancelled": "Cancelled"}
 # Weights of the supplier score (sum to 100).
 WEIGHTS = {"delivery": 35, "fulfilment": 25, "price": 20, "negotiation": 20}
@@ -46,6 +46,7 @@ def purchase_orders(db: Session, business_id: int) -> list[dict]:
     for e, n in rows:
         quoted = first_offer.get(n.id, e.unit_price)
         promised = n.supplier_delivery_days
+        accepted = e.quantity if e.passed_qty is None else e.passed_qty  # only units that passed are kept and paid for
         locked, delivered = _aware(e.locked_at), _aware(e.delivered_at)
         actual = round((delivered - locked).total_seconds() / 86400, 1) if locked and delivered else None
         on_time = (actual <= promised) if actual is not None and promised else None
@@ -53,7 +54,8 @@ def purchase_orders(db: Session, business_id: int) -> list[dict]:
             "id": e.id, "negotiationId": n.id, "rfqId": e.rfq_id, "orderDate": (locked or _aware(e.created_at)).isoformat(),
             "supplierId": e.supplier_id, "supplierName": e.supplier_name, "sku": e.sku, "productName": e.product_name,
             "quantity": e.quantity, "quotedPrice": quoted, "finalPrice": e.unit_price, "total": e.amount,
-            "savings": max(0, (quoted - e.unit_price) * e.quantity), "status": e.status, "statusLabel": PO_STATUS.get(e.status, e.status),
+            "acceptedQty": accepted, "paid": e.paid_amount if e.paid_amount is not None else e.amount,
+            "savings": max(0, (quoted - e.unit_price) * accepted), "status": e.status, "statusLabel": PO_STATUS.get(e.status, e.status),
             "promisedDays": promised, "actualDays": actual, "onTime": on_time, "rounds": n.rounds,
             "deliveredAt": delivered.isoformat() if delivered else None,
         })
@@ -67,8 +69,8 @@ def _score(rows: list[dict], best_price_ratio: Optional[float]) -> Optional[dict
         return None
     timed = [r for r in live if r["onTime"] is not None]
     delivery = round(100 * sum(r["onTime"] for r in timed) / len(timed)) if timed else None
-    finished = [r for r in live if r["status"] in ("released", "delivered", "refunded")]
-    fulfilment = round(100 * sum(r["status"] != "refunded" for r in finished) / len(finished)) if finished else None
+    finished = [r for r in live if r["status"] in ("released", "delivered", "disputed", "refunded")]
+    fulfilment = round(100 * sum(r["acceptedQty"] / r["quantity"] for r in finished if r["status"] != "refunded") / len(finished)) if finished else None
     quoted = sum(r["quotedPrice"] * r["quantity"] for r in live)
     saved = sum(r["savings"] for r in live)
     negotiation = round(min(100, 100 * (saved / quoted) / 0.10)) if quoted else None  # 10% off the first offer = 100
@@ -100,9 +102,9 @@ def performance(db: Session, business_id: int) -> dict:
         completed = [r for r in rows if r["status"] == "released"]
         out.append({
             "supplierId": s.id, "name": s.name, "location": s.location, "verified": s.verified,
-            "orders": len(rows), "completedOrders": len(completed), "openOrders": len([r for r in rows if r["status"] in ("pending", "locked", "dispatched", "delivered")]),
-            "spend": sum(r["total"] for r in rows if r["status"] not in ("cancelled", "refunded")),
-            "unitsBought": sum(r["quantity"] for r in rows if r["status"] not in ("cancelled", "refunded")),
+            "orders": len(rows), "completedOrders": len(completed), "openOrders": len([r for r in rows if r["status"] in ("pending", "locked", "dispatched", "delivered", "disputed")]),
+            "spend": sum(r["paid"] for r in rows if r["status"] not in ("cancelled", "refunded")),
+            "unitsBought": sum(r["acceptedQty"] for r in rows if r["status"] not in ("cancelled", "refunded")),
             "savings": sum(r["savings"] for r in rows), "lastOrderAt": rows[0]["orderDate"] if rows else None,
             "score": score,
         })
@@ -114,7 +116,10 @@ def performance(db: Session, business_id: int) -> dict:
                                   "ref": r["id"], "time": r["orderDate"]})
         elif r["status"] == "delivered":
             notifications.append({"id": f"po-{r['id']}", "kind": "delivered", "title": f"Release payment for {r['productName']}",
-                                  "body": f"Delivery confirmed. Release escrow {r['id']} to pay the supplier.", "ref": r["id"], "time": r["orderDate"]})
+                                  "body": f"Delivery confirmed. Release escrow {r['id']}, or raise a dispute before it pays automatically.", "ref": r["id"], "time": r["orderDate"]})
+        elif r["status"] == "disputed":
+            notifications.append({"id": f"po-{r['id']}", "kind": "disputed", "title": f"Dispute open for {r['productName']}",
+                                  "body": f"Payment for {r['id']} is on hold. Record what you agreed with the supplier to settle it.", "ref": r["id"], "time": r["orderDate"]})
         elif r["status"] == "pending":
             notifications.append({"id": f"po-{r['id']}", "kind": "pending", "title": f"Fund escrow for {r['productName']}",
                                   "body": f"Deal agreed, but {r['id']} has no funds locked yet.", "ref": r["id"], "time": r["orderDate"]})
@@ -122,6 +127,6 @@ def performance(db: Session, business_id: int) -> dict:
             "totals": {"spend": sum(s["spend"] for s in out), "savings": sum(s["savings"] for s in out),
                        "orders": len(pos), "units": sum(s["unitsBought"] for s in out)},
             "method": "Purchase orders are your escrow records; quoted = the supplier's first offer, final = the agreed price. "
-                      f"Score weights: delivery on time {WEIGHTS['delivery']}%, orders fulfilled without refund {WEIGHTS['fulfilment']}%, "
+                      f"Score weights: delivery on time {WEIGHTS['delivery']}%, units delivered and accepted {WEIGHTS['fulfilment']}%, "
                       f"price vs the best price you paid for the same SKU {WEIGHTS['price']}%, negotiated savings {WEIGHTS['negotiation']}%. "
                       "Parts without history are left out of the score."}

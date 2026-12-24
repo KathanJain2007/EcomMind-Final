@@ -1,10 +1,11 @@
 import { useMemo, useRef, useState, type DragEvent } from 'react'
 import { useNavigate } from 'react-router'
-import { AlertTriangle, ArrowRight, Check, Download, FileSpreadsheet, FileWarning, Loader2, Play, Upload } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Check, Columns3, Download, FileSpreadsheet, FileWarning, Loader2, Play, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { useDataStore, useApiQuery } from '@/store/DataStore'
 import { ApiError } from '@/lib/api'
-import { summarize, uploadImport, type ImportBatch } from '@/lib/imports'
+import { previewImport, summarize, uploadImport, type DatasetKey, type ImportBatch, type ImportPreview } from '@/lib/imports'
+import { MatchColumnsDialog } from '@/components/imports/MatchColumnsDialog'
 import { downloadSampleRows } from './importSampleData'
 import { cx, downloadCSV, formatDateTime, formatNum } from '@/lib/format'
 import { PageHeader, PanelError, StatusBadge } from '@/components/common'
@@ -18,8 +19,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 /* the per-row summary and the import history.                         */
 /* ------------------------------------------------------------------ */
 
-type DatasetKey = ImportBatch['dataset']
-
 interface SlotDef {
   key: DatasetKey
   sampleKey: string
@@ -30,11 +29,14 @@ interface SlotDef {
 }
 
 const SLOTS: SlotDef[] = [
-  { key: 'products', sampleKey: 'products', label: 'Products.csv', desc: 'Your catalogue with prices, cost and stock. Updates existing SKUs.', cols: ['sku', 'name', 'price', 'cost', 'stock'], optional: ['category', 'avg_daily_sales'] },
+  { key: 'products', sampleKey: 'products', label: 'Products.csv', desc: 'Your catalogue with prices, cost and stock. Updates existing SKUs.', cols: ['sku', 'name', 'price', 'cost', 'stock'], optional: ['category', 'avg_daily_sales', 'hsn_code', 'gst_rate'] },
+  { key: 'orders', sampleKey: 'orders', label: 'Orders.csv', desc: 'Your order report from Amazon, Flipkart, Meesho or Shopify, as downloaded, or any order list. Adds the orders and their sales; your stock isn’t changed.', cols: ['order_id', 'date', 'sku', 'units'], optional: ['channel', 'revenue', 'status', 'payment_method', 'pincode', 'city'] },
+  { key: 'order_returns', sampleKey: 'order_returns', label: 'Order_Returns.csv', desc: 'Your return report. Marks the matching orders as returned or sent back undelivered.', cols: ['order_id'], optional: ['channel', 'sku', 'return_date', 'return_type', 'return_reason'] },
   { key: 'sales', sampleKey: 'sales', label: 'Sales_History.csv', desc: 'Daily units sold per SKU. Add a channel column (Amazon, Flipkart, Meesho, Shopify, Instagram) to split revenue by marketplace; rows without one count as Unassigned.', cols: ['date', 'sku', 'units'], optional: ['orders', 'revenue', 'channel'] },
   { key: 'returns', sampleKey: 'returns', label: 'Returns_By_Pincode.csv', desc: 'Orders and returns per pincode. Feeds return risk.', cols: ['pincode', 'sku', 'orders', 'returns'], optional: ['city'] },
   { key: 'supplier_quotes', sampleKey: 'suppliers', label: 'Supplier_Quotes.csv', desc: 'Your suppliers’ unit prices. Used for supplier recommendations.', cols: ['supplier', 'sku', 'unit_price', 'delivery_days'], optional: ['moq', 'available_qty', 'valid_until'] },
   { key: 'logistics', sampleKey: 'logistics', label: 'Logistics_Quotes.csv', desc: 'Courier costs and delivery times.', cols: ['courier', 'cost_per_500g', 'eta_days'], optional: ['service', 'rating', 'cod'] },
+  { key: 'settlements', sampleKey: 'settlements', label: 'Marketplace_Payouts.csv', desc: 'The payout or settlement report you download from Amazon, Flipkart or Meesho. Checked against your recorded orders on the Payouts page.', cols: ['order_id', 'net_payout'], optional: ['channel', 'settlement_id', 'settlement_date', 'sale_amount', 'commission', 'fixed_fee', 'shipping_fee', 'other_fee', 'gst_on_fees', 'tcs', 'tds'] },
   { key: 'mandate', sampleKey: 'mandate', label: 'Seller_Mandate.csv', desc: 'Your autonomous spending limits (₹).', cols: ['daily_budget', 'max_order_value', 'max_per_call_cost'], optional: [] },
 ]
 
@@ -48,6 +50,8 @@ export default function ImportData() {
   const [busy, setBusy] = useState(false)
   const [results, setResults] = useState<ImportBatch[]>([])
   const fileRef = useRef<HTMLInputElement>(null)
+  const matchRef = useRef<HTMLInputElement>(null)
+  const [matching, setMatching] = useState<{ file: File; preview: ImportPreview } | null>(null)
 
   const lastBy = useMemo(() => {
     const m: Partial<Record<DatasetKey, ImportBatch>> = {}
@@ -68,6 +72,21 @@ export default function ImportData() {
     }
   }
 
+  /** Show how a file's columns were read, so the seller can match them. */
+  const matchFile = async (file: File) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const preview = await previewImport(file, target)
+      if (preview.tables.some((t) => t.rows > 0)) setMatching({ file, preview })
+      else toast.error(`${file.name} has no rows to import`)
+    } catch (e) {
+      toast.error(`${file.name} couldn’t be read`, { description: e instanceof ApiError ? e.message : undefined })
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const handleFiles = async (files: FileList | File[]) => {
     if (busy) return
     setBusy(true)
@@ -75,8 +94,11 @@ export default function ImportData() {
       for (const file of Array.from(files)) {
         if (file.size > 10 * 1024 * 1024) { toast.error(`${file.name} exceeds the 10 MB limit`); continue }
         const lower = file.name.toLowerCase()
-        if (!lower.endsWith('.csv') && !lower.endsWith('.xlsx')) { toast.error(`${file.name}: upload CSV or XLSX files only`); continue }
+        if (!/\.(csv|xlsx|txt|tsv)$/.test(lower)) { toast.error(`${file.name}: upload CSV or XLSX files, or a .txt payout report`); continue }
         try {
+          const preview = await previewImport(file, target)
+          // Nothing in the file could be read as it is: ask instead of failing.
+          if (!preview.tables.some((t) => t.ready) && preview.tables.some((t) => t.rows > 0)) { setMatching({ file, preview }); break }
           afterImport(await uploadImport(file, { dataset: target }))
         } catch (e) {
           toast.error(`${file.name} wasn’t imported`, { description: e instanceof ApiError ? e.message : undefined })
@@ -103,14 +125,15 @@ export default function ImportData() {
 
   const loadSamples = async () => {
     // Real imports of the sample files, through the same service as any upload.
-    await handleFiles(SLOTS.map(sampleFile))
+    // Orders, returns and payouts are left out: they'd add made-up orders next to the seller's own.
+    await handleFiles(SLOTS.filter((s) => !['settlements', 'orders', 'order_returns'].includes(s.key)).map(sampleFile))
   }
 
   return (
     <div>
       <PageHeader
         title="Import Business Data"
-        subtitle="Upload CSV or Excel files. The server validates every row, saves the valid ones to your account and tells you exactly what was skipped."
+        subtitle="Upload CSV or Excel files with any column names. The server validates every row, saves the valid ones to your account and tells you exactly what was skipped."
         actions={
           <Button variant="outline" size="sm" onClick={loadSamples} disabled={busy}>
             <Play className="h-3.5 w-3.5" aria-hidden /> Import sample data for all
@@ -158,12 +181,15 @@ export default function ImportData() {
             <p className="text-sm font-medium">{busy ? 'Importing…' : 'Drag & drop files here'}</p>
             <p className="mt-1 text-xs text-muted-foreground">
               Uploading to: <span className="font-medium text-brand-soft">{SLOTS.find((s) => s.key === target)?.label}</span> — filenames auto-match the right dataset.
-              One XLSX workbook with sheets named Products, Sales, Returns, Supplier Quotes, Logistics or Mandate works too.
+              One XLSX workbook with sheets named Products, Sales, Orders, Returns, Supplier Quotes, Logistics, Payouts or Mandate works too.
             </p>
-            <p className="mt-1 text-[11px] text-muted-foreground/70">CSV or XLSX · max 10 MB per file · re-uploading the same file changes nothing</p>
-            <div className="mt-4 flex gap-2">
+            <p className="mt-1 text-[11px] text-muted-foreground/70">CSV or XLSX (marketplace reports can also be .txt) · max 10 MB per file · re-uploading the same file changes nothing</p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
               <Button size="sm" className="btn-glow border-0 text-white" onClick={() => fileRef.current?.click()} disabled={busy}>
                 <Upload className="h-3.5 w-3.5" aria-hidden /> Browse files
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => matchRef.current?.click()} disabled={busy}>
+                <Columns3 className="h-3.5 w-3.5" aria-hidden /> Match columns myself
               </Button>
               <Button
                 size="sm" variant="outline"
@@ -178,7 +204,8 @@ export default function ImportData() {
                 <Download className="h-3.5 w-3.5" aria-hidden /> Download sample
               </Button>
             </div>
-            <input ref={fileRef} type="file" accept=".csv,.xlsx" multiple className="sr-only" aria-label="Upload data files" onChange={(e) => { if (e.target.files) void handleFiles(e.target.files); e.target.value = '' }} />
+            <input ref={fileRef} type="file" accept=".csv,.xlsx,.txt,.tsv" multiple className="sr-only" aria-label="Upload data files" onChange={(e) => { if (e.target.files) void handleFiles(e.target.files); e.target.value = '' }} />
+            <input ref={matchRef} type="file" accept=".csv,.xlsx,.txt,.tsv" className="sr-only" tabIndex={-1} aria-label="Upload a file and match its columns" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void matchFile(f) }} />
           </div>
         </CardContent>
       </Card>
@@ -195,7 +222,7 @@ export default function ImportData() {
                     <div className="flex items-center gap-2">
                       {b.status === 'failed' ? <FileWarning className="h-4 w-4 text-danger" aria-hidden /> : b.failed ? <AlertTriangle className="h-4 w-4 text-warning" aria-hidden /> : <Check className="h-4 w-4 text-success" aria-hidden />}
                       <span className="text-sm font-medium">{b.fileName}{b.sheet ? ` · ${b.sheet}` : ''}</span>
-                      <span className="text-xs text-muted-foreground">→ {b.datasetLabel}</span>
+                      <span className="text-xs text-muted-foreground">→ {b.datasetLabel}{b.format ? ` · read as ${b.format}` : b.matchedBy === 'saved' ? ' · columns matched as last time' : ''}</span>
                     </div>
                     <div className="flex flex-wrap gap-1.5 text-[11px]">
                       {b.duplicate ? <StatusBadge label="Already imported" tone="neutral" /> : (
@@ -220,6 +247,8 @@ export default function ImportData() {
           </CardContent>
         </Card>
       )}
+
+      {matching && <MatchColumnsDialog key={`${matching.file.name}-${matching.file.size}-${matching.file.lastModified}`} file={matching.file} preview={matching.preview} onClose={() => setMatching(null)} onImported={afterImport} />}
 
       {/* History */}
       <Card className="card-surface mb-5">

@@ -1,20 +1,19 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { BrainCircuit, Loader2, RefreshCw, TrendingUp, BarChart3, ShieldAlert, Truck, MapPin, AlertTriangle } from 'lucide-react'
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useApp } from '@/store/AppContext'
 import { useApiQuery, useDataStore } from '@/store/DataStore'
-import type { ApiProduct } from '@/lib/api'
-import { cx, formatPaise, shortDate } from '@/lib/format'
+import type { ApiForecast, ApiProduct } from '@/lib/api'
+import { ForecastAccuracy } from '@/components/ForecastAccuracy'
+import { ForecastChart } from '@/components/ForecastChart'
+import { cx, formatNum, formatPaise } from '@/lib/format'
 import { ChartCard, ChartEmpty, ChartSkeleton, EmptyState, PageHeader, PanelError, StatusBadge } from '@/components/common'
 import { CHART_ANIMATE, tooltipStyle } from '@/lib/chartTheme'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
-interface Forecast {
-  series: { date: string; actual?: number; predicted?: number }[]
-  demand7: number; demand30: number; recommendedStock: number; reorderQty: number; confidencePct: number | null; method: string
-}
 interface Pricing {
   competitors: { channel: string; price: number }[]; suggestedPrice: number | null; lowestCompetitor?: number
   marginNowPct?: number | null; marginAtSuggestedPct?: number | null; marginFloor: number; limitedBy?: string | null; reason?: string
@@ -35,7 +34,7 @@ export default function Insights() {
   const sku = picked ?? list[0]?.sku ?? null
   const product = list.find((p) => p.sku === sku)
 
-  const intel = useApiQuery<{ forecast: Forecast; pricing: Pricing }>(sku ? `/api/products/${encodeURIComponent(sku)}/intelligence` : null, ['analytics', 'products', 'mandate'])
+  const intel = useApiQuery<{ forecast: ApiForecast; pricing: Pricing }>(sku ? `/api/products/${encodeURIComponent(sku)}/intelligence` : null, ['analytics', 'products', 'mandate'])
   const returns = useApiQuery<Returns>('/api/analytics/returns', ['analytics', 'products'])
   const logistics = useApiQuery<Logistics>('/api/analytics/logistics', ['analytics'])
   const refreshing = intel.fetching || returns.fetching || logistics.fetching
@@ -51,7 +50,6 @@ export default function Insights() {
 
   const f = intel.data?.forecast
   const pr = intel.data?.pricing
-  const fc = (f?.series ?? []).map((d) => ({ ...d, label: shortDate(d.date) }))
   const risk = (returns.data?.byProduct ?? []).map((r) => ({ name: r.name, rate: r.returnRate * 100 }))
   const recommended = logistics.data?.quotes.find((q) => q.id === logistics.data?.recommended)
 
@@ -89,48 +87,35 @@ export default function Insights() {
 
       <div className="space-y-4">
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-          <ChartCard title="Demand forecasting" subtitle={`Last 14 days vs next 7 days · ${product?.name ?? ''}`} className="xl:col-span-2"
+          <ChartCard title="Demand forecasting" subtitle={`Last 14 days and the next 14 · ${product?.name ?? ''}`} className="xl:col-span-2"
             action={f?.confidencePct != null ? <StatusBadge label={`${f.confidencePct}% backtest accuracy`} tone="info" /> : undefined}>
             <div className="h-60">
               {intel.loading ? <ChartSkeleton /> : intel.error ? <PanelError message={intel.error.message} onRetry={intel.reload} />
-                : fc.length === 0 ? <ChartEmpty text="No sales history for this product yet." /> : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={fc} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="ins-fc" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="var(--chart-purple)" stopOpacity={0.3} /><stop offset="100%" stopColor="var(--chart-purple)" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
-                    <XAxis dataKey="label" tickLine={false} axisLine={false} minTickGap={26} />
-                    <YAxis tickLine={false} axisLine={false} label={{ value: 'Units / day', angle: -90, position: 'insideLeft', fill: 'hsl(var(--muted-foreground))', fontSize: 11, dx: 14 }} />
-                    <Tooltip contentStyle={tooltipStyle} />
-                    <Legend verticalAlign="top" height={24} wrapperStyle={{ fontSize: 11 }} />
-                    <Area isAnimationActive={CHART_ANIMATE} type="monotone" dataKey="actual" name="Actual units" stroke="var(--chart-purple)" strokeWidth={2} fill="url(#ins-fc)" />
-                    <Area isAnimationActive={CHART_ANIMATE} type="monotone" dataKey="predicted" name="Forecast units" stroke="var(--chart-teal)" strokeWidth={2} strokeDasharray="5 4" fill="transparent" />
-                  </AreaChart>
-                </ResponsiveContainer>
-              )}
+                : !f?.series.length ? <ChartEmpty text="No sales history for this product yet." /> : <ForecastChart series={f.series} />}
             </div>
+            {f && <p className="mt-2 text-xs text-muted-foreground">The shaded band is where about 8 days in 10 should land. {f.basisNote}</p>}
           </ChartCard>
 
           <Card className="card-surface">
             <CardContent className="space-y-4 p-5">
               <div className="flex items-center gap-2 text-sm font-semibold"><TrendingUp className="h-4 w-4 text-brand-soft" aria-hidden /> Forecast summary</div>
               {[
-                { l: 'Predicted 7-day demand', v: f ? `${f.demand7} units` : '—' },
-                { l: 'Predicted 30-day demand', v: f ? `${f.demand30} units` : '—' },
+                { l: 'Predicted 7-day demand', v: f ? `${f.demand7} units` : '—', d: f && `likely ${f.range7.p10} to ${f.range7.p90}` },
+                { l: 'Predicted 30-day demand', v: f ? `${f.demand30} units` : '—', d: f && `likely ${f.range30.p10} to ${f.range30.p90}` },
+                ...(f?.festival && f.festival.extraUnits ? [{ l: `Festival effect · ${f.festival.days} days`, v: `${f.festival.extraUnits < 0 ? '−' : '+'}${formatNum(Math.abs(f.festival.extraUnits))} units`, d: 'included above' }] : []),
                 { l: 'Backtest accuracy', v: f?.confidencePct != null ? `${f.confidencePct}%` : 'Not enough history' },
                 { l: 'Recommended stock', v: f ? `${f.recommendedStock} units` : '—', accent: true },
               ].map((r) => (
                 <div key={r.l} className="flex items-center justify-between border-b border-border pb-3 text-sm last:border-0 last:pb-0">
                   <span className="text-muted-foreground">{r.l}</span>
-                  <span className={cx('tabular font-semibold', r.accent && 'text-success')}>{r.v}</span>
+                  <span className={cx('tabular font-semibold', r.accent && 'text-success')}>{r.v}{r.d && <span className="block text-right text-[11px] font-normal text-muted-foreground">{r.d}</span>}</span>
                 </div>
               ))}
             </CardContent>
           </Card>
         </div>
+
+        <ForecastAccuracy />
 
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           <ChartCard title="Market price intelligence" subtitle={`${product?.name ?? ''} vs competitor channels`} action={<BarChart3 className="h-4 w-4 text-muted-foreground" aria-hidden />}>
@@ -187,7 +172,7 @@ export default function Insights() {
                 </div>
               ))}
               {returns.data && returns.data.highRisk.length > 0 && (
-                <p className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Recommendation:</span> require prepaid or confirmation calls for orders to these pincodes.</p>
+                <p className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Recommendation:</span> require prepaid or confirmation calls for orders to these pincodes. <Link to="/cod" className="font-medium text-brand-soft hover:underline">Set pincode rules</Link></p>
               )}
             </div>
           </ChartCard>

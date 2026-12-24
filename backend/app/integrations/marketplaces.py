@@ -20,13 +20,21 @@ class Channel:
     fixed_fee: int  # paise per order
     credential_env: tuple[str, ...] = field(default_factory=tuple)
     docs: str = ""
+    shipping_per_unit: int = 45_00  # estimated, paise
+    # Marketplaces that take their own shipping charge and the statutory TCS/TDS out of the payout.
+    # On Shopify and Instagram the seller books the courier and no e-commerce operator deducts tax.
+    deducts_shipping: bool = False
+    deducts_tax: bool = False
+    payout_days: int = 7  # payout expected this many days after delivery
 
 
 CHANNELS: dict[str, Channel] = {c.id: c for c in [
     Channel("amazon", "Amazon India", 14.5, 25_00, ("AMAZON_SP_API_CLIENT_ID", "AMAZON_SP_API_CLIENT_SECRET", "AMAZON_SP_API_REFRESH_TOKEN"),
-            "Amazon Selling Partner API (Seller Central developer registration)"),
-    Channel("flipkart", "Flipkart", 12.0, 20_00, ("FLIPKART_APP_ID", "FLIPKART_APP_SECRET"), "Flipkart Marketplace Seller API"),
-    Channel("meesho", "Meesho", 1.5, 5_00, ("MEESHO_SUPPLIER_API_KEY",), "Meesho supplier panel API access"),
+            "Amazon Selling Partner API (Seller Central developer registration)", deducts_shipping=True, deducts_tax=True, payout_days=14),
+    Channel("flipkart", "Flipkart", 12.0, 20_00, ("FLIPKART_APP_ID", "FLIPKART_APP_SECRET"), "Flipkart Marketplace Seller API",
+            deducts_shipping=True, deducts_tax=True, payout_days=14),
+    Channel("meesho", "Meesho", 1.5, 5_00, ("MEESHO_SUPPLIER_API_KEY",), "Meesho supplier panel API access",
+            deducts_shipping=True, deducts_tax=True, payout_days=14),
     Channel("shopify", "Shopify Storefront", 2.0, 0, ("SHOPIFY_STORE_DOMAIN", "SHOPIFY_ADMIN_API_TOKEN"), "Shopify Admin API custom app"),
     Channel("instagram", "Instagram Shopping", 5.0, 0, ("META_COMMERCE_ACCESS_TOKEN", "META_CATALOG_ID"), "Meta Commerce Manager catalog API"),
 ]}
@@ -34,9 +42,12 @@ CHANNELS: dict[str, Channel] = {c.id: c for c in [
 # channel id -> adapter that pushes listings / pulls orders. Empty until one is built.
 ADAPTERS: dict[str, Callable[..., object]] = {}
 
-SHIPPING_PER_UNIT = 45_00  # estimated, paise
+SHIPPING_PER_UNIT = 45_00  # estimated, paise (each channel's default)
 PACKAGING_PER_UNIT = 15_00
 GST_PCT = 18.0  # included in the selling price
+FEE_GST_PCT = 18.0  # GST a marketplace adds to its own fees (input credit for a GST-registered seller)
+TCS_PCT = 0.5  # GST collected at source, on the sale value before GST (CGST Act s.52, since 10 Jul 2024)
+TDS_PCT = 0.1  # income tax deducted at source on the gross sale (s.393 of the 2025 Act, formerly 194-O)
 
 
 def credentials_present(ch: Channel) -> bool:

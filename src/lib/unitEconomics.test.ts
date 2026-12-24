@@ -23,10 +23,17 @@ describe('unitEconomics', () => {
     expect(atTarget.marginPct).toBeCloseTo(15, 6)
   })
 
-  it('charges returns as two shipping legs plus packaging', () => {
+  it('charges returns as the refunded margin plus shipping back', () => {
     const e = unitEconomics({ ...earbudsOnAmazon, returnRatePct: 10 })
-    expect(e.returns).toBeCloseTo(0.1 * (2 * 45 + 15), 6)
-    expect(e.net).toBeCloseTo(unitEconomics(earbudsOnAmazon).net - 10.5, 6)
+    const refunded = 1499 - (1499 * 18) / 118 - 1499 * 0.145 - 780
+    expect(e.returns).toBeCloseTo(0.1 * (refunded + 45), 6)
+    expect(e.net).toBeCloseTo(unitEconomics(earbudsOnAmazon).net - e.returns, 6)
+    expect(unitEconomics({ ...earbudsOnAmazon, returnRatePct: 10, price: e.breakEven! }).net).toBeCloseTo(0, 6)
+    expect(unitEconomics({ ...earbudsOnAmazon, returnRatePct: 10, price: e.targetPrice! }).marginPct).toBeCloseTo(15, 6)
+  })
+
+  it('does not turn a loss-making sale into a gain when it is returned', () => {
+    expect(unitEconomics({ ...earbudsOnAmazon, price: 500, returnRatePct: 10 }).returns).toBeCloseTo(4.5, 6)
   })
 
   it('reports an unreachable margin instead of a negative price', () => {

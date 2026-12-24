@@ -1,10 +1,9 @@
 /**
  * Channel profit calculator: what one unit actually earns on each marketplace.
  *
- * Same fee model as a recorded order on the backend (services/orders.py):
- * commission % of the order value plus a fixed fee per order, GST included in
- * the selling price, and per-unit shipping and packaging. Expected returns are
- * an extra, optional line. Everything runs in the browser; nothing is saved.
+ * Same fee model as the backend's P&L (services/unit_economics.py), using the
+ * seller's own fee rates where set. Leave shipping blank to use each channel's
+ * rate. Everything runs in the browser; nothing is saved.
  */
 import { useState } from 'react'
 import { Calculator, Crown, Info, RotateCcw } from 'lucide-react'
@@ -17,10 +16,10 @@ import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
-export interface ChannelFees { id: string; name: string; commissionPct: number; fixedFee: number /* paise per order */ }
+export interface ChannelFees { id: string; name: string; commissionPct: number; fixedFee: number /* paise per order */; shippingPerUnit: number /* paise */ }
 
 // Defaults match the backend's estimates for recorded orders (integrations/marketplaces.py).
-const DEFAULTS = { shipping: 45, packaging: 15, gstPct: 18, targetMarginPct: 15 }
+const DEFAULTS = { packaging: 15, gstPct: 18, targetMarginPct: 15 }
 
 const rs = (v: number) => formatINR(v, { decimals: Math.abs(v) < 1000 && Math.round(v) !== v ? 2 : 0 })
 
@@ -29,20 +28,20 @@ export function ProfitCalculator({ products, channels }: { products: Product[]; 
   const product = products.find((p) => p.sku === sku) ?? products[0]
   const fresh = (p?: Product) => ({
     price: p ? String(p.price) : '', cost: p ? String(p.cost) : '', returnRate: p ? String(Math.round(p.returnRate * 1000) / 10) : '5',
-    shipping: String(DEFAULTS.shipping), packaging: String(DEFAULTS.packaging), gst: String(DEFAULTS.gstPct), target: String(DEFAULTS.targetMarginPct),
+    shipping: '', packaging: String(DEFAULTS.packaging), gst: String(p?.gstRate ?? DEFAULTS.gstPct), target: String(DEFAULTS.targetMarginPct),
   })
   const [form, setForm] = useState(() => fresh(product))
   const pick = (next: string) => { setSku(next); setForm(fresh(products.find((p) => p.sku === next))) }
 
   const num = (v: string) => (v.trim() === '' || !Number.isFinite(Number(v)) ? NaN : Number(v))
   const inputs = {
-    price: num(form.price), cost: num(form.cost), shipping: num(form.shipping), packaging: num(form.packaging),
+    price: num(form.price), cost: num(form.cost), shipping: form.shipping.trim() === '' ? null : num(form.shipping), packaging: num(form.packaging),
     gstPct: num(form.gst), returnRatePct: num(form.returnRate), targetMarginPct: num(form.target),
   }
-  const invalid = Object.values(inputs).some((v) => Number.isNaN(v) || v < 0) || inputs.price <= 0 || inputs.returnRatePct > 100 || inputs.targetMarginPct >= 100
+  const invalid = Object.values(inputs).some((v) => v !== null && (Number.isNaN(v) || v < 0)) || inputs.price <= 0 || inputs.returnRatePct > 100 || inputs.targetMarginPct >= 100
 
   const rows = invalid ? [] : channels
-    .map((c) => ({ c, e: unitEconomics({ ...inputs, commissionPct: c.commissionPct, fixedFee: c.fixedFee / 100 }) }))
+    .map((c) => ({ c, e: unitEconomics({ ...inputs, shipping: inputs.shipping ?? c.shippingPerUnit / 100, commissionPct: c.commissionPct, fixedFee: c.fixedFee / 100 }) }))
     .sort((a, b) => b.e.net - a.e.net)
   const best = rows[0]
   const worst = rows[rows.length - 1]
@@ -52,11 +51,11 @@ export function ProfitCalculator({ products, channels }: { products: Product[]; 
     return <p className="rounded-xl border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">Add a product to your catalogue to compare channel profit.</p>
   }
 
-  const field = (key: keyof typeof form, label: string, suffix: string, step = '1') => (
+  const field = (key: keyof typeof form, label: string, suffix: string, step = '1', placeholder?: string) => (
     <div className="space-y-1">
       <Label htmlFor={`pc-${key}`} className="text-[11px] text-muted-foreground">{label}</Label>
       <div className="relative">
-        <Input id={`pc-${key}`} type="number" min={0} step={step} inputMode="decimal" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} className="h-9 pr-8 text-xs tabular" />
+        <Input id={`pc-${key}`} type="number" min={0} step={step} placeholder={placeholder} inputMode="decimal" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} className="h-9 pr-8 text-xs tabular" />
         <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground">{suffix}</span>
       </div>
     </div>
@@ -77,7 +76,7 @@ export function ProfitCalculator({ products, channels }: { products: Product[]; 
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-2">
             {field('price', 'Selling price (incl. GST)', '₹', '0.01')}
             {field('cost', 'Unit cost', '₹', '0.01')}
-            {field('shipping', 'Shipping per unit', '₹', '0.5')}
+            {field('shipping', 'Shipping per unit', '₹', '0.5', 'Channel rate')}
             {field('packaging', 'Packaging per unit', '₹', '0.5')}
             {field('gst', 'GST rate', '%', '0.5')}
             {field('returnRate', 'Return rate', '%', '0.1')}
@@ -157,9 +156,9 @@ export function ProfitCalculator({ products, channels }: { products: Product[]; 
 
         <p className="flex items-start gap-2 text-[11px] leading-relaxed text-muted-foreground">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-          Same fee model EcomMind uses for recorded orders: commission on the order value plus a fixed fee per order, GST included in the price,
-          and per-unit shipping and packaging. Returns assume a returned unit loses its packaging and pays shipping both ways.
-          Rates are estimates; check each marketplace’s current rate card before you rely on a number.
+          Same model as Profit &amp; Loss: commission on the order value plus a fixed fee per order, GST included in the price, and per-unit
+          shipping and packaging. A returned unit is refunded, so its margin is lost, and it pays shipping back.
+          Rates are estimates until you enter your own on the Profit &amp; Loss page.
         </p>
       </div>
     </div>

@@ -17,6 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
+import { AutoReleaseCard } from '@/components/settings/AutoReleaseCard'
 import { ThemeSegmentedControl } from '@/components/ThemeToggle'
 import type { AutonomyLevel } from '@/data/models'
 
@@ -238,6 +239,8 @@ export default function Settings() {
               </div>
             </CardContent>
           </Card>
+
+          <AutoReleaseCard />
 
           <Card className="card-surface">
             <CardContent className="space-y-3 p-5">

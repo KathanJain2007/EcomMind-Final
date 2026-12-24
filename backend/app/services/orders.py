@@ -1,9 +1,8 @@
 """Marketplace listings, orders and stock.
 
-Placing an order takes stock with one conditional UPDATE
-(``stock = stock - q WHERE stock >= q``) inside a BEGIN IMMEDIATE
-transaction, so two channels can never sell the same last unit. Every stock
-change writes a stock_movements row, and every order feeds sales_daily (and
+Placing an order takes stock through services/stock.py, with conditional
+UPDATEs inside a BEGIN IMMEDIATE transaction, so two channels can never sell
+the same last unit. Every stock change writes a stock_movements row, and every order feeds sales_daily (and
 return_stats when a pincode is known), which the analytics pages read.
 """
 from __future__ import annotations
@@ -18,6 +17,7 @@ from ..errors import ApiError
 from ..integrations import marketplaces as mk
 from ..models import MarketplaceListing, MarketplaceOrder, Product, ReturnStat, SalesChannelDaily, SalesDaily, StockMovement
 from ..security import new_id
+from . import cod, stock, unit_economics as ue
 from .ledger import IST, log_activity
 
 LOW_STOCK_DAYS = 7
@@ -30,29 +30,6 @@ def inr(paise: int) -> str:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def record_movement(db: Session, p: Product, delta: int, kind: str, reason: str, *, channel: Optional[str] = None,
-                    ref: Optional[str] = None) -> StockMovement:
-    m = StockMovement(business_id=p.business_id, sku=p.sku, delta=delta, resulting_stock=p.stock, kind=kind,
-                      channel=channel, reason=reason[:300], ref=ref)
-    db.add(m)
-    return m
-
-
-def adjust_stock(db: Session, p: Product, delta: int, kind: str, reason: str, *, channel: Optional[str] = None,
-                 ref: Optional[str] = None) -> None:
-    """Atomically change stock; refuses to go below zero."""
-    if delta < 0:
-        res = db.execute(update(Product).where(Product.id == p.id, Product.stock >= -delta).values(stock=Product.stock + delta))
-        if res.rowcount != 1:
-            db.refresh(p)
-            raise ApiError(409, "insufficient_stock", f"Only {p.stock} units of {p.name} are in stock.",
-                           details={"sku": p.sku, "available": p.stock})
-    else:
-        db.execute(update(Product).where(Product.id == p.id).values(stock=Product.stock + delta))
-    db.refresh(p)
-    record_movement(db, p, delta, kind, reason, channel=channel, ref=ref)
 
 
 def _sales(db: Session, business_id: int, day: date, sku: str, units: int, orders: int, revenue: int,
@@ -85,6 +62,11 @@ def _return_stat(db: Session, business_id: int, pincode: str, city: Optional[str
 
 # --------------------------------------------------------------------------- listings
 
+def price_on(l: MarketplaceListing, p: Product) -> int:
+    """What a listing sells at: its channel's own price, otherwise the catalogue price."""
+    return l.price or p.price
+
+
 def listing_stats(db: Session, business_id: int) -> dict[str, dict]:
     rows = db.execute(select(MarketplaceOrder.listing_id, MarketplaceOrder.quantity, MarketplaceOrder.gross_amount, MarketplaceOrder.status)
                       .where(MarketplaceOrder.business_id == business_id)).all()
@@ -98,18 +80,19 @@ def listing_stats(db: Session, business_id: int) -> dict[str, dict]:
     return out
 
 
-def listing_out(l: MarketplaceListing, p: Optional[Product], stats: dict) -> dict:
+def listing_out(l: MarketplaceListing, p: Optional[Product], stats: dict, available: stock.Availability) -> dict:
     ch = mk.get(l.channel)
     st = stats.get(l.id, {"orders": 0, "units": 0, "revenue": 0})
-    stock = p.stock if p else 0
+    units = available.on(p.sku, l.channel) if p else 0  # what this channel can sell
     status = l.status
-    if status == "active" and (not p or stock == 0):
+    if status == "active" and (not p or units == 0):
         status = "out_of_stock"
     if p and p.paused and status == "active":
         status = "paused"
     return {"id": l.id, "channel": l.channel, "channelName": ch.name if ch else l.channel, "sku": l.sku,
-            "productName": p.name if p else l.sku, "title": l.title, "price": p.price if p else 0, "mrp": l.mrp,
-            "stock": stock, "status": status, "listingStatus": l.status, "externalListingId": l.external_listing_id,
+            "productName": p.name if p else l.sku, "title": l.title, "price": price_on(l, p) if p else 0,
+            "ownPrice": l.price is not None, "cataloguePrice": p.price if p else 0, "mrp": l.mrp,
+            "stock": units, "totalStock": p.stock if p else 0, "status": status, "listingStatus": l.status, "externalListingId": l.external_listing_id,
             "commissionPct": ch.commission_pct if ch else 0, "ordersCount": st["orders"], "unitsSold": st["units"],
             "revenue": st["revenue"], "createdAt": l.created_at.isoformat(), "updatedAt": l.updated_at.isoformat()}
 
@@ -141,21 +124,35 @@ def order_out(o: MarketplaceOrder) -> dict:
     iso = lambda d: d.isoformat() if d else None  # noqa: E731
     return {"id": o.id, "channel": o.channel, "channelName": ch.name if ch else o.channel, "listingId": o.listing_id,
             "sku": o.sku, "productName": o.product_name, "quantity": o.quantity, "unitPrice": o.unit_price,
-            "grossAmount": o.gross_amount, "commission": o.commission, "shippingCost": o.shipping_cost,
+            "grossAmount": o.gross_amount, "commission": o.commission, "fixedFee": o.fixed_fee, "shippingCost": o.shipping_cost,
             "packagingCost": o.packaging_cost, "taxAmount": o.tax_amount, "netProfit": o.net_profit, "status": o.status,
             "customerCity": o.customer_city, "customerState": o.customer_state, "customerPincode": o.customer_pincode,
             "externalOrderId": o.external_order_id, "createdAt": iso(o.created_at), "dispatchedAt": iso(o.dispatched_at),
-            "deliveredAt": iso(o.delivered_at), "cancelledAt": iso(o.cancelled_at), "returnedAt": iso(o.returned_at)}
+            "deliveredAt": iso(o.delivered_at), "cancelledAt": iso(o.cancelled_at), "returnedAt": iso(o.returned_at), "rtoAt": iso(o.rto_at),
+            "paymentMethod": o.payment_method, "riskScore": o.risk_score, "riskLevel": cod.level(o.risk_score), "riskReasons": o.risk_reasons or [],
+            "confirmation": o.confirmation, "origin": o.origin}
+
+
+def order_money(p: Product, ch: mk.Channel, unit_price: int, quantity: int, gross: Optional[int] = None) -> dict:
+    """The amounts stored on an order when it is recorded, at the seller's fee rates for the channel."""
+    gross = unit_price * quantity if gross is None else gross
+    commission = round(gross * ch.commission_pct / 100) + ch.fixed_fee
+    shipping, packaging = ch.shipping_per_unit * quantity, mk.PACKAGING_PER_UNIT * quantity
+    tax = round(gross * p.gst_rate / (100 + p.gst_rate))
+    return {"quantity": quantity, "unit_price": unit_price, "unit_cost": p.cost, "gross_amount": gross, "commission": commission,
+            "fixed_fee": ch.fixed_fee, "shipping_cost": shipping, "packaging_cost": packaging, "tax_amount": tax,
+            "net_profit": gross - tax - p.cost * quantity - commission - shipping - packaging}
 
 
 def place_order(db: Session, business_id: int, *, channel: str, sku: str, quantity: int, idempotency_key: str,
                 customer_city: Optional[str] = None, customer_state: Optional[str] = None,
-                customer_pincode: Optional[str] = None, external_order_id: Optional[str] = None) -> tuple[MarketplaceOrder, bool]:
+                customer_pincode: Optional[str] = None, external_order_id: Optional[str] = None,
+                payment_method: Optional[str] = None) -> tuple[MarketplaceOrder, bool]:
     existing = db.scalar(select(MarketplaceOrder).where(MarketplaceOrder.business_id == business_id,
                                                         MarketplaceOrder.idempotency_key == idempotency_key))
     if existing:
         return existing, True
-    ch = mk.get(channel)
+    ch = ue.channels(db, business_id).get(channel)
     if not ch:
         raise ApiError(422, "unknown_channel", "Unknown sales channel.", field="channel")
     p = db.scalar(select(Product).where(Product.business_id == business_id, Product.sku == sku.upper()))
@@ -168,21 +165,23 @@ def place_order(db: Session, business_id: int, *, channel: str, sku: str, quanti
     if listing.status != "active" or p.paused:
         raise ApiError(409, "listing_paused", f"The {ch.name} listing for {p.name} is paused.")
 
-    order_id = new_id("ORD")
-    adjust_stock(db, p, -quantity, "sale", f"{ch.name} order {order_id}", channel=channel, ref=order_id)
+    money = order_money(p, ch, price_on(listing, p), quantity)
+    risk = cod.assess(db, p, pincode=customer_pincode, payment=payment_method, quantity=quantity, gross=money["gross_amount"])
+    if risk["blocked"]:
+        raise ApiError(422, "prepaid_only", f"Your rule for pincodes starting {risk['rule']['prefix']} allows prepaid orders only.",
+                       field="paymentMethod")
 
-    gross = p.price * quantity
-    commission = round(gross * ch.commission_pct / 100) + ch.fixed_fee
-    shipping, packaging = mk.SHIPPING_PER_UNIT * quantity, mk.PACKAGING_PER_UNIT * quantity
-    tax = round(gross * mk.GST_PCT / (100 + mk.GST_PCT))
-    net = gross - tax - p.cost * quantity - commission - shipping - packaging
+    order_id = new_id("ORD")
+    taken = stock.take(db, p, quantity, channel, f"{ch.name} order {order_id}", order_id)
+
+    gross, net = money["gross_amount"], money["net_profit"]
     today = datetime.now(IST).date()
     o = MarketplaceOrder(id=order_id, business_id=business_id, channel=channel, listing_id=listing.id, sku=p.sku,
-                         product_name=p.name, quantity=quantity, unit_price=p.price, unit_cost=p.cost, gross_amount=gross,
-                         commission=commission, shipping_cost=shipping, packaging_cost=packaging, tax_amount=tax,
-                         net_profit=net, status="confirmed", sale_day=today, customer_city=customer_city,
+                         product_name=p.name, **money, status="confirmed", sale_day=today, customer_city=customer_city,
                          customer_state=customer_state, customer_pincode=customer_pincode,
-                         external_order_id=external_order_id, idempotency_key=idempotency_key)
+                         external_order_id=external_order_id, idempotency_key=idempotency_key, payment_method=payment_method,
+                         risk_score=risk["score"], risk_reasons=risk["reasons"], confirmation="needed" if risk["confirm"] else None,
+                         stock_taken=taken)
     db.add(o)
     _sales(db, business_id, today, p.sku, quantity, 1, gross, channel=channel)
     if customer_pincode:
@@ -191,6 +190,9 @@ def place_order(db: Session, business_id: int, *, channel: str, sku: str, quanti
                  product=p.name, amount=gross, status="success",
                  detail=f"{inr(gross)} · est. net {inr(net)} after commission, GST, shipping and packaging · stock now {p.stock}",
                  ref=order_id)
+    if risk["confirm"]:
+        log_activity(db, business_id, agent="EcomMind", action=f"Confirm COD order {order_id} before dispatch", product=p.name, status="warning",
+                     detail=risk["confirmReason"], ref=order_id)
     days = p.stock / p.avg_daily_sales if p.avg_daily_sales else None
     if p.stock == 0 or (days is not None and days < LOW_STOCK_DAYS):
         log_activity(db, business_id, agent="EcomMind", action=f"Low stock: {p.name}", product=p.name, status="warning",
@@ -203,34 +205,43 @@ TRANSITIONS = {
     "deliver": (("dispatched",), "delivered", "delivered_at"),
     "cancel": (("confirmed", "dispatched"), "cancelled", "cancelled_at"),
     "return": (("delivered",), "returned", "returned_at"),
+    "rto": (("dispatched",), "rto", "rto_at"),  # couldn't be delivered: on its way back
 }
+
+
+STATUS_WORDS = {"rto": "returned to origin"}
+WORDS = {"cancel": lambda oid: ("cancellation", f"Order {oid} cancelled"), "return": lambda oid: ("return", f"Order {oid} returned by the customer"),
+         "rto": lambda oid: ("rto", f"Order {oid} came back undelivered")}
 
 
 def transition(db: Session, o: MarketplaceOrder, action: str) -> None:
     allowed, target, stamp = TRANSITIONS[action]
     if o.status == target:
         return  # idempotent
+    if action == "dispatch" and o.confirmation == "needed":
+        raise ApiError(409, "confirmation_needed", "Confirm this cash-on-delivery order with the customer before sending it.")
     res = db.execute(update(MarketplaceOrder).where(MarketplaceOrder.id == o.id, MarketplaceOrder.status.in_(allowed))
                      .values(status=target, **{stamp: _now()}))
     if res.rowcount != 1:
-        raise ApiError(409, "invalid_transition", f"An order that is {o.status} can't be marked {target}.")
+        raise ApiError(409, "invalid_transition", f"An order that is {STATUS_WORDS.get(o.status, o.status)} can't be marked "
+                                                          f"{STATUS_WORDS.get(target, target)}.")
     db.refresh(o)
-    p = db.scalar(select(Product).where(Product.business_id == o.business_id, Product.sku == o.sku))
     ch = mk.get(o.channel)
+    if action in WORDS and o.origin != "import":  # imported orders never took stock here
+        taken = o.stock_taken if o.stock_taken is not None else [{"sku": o.sku, "locationId": None, "quantity": o.quantity}]
+        stock.put_back(db, o.business_id, taken, *WORDS[action](o.id), channel=o.channel, ref=o.id)
+    if action in ("cancel", "deliver", "rto"):
+        cod.close_issues(db, o, target)
     if action == "cancel":
-        if p:
-            adjust_stock(db, p, o.quantity, "cancellation", f"Order {o.id} cancelled", channel=o.channel, ref=o.id)
         _sales(db, o.business_id, o.sale_day, o.sku, -o.quantity, -1, -o.gross_amount, channel=o.channel)
         if o.customer_pincode:
             _return_stat(db, o.business_id, o.customer_pincode, o.customer_city, o.sku, -1, 0)
-    elif action == "return":
-        if p:
-            adjust_stock(db, p, o.quantity, "return", f"Order {o.id} returned by the customer", channel=o.channel, ref=o.id)
+    elif action in ("return", "rto"):  # the sale stays: the P&L already expects returns from the product's return rate
         if o.customer_pincode:
             _return_stat(db, o.business_id, o.customer_pincode, o.customer_city, o.sku, 0, 1)
-    log_activity(db, o.business_id, agent=f"{ch.name if ch else o.channel} order", action=f"Order {o.id} {target}",
-                 product=o.product_name, status="warning" if action in ("cancel", "return") else "info",
-                 detail=f"{o.quantity} × {o.product_name}" + (" · stock restored" if action in ("cancel", "return") else ""), ref=o.id)
+    log_activity(db, o.business_id, agent=f"{ch.name if ch else o.channel} order", action=f"Order {o.id} {STATUS_WORDS.get(target, target)}",
+                 product=o.product_name, status="warning" if action in WORDS else "info",
+                 detail=f"{o.quantity} × {o.product_name}" + (" · stock restored" if action in WORDS and o.origin != "import" else ""), ref=o.id)
 
 
 def movement_out(m: StockMovement, names: dict[str, str]) -> dict:

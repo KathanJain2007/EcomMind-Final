@@ -17,6 +17,7 @@ export interface Product {
   returnRate: number
   icon: string // lucide icon key
   paused?: boolean
+  gstRate?: number
 }
 
 export interface SaleRecord {

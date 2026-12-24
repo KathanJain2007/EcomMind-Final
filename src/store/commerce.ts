@@ -57,9 +57,10 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
     return {
       id: c.id, timestamp: c.createdAt, sku: c.sku, productName: c.productName, oldPrice: rupees(c.oldPrice), newPrice: rupees(c.newPrice),
       pctChange: c.pctChange, agentResponsible: c.actor, reason: c.reason, status: c.sellerOverride ? 'approved' : 'executed',
-      expectedProfitImpact: `${monthly >= 0 ? '+' : '−'}₹${Math.abs(monthly).toLocaleString('en-IN')}/month`,
+      // Channel changes have no monthly figure: average daily sales aren't split by channel here.
+      expectedProfitImpact: c.channel ? '' : `${monthly >= 0 ? '+' : '−'}₹${Math.abs(monthly).toLocaleString('en-IN')}/month`,
       safeguardsChecked: { minMarginMet: c.safeguards.minMarginMet, maxDiscountMet: c.safeguards.maxDiscountMet, maxChangeMet: c.safeguards.maxChangeMet, commissionsIncluded: true },
-      marginPct: c.marginPct, sellerOverride: c.sellerOverride, source: c.source,
+      marginPct: c.marginPct, sellerOverride: c.sellerOverride, source: c.source, channelName: c.channelName,
     }
   }), [historyQ.data, catalog])
   // Festival calendar: dated events stored per seller (confirmed or estimated, editable).
@@ -82,7 +83,7 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
   const approvalQueue = useMemo<ApprovalQueueItem[]>(() => (approvalsQ.data?.approvals ?? []).map((a) => {
     const details: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(a.payload ?? {})) {
-      if (v === null || typeof v === 'object') continue
+      if (v === null || typeof v === 'object' || k === 'followCatalogue' || k === 'manual') continue
       details[k] = /price|amount|total/i.test(k) && typeof v === 'number' ? `₹${rupees(v).toLocaleString('en-IN')}` : v
     }
     if (a.reasons.length) details.needsApprovalBecause = a.reasons.join(', ')
@@ -132,11 +133,11 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
   }, [store, mandateQ.data])
 
   /** Change a product's price through the backend. Prices in rupees. Changes outside the mandate go to the approval queue. */
-  const executeReprice = useCallback(async (sku: string, newPrice: number, agentName: string, reason: string): Promise<RepriceResult> => {
+  const executeReprice = useCallback(async (sku: string, newPrice: number, agentName: string, reason: string, channel?: string): Promise<RepriceResult> => {
     const seller = agentName.toLowerCase().startsWith('seller')
     try {
       const res = await api<{ change: ApiPriceChange | null; approval: ApiApproval | null }>(`/api/products/${encodeURIComponent(sku)}/price`, {
-        body: { newPrice: toPaise(newPrice), reason, source: seller ? 'seller' : 'agent', actor: seller ? undefined : agentName },
+        body: { newPrice: toPaise(newPrice), reason, source: seller ? 'seller' : 'agent', actor: seller ? undefined : agentName, channel },
       })
       if (res.approval) {
         store.invalidate('approvals', 'activity')
@@ -145,7 +146,9 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
       }
       const c = res.change!
       store.invalidate('products', 'analytics', 'activity', 'orders')
-      toast.success(`Repriced ${c.productName}`, { description: `₹${rupees(c.oldPrice)} → ₹${rupees(c.newPrice)} · gross margin ${c.marginPct}%. Saved to your catalogue.` })
+      toast.success(`Repriced ${c.productName}${c.channelName ? ` on ${c.channelName}` : ''}`, {
+        description: `₹${rupees(c.oldPrice)} → ₹${rupees(c.newPrice)} · net margin ${c.marginPct}%${c.channel ? '' : ' on the channel that earns least'}.`,
+      })
       return { success: true }
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : 'The price wasn’t changed. Try again.'

@@ -72,7 +72,8 @@ def _execute(db: Session, a: Approval, user: User) -> dict:
         from . import pricing
         pc = pricing.change_price(db, a.business_id, p["sku"], int(p["newPrice"]), reason=p.get("reason") or a.title,
                                   source="approval", actor=actor, user_id=user.id, approved=True,
-                                  expected_price=p.get("expectedPrice"), ref=a.id)
+                                  expected_price=p.get("expectedPrice"), ref=a.id, channel=p.get("channel"),
+                                  follow_catalogue=bool(p.get("followCatalogue")), manual=bool(p.get("manual")))
         return {"priceChangeId": pc.id, "sku": pc.sku, "newPrice": pc.new_price}
     if a.action_type == "bulk_price_change":
         from . import pricing
@@ -80,7 +81,7 @@ def _execute(db: Session, a: Approval, user: User) -> dict:
         for c in p["changes"]:
             pc = pricing.change_price(db, a.business_id, c["sku"], int(c["newPrice"]), reason=p.get("reason") or a.title,
                                       source="approval", actor=actor, user_id=user.id, approved=True,
-                                      expected_price=c.get("expectedPrice"), ref=p.get("ref") or a.id)
+                                      expected_price=c.get("expectedPrice"), ref=p.get("ref") or a.id, channel=c.get("channel"))
             ids.append(pc.id)
         return {"priceChangeIds": ids}
     if a.action_type == "purchase":
@@ -96,7 +97,7 @@ def _execute(db: Session, a: Approval, user: User) -> dict:
                                              quantity=int(p["quantity"]), target_unit_price=p.get("targetUnitPrice"),
                                              delivery_location=p.get("deliveryLocation") or "Seller warehouse",
                                              delivery_days=int(p.get("deliveryDays") or 7), idempotency_key=f"approval-{a.id}",
-                                             requested_by=a.agent_name)
+                                             requested_by=a.agent_name, origin="agent")
         return {"rfqId": rfq.id, "negotiationId": neg.id, "negotiationStatus": neg.status}
     if a.action_type == "negotiation_strategy":
         from . import negotiation

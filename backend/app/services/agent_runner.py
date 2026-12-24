@@ -7,7 +7,9 @@ the seller presses "Run check now". Each pass:
   the reorder point, with the quantity and supplier chosen by the replenishment
   engine (services/replenishment.py);
 * reprices products whose competitor-based price suggestion differs from the
-  current price by at least 1%, unless pricing is set to manual.
+  current price by at least 1%, unless pricing is set to manual. A product on the
+  equal-margin mode keeps its target instead: a channel whose net margin has drifted
+  (new fees, a new unit cost) is moved back to it.
 
 What it may do on its own follows the seller's mandate, exactly as the manual
 flows do:
@@ -39,7 +41,7 @@ from ..models import (
     AgentRun, Approval, Business, CompetitorPrice, Escrow, Negotiation, Product, Supplier, SupplierQuote, User,
 )
 from ..security import new_id
-from . import approvals, intelligence, negotiation, pricing, replenishment
+from . import approvals, channel_pricing, escrow, forecasting, intelligence, negotiation, outcomes, pricing, replenishment, unit_economics as ue
 from .ledger import get_mandate, log_activity
 
 log = logging.getLogger(__name__)
@@ -146,7 +148,7 @@ def _restock(r: _Run, p: Product, level: int, item: dict) -> None:
         _, neg, _ = negotiation.create_rfq(db, biz.id, user.id, supplier_id=q["supplierId"], sku=p.sku, quantity=qty,
                                            target_unit_price=target, delivery_location=location,
                                            delivery_days=q["deliveryDays"], idempotency_key=f"agent-{r.run.id}-{p.sku}"[:80],
-                                           requested_by=AGENT_NAME)
+                                           requested_by=AGENT_NAME, origin="agent")
         if neg.status != "offer_received":
             r.add("restock", p, "rfq_sent", f"Requested {qty} units from {sname}; waiting for the supplier.", neg.id)
             return
@@ -171,18 +173,43 @@ def _restock(r: _Run, p: Product, level: int, item: dict) -> None:
 def _reprice(r: _Run, p: Product, level: int) -> None:
     db, biz = r.db, r.biz
     m = get_mandate(db, biz.id)
+    active = [l for l in channel_pricing.listings_for(db, p) if l.status == "active"]
+    if active and all(l.price for l in active):
+        r.add("price", p, "skipped", "Every channel has its own price, so the catalogue price was left alone.")
+        return
     s = intelligence.price_suggestion(db, p, m)
     new = s.get("suggestedPrice")
     if not new or not p.price or abs(new - p.price) / p.price * 100 < MIN_PRICE_MOVE_PCT:
         return
-    move = f"{inr(p.price)} → {inr(new)}"
     reason = f"{s['reason']} Net margin at the new price {s['marginAtSuggestedPct']}% on the weakest channel."
+    _propose_price(r, p, level, p.price, new, reason)
+
+
+def _hold_margin(r: _Run, p: Product, level: int) -> None:
+    """Equal-margin products: move channels that drifted from the target margin back to it."""
+    m = get_mandate(r.db, r.biz.id)
+    channels = ue.channels(r.db, r.biz.id)
+    target = p.target_net_margin_pct
+    for l in channel_pricing.listings_for(r.db, p):
+        c, price = channels[l.channel], l.price or p.price
+        want = channel_pricing.off_target(p, c, price, target, m) if l.status == "active" else None
+        if want and channel_pricing.on_campaign(r.db, p, l.channel):
+            continue  # a festival markdown is meant to be off target; the margin is restored once the festival ends
+        if want:
+            now = ue.on_channel(p, price, c).margin_pct
+            _propose_price(r, p, level, price, want, f"{c.name} earns {now:.1f}% net at {inr(price)}; your target is {target:g}% on every channel.",
+                           channel=l.channel)
+
+
+def _propose_price(r: _Run, p: Product, level: int, old: int, new: int, reason: str, channel: Optional[str] = None) -> None:
+    db, biz = r.db, r.biz
+    move = f"{inr(old)} → {inr(new)}" + (f" on {pricing.channel_name(channel)}" if channel else "")
     if level <= 1:
         log_activity(db, biz.id, agent=AGENT_NAME, action=f"Recommends repricing {p.name}: {move}", product=p.name,
                      status="info", detail=reason)
         r.add("price", p, "recommended", f"Reprice {move}. {reason}")
         return
-    key = f"price:{p.sku}:{new}"
+    key = pricing.price_key(p.sku, new, channel)
     if _recently_rejected(db, biz.id, key):
         r.add("price", p, "skipped", f"You declined {move} in the last 7 days.")
         return
@@ -190,7 +217,7 @@ def _reprice(r: _Run, p: Product, level: int) -> None:
         r.add("price", p, "waiting", f"{move} is already waiting for your approval.")
         return
     result, obj = pricing.request_change(db, biz.id, p.sku, new, reason=reason, source="agent", actor=AGENT_NAME,
-                                         user_id=None, expected_price=p.price)
+                                         user_id=None, expected_price=old, channel=channel)
     if result == "applied":
         r.add("price", p, "applied", f"Repriced {move}. {reason}", obj.id)
     else:
@@ -228,6 +255,11 @@ def run_for_business(db: Session, biz: Business, trigger: str) -> AgentRun:
     db.add(run)
     db.flush()
     m = get_mandate(db, biz.id)
+    try:
+        with db.begin_nested():
+            escrow.release_due(db, biz.id)  # deliveries whose dispute window ended
+    except Exception:  # noqa: BLE001 - settling must not stop the rest of the check
+        log.exception("agent run %s: settling due escrows failed", run.id)
     skip = None
     if biz.agent_status == "paused":
         skip = "EcomMind is paused. Start it on the Overview page to resume checks."
@@ -242,15 +274,25 @@ def run_for_business(db: Session, biz: Business, trigger: str) -> AgentRun:
     products = db.scalars(select(Product).where(Product.business_id == biz.id, Product.paused.is_(False))
                           .order_by(Product.id)).all()
     priced = set(db.scalars(select(CompetitorPrice.sku).where(CompetitorPrice.business_id == biz.id)).all())
+    ctx = forecasting.context(db, biz.id)
     for p in products:
-        item = replenishment.plan_product(db, p, m)
+        if p.kind == "bundle":
+            continue  # its components are restocked instead
+        item = replenishment.plan_product(db, p, m, ctx=ctx)
         if item["urgency"] == "now" and item["reorderQty"] > 0:
             r.step("restock", p, lambda p=p, item=item: _restock(r, p, level, item))
     if m.pricing_mode != "manual":
         for p in products:
-            if p.sku in priced:
+            if p.channel_pricing == "equal_margin" and p.target_net_margin_pct is not None:
+                r.step("price", p, lambda p=p: _hold_margin(r, p, level))
+            elif p.sku in priced:
                 r.step("price", p, lambda p=p: _reprice(r, p, level))
 
+    try:
+        with db.begin_nested():
+            outcomes.refresh(db, biz.id)  # measure earlier actions once a day, even if nobody opens the results page
+    except Exception:  # noqa: BLE001 - measuring must not undo what this run did
+        log.exception("agent run %s: measuring earlier actions failed", run.id)
     run.actions = r.actions
     run.summary = _summary(r.actions)[:500]
     run.finished_at = datetime.now(timezone.utc)

@@ -13,14 +13,14 @@ from ..deps import current_business, idempotency_key
 from ..errors import ApiError
 from ..integrations import marketplaces as mk
 from ..models import Business, MarketplaceListing, MarketplaceOrder, Product, StockMovement
-from ..services import metrics
+from ..services import metrics, stock, unit_economics as ue
 from ..services import orders as svc
 from ..services.ledger import log_activity
 
 router = APIRouter(prefix="/api", tags=["marketplace"])
 
 ChannelId = Literal["amazon", "flipkart", "meesho", "shopify", "instagram"]
-ORDER_STATUSES = ("confirmed", "dispatched", "delivered", "cancelled", "returned")
+ORDER_STATUSES = ("confirmed", "dispatched", "delivered", "cancelled", "returned", "rto")
 
 
 @router.get("/marketplaces")
@@ -31,15 +31,17 @@ def marketplaces(days: int = Query(default=30, ge=1, le=365), biz: Business = De
                           .group_by(MarketplaceListing.channel)).all()
     lc = dict(listings)
     pending = dict(db.execute(select(MarketplaceOrder.channel, func.count()).where(
-        MarketplaceOrder.business_id == biz.id, MarketplaceOrder.status.in_(("confirmed", "dispatched")))
+        MarketplaceOrder.business_id == biz.id, MarketplaceOrder.status.in_(("confirmed", "dispatched")),
+        MarketplaceOrder.origin != "import")
         .group_by(MarketplaceOrder.channel)).all())
     w = metrics.window(days)
     sales = {c["channel"]: c for c in metrics.by_channel(db, biz.id, w)}
     out = []
-    for ch in mk.CHANNELS.values():
+    for ch in ue.channels(db, biz.id).values():
         status, note = mk.connection_status(ch)
         c = sales.get(ch.id, {"revenue": 0, "orders": 0, "units": 0})
         out.append({"id": ch.id, "name": ch.name, "commissionPct": ch.commission_pct, "fixedFee": ch.fixed_fee,
+                    "shippingPerUnit": ch.shipping_per_unit,
                     "connection": status, "connectionNote": note, "credentialsRequired": list(ch.credential_env),
                     "apiDocs": ch.docs, "listings": int(lc.get(ch.id, 0)), "revenue": c["revenue"], "orders": c["orders"],
                     "units": c["units"], "pendingOrders": int(pending.get(ch.id, 0))})
@@ -56,7 +58,8 @@ def list_listings(channel: Optional[ChannelId] = None, biz: Business = Depends(c
     rows = db.scalars(stmt.order_by(MarketplaceListing.sku, MarketplaceListing.channel)).all()
     products = {p.sku: p for p in db.scalars(select(Product).where(Product.business_id == biz.id)).all()}
     stats = svc.listing_stats(db, biz.id)
-    return {"listings": [svc.listing_out(l, products.get(l.sku), stats) for l in rows]}
+    available = stock.Availability(db, biz.id)
+    return {"listings": [svc.listing_out(l, products.get(l.sku), stats, available) for l in rows]}
 
 
 class ListingIn(BaseModel):
@@ -71,7 +74,7 @@ def create_listing(body: ListingIn, biz: Business = Depends(current_business), d
     l = svc.create_listing(db, biz.id, body.channel, body.sku, body.title, body.mrp)
     db.commit()
     p = db.scalar(select(Product).where(Product.business_id == biz.id, Product.sku == l.sku))
-    return svc.listing_out(l, p, {})
+    return svc.listing_out(l, p, {}, stock.Availability(db, biz.id))
 
 
 class ListingPatch(BaseModel):
@@ -86,7 +89,7 @@ def update_listing(listing_id: str, body: ListingPatch, biz: Business = Depends(
     if not l or l.business_id != biz.id:
         raise ApiError(404, "listing_not_found", "Listing not found.")
     p = db.scalar(select(Product).where(Product.business_id == biz.id, Product.sku == l.sku))
-    if body.mrp is not None and p and body.mrp < p.price:
+    if body.mrp is not None and p and body.mrp < svc.price_on(l, p):
         raise ApiError(422, "invalid_mrp", "MRP can't be below the selling price.", field="mrp")
     if body.status and body.status != l.status:
         l.status = body.status
@@ -100,7 +103,7 @@ def update_listing(listing_id: str, body: ListingPatch, biz: Business = Depends(
     from datetime import datetime, timezone
     l.updated_at = datetime.now(timezone.utc)
     db.commit()
-    return svc.listing_out(l, p, svc.listing_stats(db, biz.id))
+    return svc.listing_out(l, p, svc.listing_stats(db, biz.id), stock.Availability(db, biz.id))
 
 
 class OrderIn(BaseModel):
@@ -111,6 +114,7 @@ class OrderIn(BaseModel):
     customerState: Optional[str] = Field(default=None, max_length=80)
     customerPincode: Optional[str] = Field(default=None, pattern=r"^[1-9][0-9]{5}$")
     externalOrderId: Optional[str] = Field(default=None, max_length=80)
+    paymentMethod: Optional[Literal["prepaid", "cod"]] = None
 
 
 @router.post("/orders", status_code=201)
@@ -119,7 +123,8 @@ def place_order(body: OrderIn, key: str = Depends(idempotency_key), biz: Busines
     o, replayed = svc.place_order(db, biz.id, channel=body.channel, sku=body.sku, quantity=body.quantity, idempotency_key=key,
                                   customer_city=(body.customerCity or "").strip() or None,
                                   customer_state=(body.customerState or "").strip() or None,
-                                  customer_pincode=body.customerPincode, external_order_id=body.externalOrderId)
+                                  customer_pincode=body.customerPincode, external_order_id=body.externalOrderId,
+                                  payment_method=body.paymentMethod)
     db.commit()
     p = db.scalar(select(Product).where(Product.business_id == biz.id, Product.sku == o.sku))
     return {"order": svc.order_out(o), "stock": p.stock if p else None, "replayed": replayed}
@@ -146,16 +151,16 @@ def orders_summary(biz: Business = Depends(current_business), db: Session = Depe
     rows = db.scalars(select(MarketplaceOrder).where(MarketplaceOrder.business_id == biz.id,
                                                      MarketplaceOrder.status != "cancelled")).all()
     gross = sum(o.gross_amount for o in rows)
-    net = sum(o.net_profit for o in rows if o.status != "returned")
+    net = sum(o.net_profit for o in rows if o.status not in ("returned", "rto"))
     return {"orders": len(rows), "units": sum(o.quantity for o in rows), "grossRevenue": gross,
             "commission": sum(o.commission for o in rows),
             "unitsDelivered": sum(o.quantity for o in rows if o.status == "delivered"),
-            "returned": sum(1 for o in rows if o.status == "returned"),
+            "returned": sum(1 for o in rows if o.status in ("returned", "rto")),
             "netProfit": net, "netMarginPct": round(net / gross * 100, 1) if gross else None}
 
 
 @router.post("/orders/{order_id}/{action}")
-def order_action(order_id: str, action: Literal["dispatch", "deliver", "cancel", "return"],
+def order_action(order_id: str, action: Literal["dispatch", "deliver", "cancel", "return", "rto"],
                  biz: Business = Depends(current_business), db: Session = Depends(get_db)):
     o = db.get(MarketplaceOrder, order_id)
     if not o or o.business_id != biz.id:
@@ -173,12 +178,14 @@ def stock_movements(sku: Optional[str] = None, limit: int = Query(default=100, g
         stmt = stmt.where(StockMovement.sku == sku.upper())
     rows = db.scalars(stmt.order_by(StockMovement.created_at.desc(), StockMovement.id.desc()).limit(limit)).all()
     names = {p.sku: p.name for p in db.scalars(select(Product).where(Product.business_id == biz.id)).all()}
-    return {"movements": [svc.movement_out(m, names) for m in rows]}
+    places = {l.id: l.name for l in stock.locations(db, biz.id)}
+    return {"movements": [{**svc.movement_out(m, names), "location": places.get(m.location_id, "Main warehouse")} for m in rows]}
 
 
 class AdjustIn(BaseModel):
     delta: int = Field(ge=-1_000_000, le=1_000_000)
     reason: str = Field(min_length=3, max_length=300)
+    locationId: Optional[int] = Field(default=None, description="omitted = the main warehouse")
 
 
 @router.post("/products/{sku}/stock-adjustments", status_code=201)
@@ -188,7 +195,7 @@ def adjust(sku: str, body: AdjustIn, biz: Business = Depends(current_business), 
     p = db.scalar(select(Product).where(Product.business_id == biz.id, Product.sku == sku.upper()))
     if not p:
         raise ApiError(404, "product_not_found", f"{sku.upper()} isn't in your catalogue.")
-    svc.adjust_stock(db, p, body.delta, "adjustment", body.reason.strip())
+    stock.adjust(db, p, body.delta, "adjustment", body.reason.strip(), location_id=body.locationId)
     log_activity(db, biz.id, agent="Seller", action=f"Stock adjusted: {p.name} {body.delta:+d}", product=p.name,
                  status="info", detail=f"{body.reason.strip()} · now {p.stock} units")
     db.commit()

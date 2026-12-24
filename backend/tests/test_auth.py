@@ -139,7 +139,7 @@ def test_each_demo_login_gets_a_private_copy(client):
     second = _demo_business_id(client)  # the next visitor
     assert second != first
     assert client.get("/api/business/profile").json()["name"] == "UrbanNest Living"
-    assert len(client.get("/api/products").json()["products"]) == 5
+    assert len(client.get("/api/products").json()["products"]) == 6  # five products and a bundle
 
 
 def test_demo_login_again_keeps_the_open_copy(client):
@@ -218,14 +218,17 @@ def test_demo_workspace_has_sample_deals(client):
     client.post("/api/auth/demo")
     negs = client.get("/api/negotiations").json()
     negs = negs.get("negotiations", negs) if isinstance(negs, dict) else negs
-    assert sorted(n["status"] for n in negs) == ["agreed", "agreed", "agreed", "offer_received"]
+    assert sorted(n["status"] for n in negs) == ["agreed", "agreed", "agreed", "agreed", "offer_received"]
 
     s = client.get("/api/escrows/summary").json()
     assert s["byStatus"]["released"]["count"] == 1
     assert s["byStatus"]["dispatched"]["count"] == 1
     assert s["byStatus"]["locked"]["count"] == 1
     # Agreed through the negotiation strategy: earbuds at Supplier B's ₹180 floor, the lamp at ₹580.
-    assert s["held"] == (150 * 180 + 50 * 580) * 100
+    # The phone cases arrived a few units short, so their payment waits for the dispute window.
+    cases = next(e for e in client.get("/api/escrows").json()["escrows"] if e["sku"] == "PHN-003")
+    assert cases["status"] == "delivered" and cases["passedQty"] == 186 and cases["dueToWallet"] == 14 * cases["unitPrice"]
+    assert s["held"] == (150 * 180 + 50 * 580) * 100 + cases["amount"]
 
     w = client.get("/api/wallet").json()
     assert w["balance"] >= 0
@@ -233,10 +236,11 @@ def test_demo_workspace_has_sample_deals(client):
     assert client.get("/api/mandate").json()["today"]["consumed"] < 1_000_00
     # Delivery of the released deal reached stock.
     stock = {p["sku"]: p["stock"] for p in client.get("/api/products").json()["products"]}
-    assert stock["BOT-004"] == 75 + 100
+    assert stock["BOT-004"] == 75 + 100 - 1  # one went out in a Fitness Starter Kit
+    assert stock["PHN-003"] == 180 + 186 - 4
 
 
 def test_reload_demo_in_a_demo_workspace_keeps_the_deals(client):
     client.post("/api/auth/demo")
     assert client.post("/api/demo/load").status_code == 200
-    assert client.get("/api/escrows/summary").json()["total"] == 3
+    assert client.get("/api/escrows/summary").json()["total"] == 4

@@ -5,21 +5,25 @@ guardrails.
 net = price − GST (included in the price) − commission (% of price + fixed fee)
       − shipping − packaging − expected returns − unit cost
 
-A returned unit loses its outbound shipping and packaging and pays shipping back,
-so expected returns = return rate × (2 × shipping + packaging).
-All money is in paise.
+A returned unit is refunded: the seller loses what the sale would have earned
+(price − GST − commission % − cost; the goods go back into stock) and pays shipping
+back. The fixed fee, outbound shipping and packaging were already spent. So
+expected returns = return rate × (price − GST − commission % − cost + return shipping).
+
+Fee rates are the seller's own when they have set them (``channels``), otherwise
+the published estimates. All money is in paise.
 """
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable, Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..integrations import marketplaces as mk
-from ..models import MarketplaceListing, Product
+from ..models import ChannelFee, MarketplaceListing, Product
 
 
 @dataclass(frozen=True)
@@ -41,13 +45,27 @@ class Economics:
                 "net": round(self.net), "netMarginPct": round(self.margin_pct, 1)}
 
 
+def return_cost(earned_before_shipping: float, return_rate: float, shipping: float) -> float:
+    """Expected cost of returns: the refunded margin plus the trip back. A loss-making sale that comes
+    back doesn't count as a gain."""
+    return return_rate * (max(0.0, earned_before_shipping) + shipping)
+
+
+def channels(db: Session, business_id: int) -> dict[str, mk.Channel]:
+    """Every sales channel with this seller's own fee rates where they have set them."""
+    own = {f.channel: f for f in db.scalars(select(ChannelFee).where(ChannelFee.business_id == business_id)).all()}
+    return {cid: replace(c, commission_pct=own[cid].commission_pct, fixed_fee=own[cid].fixed_fee,
+                         shipping_per_unit=own[cid].shipping_per_unit) if cid in own else c
+            for cid, c in mk.CHANNELS.items()}
+
+
 def unit_economics(*, price: int, cost: int, commission_pct: float, fixed_fee: int, return_rate: float,
                    shipping: int = mk.SHIPPING_PER_UNIT, packaging: int = mk.PACKAGING_PER_UNIT,
                    gst_pct: float = mk.GST_PCT, channel: str = "") -> Economics:
     gst_share = gst_pct / (100 + gst_pct)
     gst = price * gst_share
     commission = price * commission_pct / 100 + fixed_fee
-    returns = return_rate * (2 * shipping + packaging)
+    returns = return_cost(price - gst - price * commission_pct / 100 - cost, return_rate, shipping)
     net = price - gst - commission - shipping - packaging - returns - cost
     return Economics(channel, price, gst, commission, shipping, packaging, returns, cost, net,
                      net / price * 100 if price > 0 else -100.0)
@@ -57,25 +75,38 @@ def price_for_margin(*, cost: int, commission_pct: float, fixed_fee: int, return
                      shipping: int = mk.SHIPPING_PER_UNIT, packaging: int = mk.PACKAGING_PER_UNIT,
                      gst_pct: float = mk.GST_PCT) -> Optional[int]:
     """Lowest price (paise, rounded up) that earns ``margin_pct`` net on one channel; None if unreachable."""
-    keep = 1 - gst_pct / (100 + gst_pct) - commission_pct / 100 - margin_pct / 100
+    sold = 1 - return_rate
+    keep = sold * (1 - gst_pct / (100 + gst_pct) - commission_pct / 100) - margin_pct / 100
     if keep <= 0:
         return None
-    fixed = cost + fixed_fee + shipping + packaging + return_rate * (2 * shipping + packaging)
+    fixed = sold * cost + fixed_fee + shipping + packaging + return_rate * shipping
     return math.ceil(fixed / keep)
 
 
 def selling_channels(db: Session, p: Product) -> list[mk.Channel]:
-    """Channels the product is actively listed on; every known channel when it isn't listed anywhere yet."""
-    ids = set(db.scalars(select(MarketplaceListing.channel).where(
+    """Channels that sell this product at the catalogue price: actively listed, without a price of their own.
+
+    When every active listing has its own price, all of them are returned; when it isn't listed anywhere, every known channel."""
+    rows = db.execute(select(MarketplaceListing.channel, MarketplaceListing.price).where(
         MarketplaceListing.business_id == p.business_id, MarketplaceListing.sku == p.sku,
-        MarketplaceListing.status == "active")).all())
-    chans = [c for c in mk.CHANNELS.values() if c.id in ids]
-    return chans or list(mk.CHANNELS.values())
+        MarketplaceListing.status == "active")).all()
+    ids = {c for c, price in rows if price is None} or {c for c, _ in rows}
+    known = channels(db, p.business_id)
+    return [c for c in known.values() if c.id in ids] or list(known.values())
+
+
+def on_channel(p: Product, price: int, c: mk.Channel) -> Economics:
+    return unit_economics(price=price, cost=p.cost, commission_pct=c.commission_pct, fixed_fee=c.fixed_fee,
+                          return_rate=p.return_rate or 0.0, shipping=c.shipping_per_unit, gst_pct=p.gst_rate, channel=c.id)
 
 
 def by_channel(p: Product, price: int, channels: Iterable[mk.Channel]) -> list[Economics]:
-    return [unit_economics(price=price, cost=p.cost, commission_pct=c.commission_pct, fixed_fee=c.fixed_fee,
-                           return_rate=p.return_rate or 0.0, channel=c.id) for c in channels]
+    return [on_channel(p, price, c) for c in channels]
+
+
+def channel_price_for_margin(p: Product, c: mk.Channel, margin_pct: float) -> Optional[int]:
+    return price_for_margin(cost=p.cost, commission_pct=c.commission_pct, fixed_fee=c.fixed_fee, shipping=c.shipping_per_unit,
+                            return_rate=p.return_rate or 0.0, margin_pct=margin_pct, gst_pct=p.gst_rate)
 
 
 def worst(p: Product, price: int, channels: Iterable[mk.Channel]) -> Economics:
@@ -85,8 +116,7 @@ def worst(p: Product, price: int, channels: Iterable[mk.Channel]) -> Economics:
 
 def net_margin_floor_price(p: Product, channels: Iterable[mk.Channel], min_net_margin_pct: float) -> Optional[int]:
     """Lowest price that meets the net-margin floor on every channel the product sells on."""
-    prices = [price_for_margin(cost=p.cost, commission_pct=c.commission_pct, fixed_fee=c.fixed_fee,
-                               return_rate=p.return_rate or 0.0, margin_pct=min_net_margin_pct) for c in channels]
+    prices = [channel_price_for_margin(p, c, min_net_margin_pct) for c in channels]
     if any(x is None for x in prices):
         return None
     return max(prices) if prices else None

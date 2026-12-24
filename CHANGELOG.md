@@ -1,5 +1,74 @@
 # Changelog
 
+## Phase 4: operations (2026-12-23)
+
+### Added
+- **Forecasting v2** (`backend/app/services/forecasting.py`), one model behind every forecast and the reorder plan.
+  - Demand level and trend × weekday pattern × festival calendar. The festival effect comes from your calendar and adjusts to how each product really sold during past events.
+  - Every forecast has a likely range (P10 to P90) as well as a middle figure (P50).
+  - AI Insights shows the measured accuracy of every product. Products with under 4 weeks of sales start from their stated daily sales or their category's average, and say so.
+- **Catalogue.** Variants, bundles whose stock is worked out from their components, product photos, and an HSN code and GST rate per product. The GST rate feeds profit, prices and expected payouts.
+- **Stock locations.** Your own warehouse, FBA and Flipkart fulfilment, with transfers between them. A marketplace's warehouse only serves that marketplace's orders.
+- **COD & Returns page** (`/cod`). A risk score with its reasons for each order, prepaid-only or confirm-first rules by pincode, orders waiting for confirmation, and a queue of failed deliveries.
+- **Escrow v2.** Record what arrived and what passed your check. The supplier is paid for units that passed and the rest is refunded. Disputes with evidence files, and automatic settlement when the dispute window (1 to 30 days, 5 by default) ends.
+- **Import.** Match the columns of any CSV or Excel file yourself; EcomMind remembers the match for files with the same columns. New order and return datasets, and readers for Amazon, Flipkart, Meesho and Shopify exports.
+- **Demo data.** Three cash and prepaid orders, a pincode rule, stock at FBA, a bundle and a delivery with short and damaged units.
+- **Tests.** `backend/tests/test_phase4.py` and `src/lib/catalogue.test.ts`.
+
+### Changed
+- Only units that pass your check are added to stock when a delivery is recorded.
+- A bundle's stock is never counted as extra inventory value.
+
+### Limits
+- **Forecast accuracy on the demo data did not improve.** The day-by-day backtest averages 74%, the same as the old method, and Wireless Earbuds is still at 66%. The demo's daily sales are random by up to ±45%, which no method can predict. What improved is totals when sales are rising or falling: in simulations, 30-day forecasts for fast-growing products came in about 9% low, down from 25%, and for falling products about 9% high, down from 20%.
+- The likely range is meant to hold 8 times in 10. In simulations it held between 7 and 9.5 times in 10, least often when demand was falling or wandering.
+- Flipkart and Meesho export columns could not be confirmed from official documentation, and Amazon's and Shopify's only partly. If a file isn't recognised, match its columns yourself.
+- Imported orders never change stock. They raise recorded sales only up to what the orders add up to, so nothing is counted twice.
+- The risk score is a rule of thumb, not a probability.
+- 2026 dates for Big Billion Days and the Great Indian Festival are marked as estimates.
+
+### Still simulated
+- All money, including escrow payments and refunds.
+- Suppliers, couriers and marketplaces. EcomMind doesn't contact customers, couriers or suppliers: you record what they said.
+- Stock locations are your own records; nothing is read from FBA or Flipkart.
+
+## Phase 3: profit and pricing (2026-12-23)
+
+### Added
+- **Net profit.**
+  - Net profit = revenue − GST − commission − fixed fees − shipping − packaging − returns and failed deliveries − product cost.
+  - One service (`backend/app/services/profit.py`) feeds Overview, Sales Analytics, the financial report and the new P&L page, so a period shows the same figure on each.
+- **Profit & Loss page** (`/profit`). Any period up to 365 days or a calendar month, filtered by channel and product, broken down by channel, product and month, with CSV export.
+- **Your own fee rates.** Commission, fee per order and shipping per unit can be set for each channel on the P&L page. They replace the estimates in profit, channel prices, guardrails and new orders.
+- **Channel prices** (Selling → Channel prices).
+  - One price everywhere, a price per channel, or **equal net margin**, which works out each channel's price from its own fees.
+  - The mandate's margin floor, price band and discount cap are checked for each channel separately. A channel that needs approval doesn't hold up the others.
+  - Festival markdowns also reach channels that have their own price.
+- **Payouts page** (`/payouts`).
+  - Imports marketplace payout reports: CSV, Excel, or Amazon's tab-separated settlement file.
+  - Compares each payout with what the order should have paid, and flags fee overcharges, unexplained short payments, overdue payouts and TCS/TDS differences. Claims export as CSV.
+- **Agent results** (Agent Activity → Agent results). Each executed negotiation, restock and reprice has an outcome, shown next to what the agents charged. Negotiation savings are recorded amounts; stockouts avoided and margin changes are labelled estimates, each with its working.
+- **Demo data.** 27 sample orders with payout reports, a past reprice and agent deals. "Reload Demo" recreates the same set.
+- **Tests.** `backend/tests/test_phase3.py` and `src/lib/finance.test.ts`.
+
+### Changed
+- **Overview "Estimated Profit" is now "Net Profit"**, with gross profit underneath. The figure is lower because it now includes GST and every fee.
+- **Returns cost more than before.** A returned unit now loses its margin (the sale is refunded) and pays shipping back. Net margins and floor prices shift slightly everywhere, including the Profit Calculator.
+- Sales Analytics shows net profit and net margin per product and channel.
+- A smaller loss than last period now counts as an improvement.
+- The landing page screenshot shows the new Overview.
+
+### Limits
+- Product cost, return rates and fee rates are today's values applied to the whole period; their history isn't stored.
+- Payouts match on the marketplace's order number, so orders need that number recorded.
+- Only Amazon's settlement columns were confirmed against official documentation. Flipkart and Meesho reports are read by common column names and need testing with real files.
+
+### Still simulated
+- All money. The P&L and Payouts pages only report; nothing is paid, collected or claimed.
+- Marketplace connections. Payout reports are files you upload, and channel prices have to be changed in your seller account too.
+- Fee rates are published estimates until you enter your own.
+- The demo's orders, payout reports and agent deals.
+
 ## Phase 2: landing page, public pages, path routes, SEO and sign-up (2026-12-10)
 
 ### Added

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..deps import current_business
 from ..models import Business, Product, Supplier
-from ..services import intelligence, metrics, registry
+from ..services import intelligence, metrics, profit, registry
 from ..services.ledger import limits_out
 from ..services.ledger import budget_consumed_today, get_mandate, wallet_balance
 
@@ -26,6 +26,8 @@ def summary(days: int = Days, category: str | None = None, biz: Business = Depen
     products = [p for p in db.scalars(select(Product).where(Product.business_id == biz.id)).all()
                 if not category or category == "All" or p.category == category]
     m = metrics.summary(db, biz.id, days, category=category)
+    pl = profit.totals(db, biz.id, metrics.window(days), category=category)
+    pl_before = profit.totals(db, biz.id, metrics.window(days, 1), category=category)
     statuses = [intelligence.stock_status(p) for p in products]
     mandate = get_mandate(db, biz.id)
     online = len(registry.service_agents())
@@ -35,13 +37,15 @@ def summary(days: int = Days, category: str | None = None, biz: Business = Depen
     db.commit()
     return {
         "days": days, "category": category or "All", "window": m["window"],
-        "revenue": m["revenue"], "orders": m["orders"], "units": m["units"], "profit": m["grossProfit"], "cogs": m["cogs"],
+        "revenue": m["revenue"], "orders": m["orders"], "units": m["units"], "cogs": m["cogs"],
+        "netProfit": pl["netProfit"], "netMarginPct": pl["netMarginPct"], "grossProfit": m["grossProfit"],
         "avgOrderValue": m["avgOrderValue"], "grossMarginPct": m["grossMarginPct"],
         "deltas": {"revenue": m["deltas"]["revenue"], "orders": m["deltas"]["orders"], "units": m["deltas"]["units"],
-                   "profit": m["deltas"]["grossProfit"], "avgOrderValue": m["deltas"]["avgOrderValue"]},
+                   "netProfit": metrics.delta_pct(pl["netProfit"], pl_before["netProfit"]),
+                   "grossProfit": m["deltas"]["grossProfit"], "avgOrderValue": m["deltas"]["avgOrderValue"]},
         "productCount": len(products),
         "needsAttention": sum(s in ("Critical", "Low Stock", "Out of Stock") for s in statuses),
-        "inventoryValue": sum(p.stock * p.cost for p in products),
+        "inventoryValue": sum(p.stock * p.cost for p in products if p.kind != "bundle"),  # a bundle's units are its components'
         # The EcomMind core agent + the specialist agents in the registry, when not paused.
         "activeAgents": (online + 1) if agents_running else 0,
         "agentsDiscovered": online + suppliers,
@@ -61,7 +65,9 @@ def daily(days: int = Days, category: str | None = None, biz: Business = Depends
 @router.get("/products")
 def by_product(days: int = Days, category: str | None = None, biz: Business = Depends(current_business), db: Session = Depends(get_db)):
     w = metrics.window(days)
-    out = metrics.by_product(db, biz.id, w, category=category)
+    net = profit.by_product(db, biz.id, w, category=category)
+    out = [{**r, **{k: net[r["sku"]][k] if r["sku"] in net else d for k, d in (("netProfit", 0), ("netMarginPct", None))}}
+           for r in metrics.by_product(db, biz.id, w, category=category)]
     by_cat: dict[str, int] = defaultdict(int)
     for row in out:
         by_cat[row["category"]] += row["revenue"]
@@ -72,7 +78,10 @@ def by_product(days: int = Days, category: str | None = None, biz: Business = De
 @router.get("/channels")
 def by_channel(days: int = Days, category: str | None = None, biz: Business = Depends(current_business), db: Session = Depends(get_db)):
     w = metrics.window(days)
-    return {"days": days, "window": w.out(), "channels": metrics.by_channel(db, biz.id, w, category=category),
+    net = profit.by_channel(db, biz.id, w, category=category)
+    return {"days": days, "window": w.out(),
+            "channels": [{**c, **{k: net[c["channel"]][k] if c["channel"] in net else d for k, d in (("netProfit", 0), ("netMarginPct", None))}}
+                         for c in metrics.by_channel(db, biz.id, w, category=category)],
             "total": metrics.totals(db, biz.id, w, category=category)}
 
 
@@ -89,10 +98,23 @@ def forecast(sku: str, days: int = Query(default=14, ge=7, le=60), biz: Business
     if not p:
         from ..errors import ApiError
         raise ApiError(404, "product_not_found", "Product not found.")
-    f = intelligence.forecast(db, p, days)
-    f.pop("predictedDaily", None)
-    f.pop("historyDaily", None)
-    return f
+    return intelligence.chart_forecast(db, p, days)
+
+
+@router.get("/forecast-accuracy")
+def forecast_accuracy(biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    """How well the forecast predicted the last 14 days, for every product."""
+    from ..services import forecasting
+    ctx = forecasting.context(db, biz.id)
+    rows = []
+    for p in db.scalars(select(Product).where(Product.business_id == biz.id).order_by(Product.id)).all():
+        f = forecasting.forecast(ctx, p)
+        rows.append({"sku": p.sku, "name": p.name, "icon": p.icon, "basis": f["basis"], "basisNote": f["basisNote"],
+                     "demand30": f["demand30"], "range30": f["range30"], "backtest": f["backtest"]})
+    tested = [r["backtest"] for r in rows if r["backtest"]]
+    avg = lambda k: round(sum(t[k] for t in tested) / len(tested)) if tested else None  # noqa: E731
+    return {"products": rows, "tested": len(tested), "accuracyPct": avg("accuracyPct"), "totalAccuracyPct": avg("totalAccuracyPct"),
+            "inRangePct": avg("inRangePct"), "days": forecasting.TEST_DAYS, "method": forecasting.METHOD}
 
 
 @router.get("/returns")
@@ -206,7 +228,7 @@ def notifications(biz: Business = Depends(current_business), db: Session = Depen
     """Alerts derived from stored records: purchase orders that need a step, reorders due now,
     approvals waiting and high-return pincodes. Nothing here is written by hand."""
     from ..models import Approval
-    from ..services import replenishment, supplier_ledger
+    from ..services import replenishment, settlements, supplier_ledger
 
     out = []
     for n in supplier_ledger.performance(db, biz.id)["notifications"]:
@@ -221,6 +243,12 @@ def notifications(biz: Business = Depends(current_business), db: Session = Depen
     for a in pending[:5]:
         out.append({"id": f"approval-{a.id}", "title": "Waiting for your approval", "body": a.title,
                     "time": a.created_at.isoformat(), "route": "/activity", "tone": "warning"})
+    owed = settlements.reconcile(db, biz.id, 90)["totals"]
+    if owed["claim"]:
+        n = owed["reviewOrders"] + owed["missingOrders"]
+        out.append({"id": f"payouts-{owed['claim']}", "title": f"{_inr(owed['claim'])} to claim from marketplaces",
+                    "body": f"{n} order{'' if n == 1 else 's'} paid short or not paid on time. Check them on the Payouts page.",
+                    "time": None, "route": "/payouts", "tone": "warning"})
     for r in intelligence.return_risk(db, biz.id)["highRisk"][:2]:
         out.append({"id": f"returns-{r['pincode']}-{r['sku']}", "title": "High return risk detected",
                     "body": f"{r['sku']} returns at {r['returnRate'] * 100:.0f}% in pincode {r['pincode']}.", "time": None,

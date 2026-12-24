@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from typing import Optional
+from typing import Iterable, Optional, Sequence
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -41,7 +41,16 @@ class Seed:
 
 
 CALENDAR: list[Seed] = [
-    # ---- 2026 (rest of the year)
+    # ---- 2026 (from the festive season on: past events let the forecast tell a festival peak from normal demand)
+    Seed("big-festive-sales-2026", "Big Billion Days & Great Indian Festival", "sale", "2026-10-03", "2026-10-12", ALL_INDIA, [], 1.9,
+         MARKETPLACE_NOTE, False),
+    Seed("sharad-navratri-2026", "Sharad Navratri & Durga Puja", "festival", "2026-10-11", "2026-10-19",
+         ["Gujarat", "West Bengal", "North India", "Maharashtra"], ["Home & Kitchen", "Fitness", "Accessories"], 1.35,
+         f"{PANCHANG}: Sharad Navratri starts 11 Oct 2026.", True),
+    Seed("dussehra-2026", "Dussehra", "festival", "2026-10-20", "2026-10-20", ALL_INDIA, [], 1.3,
+         f"{PANCHANG}: Vijayadashami on 20 Oct 2026.", True),
+    Seed("diwali-2026", "Diwali (Dhanteras to Lakshmi Puja)", "festival", "2026-10-25", "2026-11-08", ALL_INDIA,
+         ["Electronics", "Home & Kitchen", "Accessories"], 2.0, f"{PANCHANG}: Lakshmi Puja on 8 Nov 2026.", True),
     Seed("wedding-season-2026-winter", "Wedding season (winter)", "season", "2026-11-20", "2026-12-14", ALL_INDIA,
          ["Home & Kitchen", "Electronics", "Accessories"], 1.2, "Typical muhurat window; exact dates vary by region and panchang.", False),
     Seed("christmas-2026", "Christmas & year-end sales", "sale", "2026-12-20", "2026-12-31", ALL_INDIA,
@@ -85,6 +94,27 @@ KIND_LABEL = {"festival": "Major Festival", "sale": "Mega Sale Event", "season":
 
 def _d(s: str) -> date:
     return date.fromisoformat(s)
+
+
+def uplift(events: Iterable[tuple[date, date, Sequence[str], float]], category: str, day: date) -> float:
+    """How far above normal the calendar puts demand on one day: the strongest event that covers the category.
+
+    ``events`` are (start, end, categories, demand multiplier). Overlapping events don't multiply each other."""
+    return max((m for start, end, cats, m in events if start <= day <= end and (not cats or category in cats)), default=1.0)
+
+
+def seller_events(db: Session, business_id: int) -> list[tuple[date, date, Sequence[str], float]]:
+    """The seller's calendar as ``uplift`` reads it, with their own corrections to dates and multipliers.
+    Network events they haven't opened yet count too."""
+    rows = db.scalars(select(FestivalEvent).where(FestivalEvent.business_id == business_id)).all()
+    have = {e.key for e in rows}
+    return ([(e.start_date, e.end_date, e.categories or [], e.demand_multiplier) for e in rows]
+            + [s for s in network_events(have)])
+
+
+def network_events(without: Iterable[str] = ()) -> list[tuple[date, date, Sequence[str], float]]:
+    skip = set(without)
+    return [(_d(s.start), _d(s.end), s.categories, s.multiplier) for s in CALENDAR if s.key not in skip]
 
 
 def ensure_calendar(db: Session, business_id: int) -> None:

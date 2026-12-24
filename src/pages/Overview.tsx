@@ -70,7 +70,7 @@ export default function Overview() {
   const loading = summary.loading
   const rev = signedDelta(s?.deltas.revenue)
   const ord = signedDelta(s?.deltas.orders)
-  const prof = signedDelta(s?.deltas.profit)
+  const prof = signedDelta(s?.deltas.netProfit)
   const chartData = (daily.data?.series ?? []).map((d) => ({ ...d, label: shortDate(d.date), revenueRs: d.revenue / 100 }))
   const stockData = (inventory.data?.products ?? []).map((p) => ({ ...p, short: p.name.replace('Insulated ', '').replace('Wireless ', '') }))
   const daily_ = s?.limits.dailyBudget.limit ?? 0
@@ -103,7 +103,7 @@ export default function Overview() {
         <MetricCard loading={loading} label="Total Orders" value={<CountUp value={s?.orders ?? 0} />} delta={ord?.text} up={ord?.up} hint={`vs prev ${range}d`} icon={<ShoppingCart className="h-4 w-4" aria-hidden />} />
         <MetricCard loading={loading} label="Total Products" value={<CountUp value={s?.productCount ?? 0} />} hint={s?.needsAttention ? `${s.needsAttention} need attention` : 'all healthy'} icon={<Package className="h-4 w-4" aria-hidden />} />
         <MetricCard loading={loading} label="Inventory Value" value={<CountUp value={(s?.inventoryValue ?? 0) / 100} format="inr" />} hint="at unit cost" icon={<Boxes className="h-4 w-4" aria-hidden />} />
-        <MetricCard loading={loading} label="Estimated Profit" value={<CountUp value={(s?.profit ?? 0) / 100} format="inr" />} delta={prof?.text} up={prof?.up} hint={`${range}d gross`} icon={<PiggyBank className="h-4 w-4" aria-hidden />} />
+        <MetricCard loading={loading} label="Net Profit" value={<CountUp value={(s?.netProfit ?? 0) / 100} format="inr" />} delta={prof?.text} up={prof?.up} hint={<Link to="/profit" className="underline-offset-2 hover:text-foreground hover:underline">{formatPaise(s?.grossProfit ?? 0)} gross</Link>} icon={<PiggyBank className="h-4 w-4" aria-hidden />} />
         <MetricCard loading={loading} label="Active AI Agents" value={<CountUp value={s?.activeAgents ?? 0} durationMs={900} />} hint={`of ${s?.agentsDiscovered ?? 0} discovered`} icon={<Bot className="h-4 w-4" aria-hidden />} />
       </div>
 

@@ -38,7 +38,7 @@ def test_new_product_appears_everywhere(seller):
 def test_forecast_and_pricing_are_computed(seller):
     f = seller.get("/api/analytics/forecast/EAR-001").json()
     assert f["demand30"] > f["demand7"] > 0 and f["confidencePct"] is not None
-    assert len([x for x in f["series"] if "predicted" in x]) == 7
+    assert len([x for x in f["series"] if "predicted" in x]) == 14
     intel = seller.get("/api/products/EAR-001/intelligence").json()
     p = intel["pricing"]
     assert p["suggestedPrice"] >= p["marginFloor"]

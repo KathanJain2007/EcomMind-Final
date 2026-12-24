@@ -1,8 +1,8 @@
-"""Repricing: the only way a product's selling price changes.
+"""Repricing: the only way a selling price changes, for the catalogue or for one channel.
 
 Each request is checked against the seller's mandate:
-  * net margin at the new price >= min_net_margin_pct on every channel the
-    product sells on (after GST, commission, fixed fee, shipping, packaging and
+  * net margin at the new price >= min_net_margin_pct on every channel that
+    sells at that price (just the one channel for a channel price; after GST, commission, fixed fee, shipping, packaging and
     expected returns: the Profit Calculator's fee model, services/unit_economics.py)
   * |change| <= max_price_change_pct (festival markdowns use max_discount_pct instead)
   * a markdown never exceeds max_discount_pct
@@ -23,7 +23,8 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..errors import ApiError
-from ..models import Mandate, PriceChange, Product
+from ..integrations import marketplaces as mk
+from ..models import Mandate, MarketplaceListing, PriceChange, Product, utcnow
 from ..security import new_id
 from .ledger import get_mandate, log_activity
 
@@ -79,16 +80,17 @@ class Evaluation:
                 "maxDiscountPct": m.max_discount_pct, "pricingMode": m.pricing_mode, "autonomyLevel": m.autonomy_level}
 
 
-def evaluate(p: Product, new_price: int, m: Mandate, source: str, channels: Optional[list] = None) -> Evaluation:
-    from ..integrations import marketplaces as mk
+def evaluate(p: Product, new_price: int, m: Mandate, source: str, channels: Optional[list] = None,
+             old_price: Optional[int] = None) -> Evaluation:
     from . import unit_economics as ue
-    pct = round((new_price - p.price) / p.price * 100, 1) if p.price else 100.0
+    old = p.price if old_price is None else old_price
+    pct = round((new_price - old) / old * 100, 1) if old else 100.0
     w = ue.worst(p, new_price, channels or list(mk.CHANNELS.values()))
     margin = round(w.margin_pct, 1)
     band = m.max_discount_pct if source == "festival" else m.max_price_change_pct
     discount = max(0.0, -pct)
     return Evaluation(
-        old_price=p.price, new_price=new_price, pct_change=pct, margin_pct=margin,
+        old_price=old, new_price=new_price, pct_change=pct, margin_pct=margin,
         gross_margin_pct=gross_margin_pct(new_price, p.cost), worst_channel=w.channel,
         min_margin_met=margin >= m.min_net_margin_pct,
         max_change_met=abs(pct) <= band,
@@ -121,6 +123,32 @@ def get_product(db: Session, business_id: int, sku: str) -> Product:
     return p
 
 
+def get_listing(db: Session, p: Product, channel: str) -> MarketplaceListing:
+    l = db.scalar(select(MarketplaceListing).where(MarketplaceListing.business_id == p.business_id, MarketplaceListing.sku == p.sku,
+                                                   MarketplaceListing.channel == channel))
+    if not l:
+        ch = mk.get(channel)
+        raise ApiError(422, "not_listed", f"{p.name} isn't listed on {ch.name if ch else channel}. List it first.", field="channel")
+    return l
+
+
+def channel_name(channel: Optional[str]) -> Optional[str]:
+    ch = mk.get(channel) if channel else None
+    return ch.name if ch else channel
+
+
+def _monthly_impact(db: Session, p: Product, change: int, channel: Optional[str]) -> int:
+    """Revenue change per month at current sales, for the units sold at the price that is changing."""
+    from . import metrics
+    own = {l.channel for l in db.scalars(select(MarketplaceListing).where(
+        MarketplaceListing.business_id == p.business_id, MarketplaceListing.sku == p.sku, MarketplaceListing.price.is_not(None))).all()}
+    sold = {c["channel"]: c["units"] for c in metrics.by_channel(db, p.business_id, metrics.window(30), skus=[p.sku])}
+    total = sum(sold.values())
+    affected = sold.get(channel, 0) if channel else sum(u for c, u in sold.items() if c not in own)
+    share = affected / total if total else 1.0
+    return round(change * p.avg_daily_sales * share * 30)
+
+
 def _validate_price(new_price: int, p: Product) -> None:
     if new_price <= 0:
         raise ApiError(422, "invalid_price", "Enter a price greater than zero.", field="newPrice")
@@ -129,19 +157,30 @@ def _validate_price(new_price: int, p: Product) -> None:
 
 
 def apply(db: Session, p: Product, ev: Evaluation, m: Mandate, *, reason: str, source: str, actor: str,
-          user_id: Optional[int], override: bool, ref: Optional[str] = None) -> PriceChange:
+          user_id: Optional[int], override: bool, ref: Optional[str] = None, listing: Optional[MarketplaceListing] = None,
+          follow_catalogue: bool = False, manual: bool = False) -> PriceChange:
     # Compare-and-set on the price we evaluated, so two concurrent changes can't
     # both be computed from the same old price.
-    res = db.execute(update(Product).where(Product.id == p.id, Product.price == ev.old_price).values(price=ev.new_price))
+    if listing is None:
+        res = db.execute(update(Product).where(Product.id == p.id, Product.price == ev.old_price).values(price=ev.new_price))
+    else:
+        same = MarketplaceListing.price.is_(None) if listing.price is None else MarketplaceListing.price == listing.price
+        res = db.execute(update(MarketplaceListing).where(MarketplaceListing.id == listing.id, same)
+                         .values(price=None if follow_catalogue else ev.new_price, updated_at=utcnow()))
     if res.rowcount != 1:
         raise ApiError(409, "price_changed", "The price changed while this request was processing. Review it and try again.")
-    db.refresh(p)
+    db.refresh(p if listing is None else listing)
+    if listing is not None and not follow_catalogue and (manual or p.channel_pricing == "single"):
+        p.channel_pricing, p.target_net_margin_pct = "custom", None
+    channel = listing.channel if listing is not None else None
+    where = f" on {channel_name(channel)}" if channel else ""
     pc = PriceChange(id=new_id("PRC"), business_id=p.business_id, sku=p.sku, product_name=p.name, old_price=ev.old_price,
                      new_price=ev.new_price, pct_change=ev.pct_change, margin_pct=ev.margin_pct, reason=reason[:300],
-                     source=source, actor=actor[:80], user_id=user_id, seller_override=override, safeguards=ev.safeguards(m), ref=ref)
+                     source=source, actor=actor[:80], user_id=user_id, seller_override=override, safeguards=ev.safeguards(m), ref=ref,
+                     channel=channel)
     db.add(pc)
     log_activity(db, p.business_id, agent=actor[:80],
-                 action=f"Repriced {p.name}: {inr(ev.old_price)} → {inr(ev.new_price)} ({ev.pct_change:+g}%)",
+                 action=f"Repriced {p.name}{where}: {inr(ev.old_price)} → {inr(ev.new_price)} ({ev.pct_change:+g}%)",
                  product=p.name, status="warning" if override else "success",
                  detail=f"{reason} · net margin {ev.margin_pct}% on {ev.worst_channel.title()}" + (" · approved by seller outside mandate limits" if override else ""),
                  ref=pc.id)
@@ -150,46 +189,71 @@ def apply(db: Session, p: Product, ev: Evaluation, m: Mandate, *, reason: str, s
 
 def change_price(db: Session, business_id: int, sku: str, new_price: int, *, reason: str, source: str, actor: str,
                  user_id: Optional[int], approved: bool = False, expected_price: Optional[int] = None,
-                 ref: Optional[str] = None) -> PriceChange:
+                 ref: Optional[str] = None, channel: Optional[str] = None, follow_catalogue: bool = False,
+                 manual: bool = False) -> PriceChange:
+    """Change the catalogue price, or with ``channel`` that one listing's price. ``follow_catalogue`` drops the
+    channel's own price, so it sells at the catalogue price again. ``manual``: the seller typed this channel's price,
+    so the product stops aiming at an equal margin."""
     if source not in SOURCES:
         raise ApiError(422, "invalid_source", "Unknown price change source.", field="source")
     p = get_product(db, business_id, sku)
+    listing = get_listing(db, p, channel) if channel else None
+    old_price = (listing.price or p.price) if listing is not None else p.price
+    if follow_catalogue and approved and new_price != p.price:
+        raise ApiError(409, "price_changed", f"The catalogue price of {p.name} is now {inr(p.price)}, not {inr(new_price)}. Review the change again.",
+                       details={"currentPrice": old_price})
+    if follow_catalogue:
+        new_price = p.price
+    where = f" on {channel_name(channel)}" if channel else ""
     _validate_price(new_price, p)
-    if expected_price is not None and expected_price != p.price:
-        raise ApiError(409, "price_changed", f"{p.name} is now {inr(p.price)}, not {inr(expected_price)}. Review the change again.",
-                       details={"currentPrice": p.price})
-    if new_price == p.price:
-        raise ApiError(422, "no_change", f"{p.name} is already {inr(p.price)}.", field="newPrice")
+    if expected_price is not None and expected_price != old_price:
+        raise ApiError(409, "price_changed", f"{p.name} is now {inr(old_price)}{where}, not {inr(expected_price)}. Review the change again.",
+                       details={"currentPrice": old_price})
+    if new_price == old_price:
+        raise ApiError(422, "no_change", f"{p.name} is already {inr(old_price)}{where}.", field="newPrice")
+    if listing is not None and listing.mrp and new_price > listing.mrp:
+        raise ApiError(422, "above_mrp", f"{inr(new_price)} is above the {inr(listing.mrp)} MRP{where}. Raise the MRP first.", field="newPrice")
     m = get_mandate(db, business_id)
     if source == "agent" and m.agents_paused:
         raise ApiError(403, "agents_paused", "All agents are paused. Resume EcomMind before agents change prices.")
     from . import unit_economics as ue
-    ev = evaluate(p, new_price, m, source, ue.selling_channels(db, p))
+    sells_on = [ue.channels(db, business_id)[channel]] if channel else ue.selling_channels(db, p)
+    ev = evaluate(p, new_price, m, source, sells_on, old_price)
     if ev.violations and not approved:
-        raise ApiError(409, "needs_approval", f"{p.name}: {_explain(ev, m)}. This change needs your approval.",
-                       details={"sku": p.sku, "productName": p.name, "oldPrice": p.price, "newPrice": new_price,
+        raise ApiError(409, "needs_approval", f"{p.name}{where}: {_explain(ev, m)}. This change needs your approval.",
+                       details={"sku": p.sku, "productName": p.name, "oldPrice": old_price, "newPrice": new_price,
+                                "channel": channel, "followCatalogue": follow_catalogue,
                                 "violations": ev.violations, "safeguards": ev.safeguards(m),
-                                "monthlyImpact": round((new_price - p.price) * p.avg_daily_sales * 30)})
+                                "monthlyImpact": _monthly_impact(db, p, new_price - old_price, channel)})
     return apply(db, p, ev, m, reason=reason, source=source, actor=actor, user_id=user_id,
-                 override=bool(ev.violations), ref=ref)
+                 override=bool(ev.violations), ref=ref, listing=listing, follow_catalogue=follow_catalogue,
+                 manual=manual)
 
 
 def out(pc: PriceChange) -> dict:
     return {"id": pc.id, "sku": pc.sku, "productName": pc.product_name, "oldPrice": pc.old_price, "newPrice": pc.new_price,
             "pctChange": pc.pct_change, "marginPct": pc.margin_pct, "reason": pc.reason, "source": pc.source,
             "actor": pc.actor, "sellerOverride": pc.seller_override, "safeguards": pc.safeguards, "ref": pc.ref,
+            "channel": pc.channel, "channelName": channel_name(pc.channel),
             "createdAt": pc.created_at.isoformat()}
 
 
+def price_key(sku: str, new_price: int, channel: Optional[str] = None) -> str:
+    """Identifies one proposed price, so the same proposal isn't queued twice."""
+    return f"price:{sku}:{f'{channel}:' if channel else ''}{new_price}"
+
+
 def request_change(db: Session, business_id: int, sku: str, new_price: int, *, reason: str, source: str, actor: str,
-                   user_id: Optional[int], expected_price: Optional[int] = None):
+                   user_id: Optional[int], expected_price: Optional[int] = None, channel: Optional[str] = None,
+                   follow_catalogue: bool = False, manual: bool = False):
     """Apply the change if the mandate allows it; otherwise put it in the approval queue.
 
     Returns ("applied", PriceChange) or ("queued", Approval)."""
     from . import approvals
     try:
         return "applied", change_price(db, business_id, sku, new_price, reason=reason, source=source, actor=actor,
-                                       user_id=user_id, expected_price=expected_price)
+                                       user_id=user_id, expected_price=expected_price, channel=channel,
+                                       follow_catalogue=follow_catalogue, manual=manual)
     except ApiError as e:
         if e.code != "needs_approval":
             raise
@@ -201,11 +265,11 @@ def request_change(db: Session, business_id: int, sku: str, new_price: int, *, r
         pct = d["safeguards"]["pctChange"]
         a = approvals.queue(
             db, business_id, action_type="price_change", agent_name=actor,
-            title=f"Reprice {d['productName']}: {inr(d['oldPrice'])} → {inr(d['newPrice'])} ({pct:+g}%)",
+            title=f"Reprice {d['productName']}{f' on {channel_name(channel)}' if channel else ''}: {inr(d['oldPrice'])} → {inr(d['newPrice'])} ({pct:+g}%)",
             description=f"{reason} · {e.message}", reasons=d["violations"], financial_impact=d["monthlyImpact"],
             payload={"sku": d["sku"], "newPrice": d["newPrice"], "expectedPrice": d["oldPrice"], "reason": reason,
-                     "source": source, "safeguards": d["safeguards"]},
-            dedupe_key=f"price:{d['sku']}:{d['newPrice']}")
+                     "source": source, "safeguards": d["safeguards"], "channel": channel, "followCatalogue": follow_catalogue, "manual": manual},
+            dedupe_key=price_key(d["sku"], d["newPrice"], channel))
         return "queued", a
 
 
@@ -234,7 +298,7 @@ def suggest_price(db: Session, p: Product, m: Mandate) -> dict:
     lower = max(band_low, floor or 0)
 
     plan = replenishment.plan_product(db, p, m)
-    on_hand_cover = replenishment.cover_days(p.stock, replenishment.intelligence.forecast(db, p)["predictedDaily"])
+    on_hand_cover = plan["onHandCoverDays"]
     daily = plan["forecastDaily"] or 0
     safety_days = round(plan["safetyStock"] / daily, 1) if daily else 0.0
     needed = plan["leadTimeDays"] + safety_days

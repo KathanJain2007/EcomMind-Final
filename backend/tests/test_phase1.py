@@ -129,9 +129,11 @@ def test_whole_rupee_and_charm_pricing():
 
 def test_net_margin_matches_profit_calculator_model():
     e = ue.unit_economics(price=149900, cost=78000, commission_pct=14.5, fixed_fee=2500, return_rate=0.06)
-    # Same arithmetic as src/lib/unitEconomics.ts: GST inside the price, commission + fixed fee, ₹45 + ₹15, returns.
+    # Same arithmetic as src/lib/unitEconomics.ts: GST inside the price, commission + fixed fee, ₹45 + ₹15, and
+    # returns, which refund the sale (its margin is lost) and pay shipping back.
     gst = 149900 * 18 / 118
-    expected = 149900 - gst - (149900 * 0.145 + 2500) - 4500 - 1500 - 0.06 * (2 * 4500 + 1500) - 78000
+    returns = 0.06 * (149900 - gst - 149900 * 0.145 - 78000 + 4500)
+    expected = 149900 - gst - (149900 * 0.145 + 2500) - 4500 - 1500 - returns - 78000
     assert e.net == pytest.approx(expected)
     floor = ue.price_for_margin(cost=78000, commission_pct=14.5, fixed_fee=2500, return_rate=0.06, margin_pct=8)
     at_floor = ue.unit_economics(price=floor, cost=78000, commission_pct=14.5, fixed_fee=2500, return_rate=0.06)
@@ -212,7 +214,9 @@ def test_purchase_orders_match_escrow(client):
         assert (p["quantity"], p["finalPrice"], p["total"]) == (e["quantity"], e["unitPrice"], e["amount"])
     b = next(s for s in perf["suppliers"] if s["supplierId"] == "SUP-B")
     assert b["orders"] == 3 and b["score"]["deliveryScore"] == 100
-    assert next(s for s in perf["suppliers"] if s["supplierId"] == "SUP-A")["score"] is None  # no history, no invented score
+    a = next(s for s in perf["suppliers"] if s["supplierId"] == "SUP-A")["score"]
+    assert a["basedOn"] == 1 and a["fulfilmentScore"] == 93  # 186 of 200 units arrived in good condition
+    assert next(s for s in perf["suppliers"] if s["supplierId"] == "SUP-C")["score"] is None  # no history, no invented score
 
 # --------------------------------------------------------------------------- negotiation strategy + registry
 
