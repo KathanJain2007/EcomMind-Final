@@ -8,6 +8,9 @@
  *
  * With no GOOGLE_CLIENT_ID on the server the button is hidden in production and
  * shown disabled, with the reason, in development.
+ *
+ * GoogleCredentialButton is the button alone: it hands over the token and leaves
+ * what to do with it to the caller (deleting an account also asks for one).
  */
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -45,13 +48,27 @@ let configRequest: Promise<{ enabled: boolean; clientId: string | null }> | null
 export function GoogleButton({ mode, remember = true, onError }: { mode: 'signin' | 'signup'; remember?: boolean; onError?: (msg: string) => void }) {
   const { googleLogin } = useApp()
   const navigate = useNavigate()
+  return (
+    <GoogleCredentialButton text={mode === 'signup' ? 'signup_with' : 'continue_with'} onCredential={async (credential) => {
+      try {
+        const me = await googleLogin(credential, remember)
+        toast.success(me.created ? 'Account created with Google' : 'Signed in with Google', { description: me.user.email })
+        navigate(me.business?.onboarded ? '/overview' : '/onboarding')
+      } catch (e) {
+        onError?.(e instanceof ApiError ? e.message : 'Google sign-in didn’t work. Try again.')
+      }
+    }} />
+  )
+}
+
+export function GoogleCredentialButton({ text, onCredential }: { text: 'signup_with' | 'continue_with'; onCredential: (credential: string) => void | Promise<void> }) {
   const holder = useRef<HTMLDivElement>(null)
   const [config, setConfig] = useState<{ enabled: boolean; clientId: string | null } | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [busy, setBusy] = useState(false)
   // The Google callback is registered once; keep it reading the latest props.
-  const latest = useRef({ remember, onError })
-  latest.current = { remember, onError }
+  const latest = useRef(onCredential)
+  latest.current = onCredential
 
   useEffect(() => {
     configRequest ??= api<{ enabled: boolean; clientId: string | null }>('/api/auth/google/config')
@@ -72,25 +89,17 @@ export function GoogleButton({ mode, remember = true, onError }: { mode: 'signin
         callback: async (resp: { credential?: string }) => {
           if (!resp.credential) return
           setBusy(true)
-          try {
-            const me = await googleLogin(resp.credential, latest.current.remember)
-            toast.success(me.created ? 'Account created with Google' : 'Signed in with Google', { description: me.user.email })
-            navigate(me.business?.onboarded ? '/overview' : '/onboarding')
-          } catch (e) {
-            latest.current.onError?.(e instanceof ApiError ? e.message : 'Google sign-in didn’t work. Try again.')
-          } finally {
-            setBusy(false)
-          }
+          try { await latest.current(resp.credential) } finally { setBusy(false) }
         },
       })
       const width = Math.round(Math.min(400, Math.max(220, holder.current.offsetWidth)))
       gis.renderButton(holder.current, {
         type: 'standard', theme: 'filled_blue', size: 'large', shape: 'pill', logo_alignment: 'left', width,
-        text: mode === 'signup' ? 'signup_with' : 'continue_with',
+        text,
       })
     }).catch(() => { if (alive) setLoadError(true) })
     return () => { alive = false }
-  }, [config, googleLogin, navigate, mode])
+  }, [config, text])
 
   if (!config) return <div className="h-10" aria-hidden />
   if (!config.enabled) {

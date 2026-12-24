@@ -1,5 +1,16 @@
 # Changelog
 
+## Delete my account (2026-12-25)
+
+### Added
+- **Delete my account**, in Settings. It first shows that all data will be erased and what that covers, then asks "Are you sure you want to delete your account?". To confirm, the person types their email and enters their password, or picks the same Google account.
+- **What it does.** Erases the account, the business and every record in it straight away, clears the email from the sign-in attempt log, and signs out every device. Demo workspaces don't have it; they are deleted on their own within 24 hours.
+- **Download my data.** A ZIP of CSV files, offered before deleting. Photos and dispute files aren't included.
+- **Tests.** `backend/tests/test_account.py` puts a row in every table that belongs to a business, deletes the account and checks that nothing is left and that another seller's data is unchanged. It fails if a new table is forgotten.
+
+### Changed
+- The Privacy, Terms and Data & Security pages describe deleting an account in Settings, and the database provider's short recovery history.
+
 ## Users page for the site owner (2026-12-25)
 
 ### Added

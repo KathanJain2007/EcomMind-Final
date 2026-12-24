@@ -127,7 +127,7 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
           <p>We don’t sell personal data, don’t use it for advertising and don’t run third-party tracking or analytics scripts.</p>
         </Section>
         <Section title="Consent and purpose">
-          <p>We process your personal data on the basis of the consent you give when you create an account, and only for the purposes above. You can withdraw consent at any time by asking us to delete your account; we then stop processing and erase your data, except where a law requires us to keep something.</p>
+          <p>We process your personal data on the basis of the consent you give when you create an account, and only for the purposes above. You can withdraw consent at any time by deleting your account in Settings, or by asking us to; we then stop processing and erase your data, except where a law requires us to keep something.</p>
         </Section>
         <Section title="Who processes data for us">
           <ul>
@@ -140,7 +140,8 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
         </Section>
         <Section title="How long we keep it">
           <ul>
-            <li>Account and business records: for as long as your account is open, then erased when you ask us to delete it.</li>
+            <li>Account and business records: for as long as your account is open. Deleting it in Settings, or asking us to, erases them from our live database straight away.</li>
+            <li>Recovery history: our database provider keeps a short history so we can recover from a fault. Erased data can stay in it for a limited time, never more than 30 days, and is then gone.</li>
             <li>Sign-in sessions: up to 14 days with “remember me”, otherwise 12 hours.</li>
             <li>Demo workspaces: deleted automatically after 24 hours.</li>
           </ul>
@@ -185,7 +186,7 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
           <p>Forecasts, restock plans, prices and negotiation outcomes are suggestions worked out from your data. They can be wrong. You decide what to act on, and the agent only acts within the limits and approvals you set.</p>
         </Section>
         <Section title="Ending your account">
-          <p>You can stop using EcomMind at any time and ask us to delete your account. We may suspend accounts that break these terms.</p>
+          <p>You can stop using EcomMind at any time, and delete your account and its data in Settings. This can’t be undone. We may suspend accounts that break these terms.</p>
         </Section>
         <Section title="Liability">
           <p>To the extent the law allows, we aren’t liable for indirect losses or lost profits from using EcomMind or from decisions based on its suggestions.</p>
@@ -218,7 +219,7 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
           <ul>
             <li><strong>Purpose limitation:</strong> we collect what EcomMind needs to run for you, and use it for nothing else: no advertising, no selling of data, no third-party trackers.</li>
             <li><strong>Data minimisation:</strong> GSTIN is optional and checked for format only; the demo needs no personal data at all.</li>
-            <li><strong>Retention:</strong> demo workspaces are erased after 24 hours, and your account data is erased when you ask.</li>
+            <li><strong>Retention:</strong> demo workspaces are erased after 24 hours, and your account data is erased when you delete your account in Settings or ask us to.</li>
             <li><strong>Your rights:</strong> access, correction, erasure, nomination and grievance redressal, as set out in the <Link className="font-medium text-foreground underline underline-offset-4" to="/privacy">Privacy Policy</Link>.</li>
             <li><strong>Breach notice:</strong> if a breach affects your personal data, we’ll tell you and the Data Protection Board of India.</li>
           </ul>
