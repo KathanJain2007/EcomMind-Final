@@ -486,6 +486,26 @@
   border-color: rgb(var(--brand) / 0.6);
   transform: translateY(-1px);
 }
+/* The desktop app, offered on computers only. */
+.lp-hero-download {
+  display: none;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 1.1rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: rgb(var(--brand-deep));
+  text-underline-offset: 4px;
+}
+.lp-hero-download:hover {
+  text-decoration: underline;
+}
+.dark .lp-hero-download {
+  color: rgb(var(--brand-soft));
+}
+@media (min-width: 768px) {
+  .lp-hero-download { display: inline-flex; }
+}
 .lp-hero-note {
   margin-top: 0.9rem;
   font-size: 0.8125rem;

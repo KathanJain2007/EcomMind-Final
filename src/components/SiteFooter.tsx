@@ -3,6 +3,7 @@ import BrandMark from '@/components/BrandMark'
 
 const LINKS = [
   { to: '/pricing', label: 'Pricing' },
+  { to: '/download', label: 'Desktop app' },
   { to: '/about', label: 'About' },
   { to: '/contact', label: 'Contact' },
   { to: '/security', label: 'Data & Security' },

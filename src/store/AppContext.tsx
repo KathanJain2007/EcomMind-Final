@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { type ActivityEvent, type AppNotification, type Product } from '@/data/demo'
+import type { GoogleProof } from '@/components/auth/GoogleButton'
 import { api, ApiError, type ApiBusiness, type ApiEvent, type ApiProduct, type MeResponse } from '@/lib/api'
 import { useApiQuery, useDataStore } from '@/store/DataStore'
 import { useCommerce, type CommerceState } from '@/store/commerce'
@@ -50,16 +51,19 @@ interface AppState {
   catalog: Product[]
 }
 
+/** The account's email, plus its password or a fresh Google confirmation. */
+type DeleteProof = { email: string; password?: string; googleCredential?: string; appCode?: string; appVerifier?: string }
+
 interface AppActions {
   refreshMe: () => Promise<MeResponse | null>
   login: (email: string, password: string, remember?: boolean) => Promise<MeResponse>
-  googleLogin: (credential: string, remember?: boolean) => Promise<MeResponse>
+  googleLogin: (proof: GoogleProof, remember?: boolean) => Promise<MeResponse>
   resetPassword: (input: { email: string; code: string; password: string; confirmPassword: string; remember?: boolean }) => Promise<MeResponse>
   demoLogin: () => Promise<MeResponse>
   register: (input: RegisterInput) => Promise<MeResponse>
   logout: () => Promise<void>
   /** Erases the account on the server, then signs out here. Throws if the server refuses. */
-  deleteAccount: (proof: { email: string; password?: string; googleCredential?: string }) => Promise<void>
+  deleteAccount: (proof: DeleteProof) => Promise<void>
   setMe: (me: MeResponse) => void
   loadDemoBusiness: (silent?: boolean) => Promise<void>
   setAgentStatus: (s: 'active' | 'paused') => Promise<void>
@@ -207,8 +211,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return afterSignIn(m)
   }, [afterSignIn])
 
-  const googleLogin = useCallback(async (credential: string, remember = true) => {
-    const m = await api<MeResponse>('/api/auth/google', { body: { credential, remember } })
+  const googleLogin = useCallback(async (proof: GoogleProof, remember = true) => {
+    const m = 'credential' in proof
+      ? await api<MeResponse>('/api/auth/google', { body: { credential: proof.credential, remember } })
+      : await api<MeResponse>('/api/auth/desktop/session', { body: { code: proof.appCode, verifier: proof.appVerifier, remember } })
     return afterSignIn(m)
   }, [afterSignIn])
 
@@ -241,7 +247,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     signOutHere()
   }, [signOutHere])
 
-  const deleteAccount = useCallback(async (proof: { email: string; password?: string; googleCredential?: string }) => {
+  const deleteAccount = useCallback(async (proof: DeleteProof) => {
     await api('/api/auth/account/delete', { body: proof })
     signOutHere()
     setReadIds([])

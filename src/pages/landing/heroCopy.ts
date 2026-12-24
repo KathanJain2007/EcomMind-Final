@@ -10,6 +10,7 @@ export const HERO = {
   sub: 'EcomMind’s AI agent tells you what to reorder and from which supplier, prices every listing for net margin after fees and shipping, and negotiates supplier quotes, all inside limits you approve.',
   primaryCta: 'Try the live demo',
   secondaryCta: 'Create free account',
+  downloadCta: 'Download for Mac or Windows',
   note: 'The demo opens a sample business in one click. Money in EcomMind is simulated.',
   shotAlt: 'The EcomMind Overview from the demo workspace: revenue, orders, inventory value and profit for the last 30 days, and the agent’s daily budget.',
   shotSizes: '(min-width: 1180px) 1100px, 92vw',
@@ -19,4 +20,5 @@ export const HEADER_NAV = [
   { to: '/pricing', label: 'Pricing' },
   { to: '/security', label: 'Data & Security' },
   { to: '/about', label: 'About' },
+  { to: '/download', label: 'Download' },
 ] as const

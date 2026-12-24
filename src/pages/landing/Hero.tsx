@@ -1,6 +1,6 @@
 import { useRef, type PointerEvent } from 'react'
 import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion'
-import { ArrowRight, Play } from 'lucide-react'
+import { ArrowRight, Download, Play } from 'lucide-react'
 import { Link } from 'react-router'
 import shot640 from '@/assets/landing/overview-640.webp'
 import shot1280 from '@/assets/landing/overview-1280.webp'
@@ -9,8 +9,6 @@ import { useAuthCta } from './authCta'
 import { HeroDecor } from './BackgroundDecor'
 import { HERO } from './heroCopy'
 import { useHeroLive } from './heroMotion'
-import { useSignedInCta } from './useSignedInCta'
-import { useApp } from '@/store/AppContext'
 
 const MAX_RIPPLES = 4
 
@@ -34,8 +32,6 @@ function spawnRipple(event: PointerEvent<HTMLElement>, layer: HTMLElement | null
  */
 export default function Hero() {
   const openAuth = useAuthCta()
-  const signedIn = useSignedInCta()
-  const { auth, logout } = useApp()
   const reduceMotion = !!useReducedMotion()
   const section = useRef<HTMLElement>(null)
   const rippleLayer = useRef<HTMLDivElement>(null)
@@ -59,24 +55,15 @@ export default function Hero() {
         <p className="lp-hero-sub">{HERO.sub}</p>
 
         <div className="lp-hero-ctas">
-          {signedIn ? (
-            <Link to={signedIn.to} className="lp-cta lp-cta-primary btn-glow">{signedIn.label} <ArrowRight className="h-4 w-4" aria-hidden /></Link>
-          ) : (
-            <>
-              <button type="button" className="lp-cta lp-cta-primary btn-glow" onClick={(e) => openAuth('demo', e.currentTarget)}>
-                <Play className="h-4 w-4" aria-hidden /> {HERO.primaryCta}
-              </button>
-              <button type="button" className="lp-cta lp-cta-secondary" onClick={(e) => openAuth('register', e.currentTarget)}>
-                {HERO.secondaryCta} <ArrowRight className="h-4 w-4" aria-hidden />
-              </button>
-            </>
-          )}
+          <button type="button" className="lp-cta lp-cta-primary btn-glow" onClick={(e) => openAuth('demo', e.currentTarget)}>
+            <Play className="h-4 w-4" aria-hidden /> {HERO.primaryCta}
+          </button>
+          <button type="button" className="lp-cta lp-cta-secondary" onClick={(e) => openAuth('register', e.currentTarget)}>
+            {HERO.secondaryCta} <ArrowRight className="h-4 w-4" aria-hidden />
+          </button>
         </div>
-        {auth.loggedIn ? (
-          <p className="lp-hero-note">
-            Signed in as {auth.isDemo ? 'a demo seller' : auth.email}. <button type="button" className="cursor-pointer font-medium underline underline-offset-4" onClick={() => void logout()}>Sign out</button>
-          </p>
-        ) : <p className="lp-hero-note">{HERO.note}</p>}
+        <Link to="/download" className="lp-hero-download"><Download className="h-4 w-4" aria-hidden /> {HERO.downloadCta}</Link>
+        <p className="lp-hero-note">{HERO.note}</p>
 
         <div className="lp-shot-stage">
           <motion.figure className="lp-shot" style={{ rotateX: tilt }}>

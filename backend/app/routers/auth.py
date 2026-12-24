@@ -273,10 +273,9 @@ def google_config():
     return {"enabled": bool(settings.google_client_id), "clientId": settings.google_client_id or None}
 
 
-@router.post("/google")
-def google_sign_in(body: GoogleIn, response: Response, db: Session = Depends(get_db)):
-    """Sign in, or sign up, with a Google account. An existing account with the same email signs straight in."""
-    claims = google_auth.verify_id_token(body.credential)
+def google_account(db: Session, credential: str) -> tuple[User, bool]:
+    """The account for a Google sign-in, and whether it was just created. An existing account with the same email is linked."""
+    claims = google_auth.verify_id_token(credential)
     email = validate_email(claims["email"])  # Google has verified it (google_auth checks email_verified)
     if not email.ok:
         raise ApiError(422, email.code, "This Google account's email address can't be used with EcomMind.")
@@ -317,6 +316,13 @@ def google_sign_in(body: GoogleIn, response: Response, db: Session = Depends(get
         created = True
     db.commit()
     log.info("google sign-in user id=%s created=%s", user.id, created)
+    return user, created
+
+
+@router.post("/google")
+def google_sign_in(body: GoogleIn, response: Response, db: Session = Depends(get_db)):
+    """Sign in, or sign up, with a Google account."""
+    user, created = google_account(db, body.credential)
     _start_session(db, response, user, body.remember)
     biz = db.scalar(select(Business).where(Business.owner_id == user.id))
     return {**user_out(user, biz), "created": created}

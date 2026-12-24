@@ -40,6 +40,11 @@ export const PUBLIC_ROUTES: RouteMeta[] = [
     description: 'How EcomMind protects seller data, what it stores and why, your rights under India’s Digital Personal Data Protection Act, and what in EcomMind is simulated today.',
   },
   {
+    path: '/download', indexed: true, changefreq: 'monthly', priority: 0.6,
+    title: 'Desktop app for Mac and Windows · EcomMind',
+    description: 'Use EcomMind in its own window on Mac or Windows, with the same account and data as the website.',
+  },
+  {
     path: '/contact', indexed: true, changefreq: 'yearly', priority: 0.4,
     title: 'Contact · EcomMind',
     description: 'Contact the EcomMind team about your account, your data or partnerships.',
@@ -58,6 +63,11 @@ export const PUBLIC_ROUTES: RouteMeta[] = [
     path: '/login', indexed: false,
     title: 'Sign in · EcomMind',
     description: 'Sign in to EcomMind, or try the live demo with sample data.',
+  },
+  {
+    path: '/desktop-login', indexed: false,
+    title: 'Sign in to the desktop app · EcomMind',
+    description: 'Continue to the EcomMind desktop app with Google.',
   },
   {
     path: '/register', indexed: false,

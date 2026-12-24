@@ -7,6 +7,7 @@ import { AppProvider, useApp } from '@/store/AppContext'
 import { DataProvider } from '@/store/DataStore'
 import Landing from '@/pages/landing/Landing'
 import NotFound from '@/pages/NotFound'
+import { desktopBridge } from '@/lib/desktop'
 import { hasSessionHint } from '@/lib/sessionHint'
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -37,6 +38,8 @@ const CodReturns = lazy(() => import('@/pages/CodReturns'))
 const AdminUsers = lazy(() => import('@/pages/AdminUsers'))
 // Public information pages: their own chunk, so the landing page doesn't carry their text.
 const InfoPage = lazy(() => import('@/pages/public/InfoPage'))
+// Where the desktop app sends the browser to sign in with Google.
+const DesktopLogin = lazy(() => import('@/pages/public/DesktopLogin'))
 
 function PageLoader() {
   return (
@@ -70,24 +73,25 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const { auth } = useApp()
   const location = useLocation()
   if (auth.status === 'loading') return <SessionLoader />
-  if (!auth.loggedIn) return <Navigate to="/" replace />
+  if (!auth.loggedIn) return <Navigate to={desktopBridge() ? '/login' : '/'} replace />
   if (auth.needsVerification) return <Navigate to="/verify-email" replace />
   if (!auth.onboarded && location.pathname !== '/onboarding') return <Navigate to="/onboarding" replace />
   return <>{children}</>
 }
 
-/** The main page always opens at /, signed in or not. Its sign-in and sign-up forms are only for
- *  people who are signed out; a browser that was signed in last time waits for the session check. */
+/** The main page is the same for everyone. Only its sign-in and sign-up forms step aside, for sellers
+ *  who are signed in and set up. Someone who left setup unfinished can still use them, so they can
+ *  open the demo or pick another account instead of being sent back to the setup form. */
 function PublicOnly({ children }: { children: ReactNode }) {
   const { auth } = useApp()
   const { pathname } = useLocation()
   if (pathname === '/') return <>{children}</>
   if (auth.status === 'loading') return hasSessionHint() ? <SessionLoader /> : <>{children}</>
-  if (auth.loggedIn) return <Navigate to={auth.needsVerification ? '/verify-email' : auth.onboarded ? '/overview' : '/onboarding'} replace />
+  if (auth.loggedIn && auth.onboarded) return <Navigate to="/overview" replace />
   return <>{children}</>
 }
 
-const INFO_PAGES = ['pricing', 'about', 'contact', 'privacy', 'terms', 'security'] as const
+const INFO_PAGES = ['pricing', 'about', 'contact', 'privacy', 'terms', 'security', 'download'] as const
 
 function AppRoutes() {
   const { auth } = useApp()
@@ -104,6 +108,7 @@ function AppRoutes() {
       {INFO_PAGES.map((page) => (
         <Route key={page} path={`/${page}`} element={<Suspense fallback={<SessionLoader />}><InfoPage page={page} /></Suspense>} />
       ))}
+      <Route path="/desktop-login" element={<Suspense fallback={<SessionLoader />}><DesktopLogin /></Suspense>} />
       <Route path="/verify-email" element={auth.status === 'loading' ? <SessionLoader /> : !auth.loggedIn ? <Navigate to="/login" replace /> : auth.needsVerification ? <Suspense fallback={<SessionLoader />}><VerifyEmail /></Suspense> : <Navigate to={auth.onboarded ? '/overview' : '/onboarding'} replace />} />
       <Route path="/onboarding" element={auth.status === 'loading' ? <SessionLoader /> : !auth.loggedIn ? <Navigate to="/login" replace /> : auth.needsVerification ? <Navigate to="/verify-email" replace /> : auth.onboarded ? <Navigate to="/overview" replace /> : <Suspense fallback={<SessionLoader />}><Onboarding /></Suspense>} />
       <Route element={<RequireAuth><Suspense fallback={<SessionLoader />}><AppLayout /></Suspense></RequireAuth>}>

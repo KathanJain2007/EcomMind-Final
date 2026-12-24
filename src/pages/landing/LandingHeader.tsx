@@ -3,8 +3,8 @@ import { Link, useNavigate } from 'react-router'
 import { useMotionValueEvent, useScroll } from 'framer-motion'
 import markSvg from '@/assets/brand/ecommind-mark.svg?raw'
 import { ThemeToggle } from '@/components/ThemeToggle'
+import { useApp } from '@/store/AppContext'
 import { HEADER_NAV } from './heroCopy'
-import { useSignedInCta } from './useSignedInCta'
 
 const SHRINK_AT_PX = 24
 
@@ -22,7 +22,8 @@ interface LandingHeaderProps {
  */
 export default function LandingHeader({ buttonRef, onSignIn }: LandingHeaderProps) {
   const navigate = useNavigate()
-  const signedIn = useSignedInCta()
+  const { auth } = useApp()
+  const signedIn = auth.loggedIn && auth.onboarded
   const { scrollY } = useScroll()
   const [scrolled, setScrolled] = useState(() => window.scrollY > SHRINK_AT_PX)
   useMotionValueEvent(scrollY, 'change', (y) => setScrolled(y > SHRINK_AT_PX))
@@ -52,7 +53,7 @@ export default function LandingHeader({ buttonRef, onSignIn }: LandingHeaderProp
             <ThemeToggle className="lp-theme-toggle" />
           </div>
           {signedIn ? (
-            <Link to={signedIn.to} className="lp-header-cta inline-flex items-center">{signedIn.label}</Link>
+            <Link to="/overview" className="lp-header-cta inline-flex items-center">Open dashboard</Link>
           ) : (
             <button ref={buttonRef} type="button" className="lp-header-cta" onClick={(e) => (onSignIn ? onSignIn(e.currentTarget) : navigate('/login'))}>
               Sign in

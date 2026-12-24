@@ -1,0 +1,27 @@
+{
+  "name": "ecommind-desktop",
+  "productName": "EcomMind",
+  "version": "1.0.0",
+  "private": true,
+  "description": "EcomMind for Mac and Windows",
+  "author": "EcomMind",
+  "type": "module",
+  "main": "src/main.js",
+  "siteUrl": "https://ecommind-ten.vercel.app",
+  "macSelfUpdate": false,
+  "scripts": {
+    "start": "electron .",
+    "build:mac": "electron-builder --config electron-builder.config.cjs --mac --publish never",
+    "build:win": "electron-builder --config electron-builder.config.cjs --win --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "overrides": {
+    "semver": "^7.8.6"
+  }
+}
