@@ -1,5 +1,13 @@
 # Changelog
 
+## Main page always opens first (2026-12-25)
+
+### Changed
+- **The website's address always opens the main page.** Signed-in sellers used to be sent straight to the dashboard or the setup form. The page now offers them "Open dashboard" or "Finish setup", shows which account is signed in and has a Sign out link.
+
+### Fixed
+- **Back on the first setup step** goes to the main page. It used to lead straight back to the same form.
+
 ## Delete my account (2026-12-25)
 
 ### Added
