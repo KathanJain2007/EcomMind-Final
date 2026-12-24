@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .models import (
-    RFQ, ActivityEvent, AgentCall, AgentOutcome, AgentRun, Approval, ChannelFee, SettlementLine, AuthSession, EmailVerification, ImportBatch, Business, CompetitorPrice, Escrow, LogisticsQuote, Mandate, Negotiation,
+    RFQ, ActivityEvent, AgentCall, AgentOutcome, Approval, ChannelFee, SettlementLine, ImportBatch, Business, CompetitorPrice, Escrow, LogisticsQuote, Mandate, Negotiation,
     MarketplaceListing, MarketplaceOrder, NegotiationMessage, PriceChange, Product, ReturnStat, SalesChannelDaily, SalesDaily, ServiceAgent,
     StockMovement, Supplier, SupplierQuote, User, WalletTxn, FestivalEvent,
     BundleItem, DeliveryIssue, EscrowDispute, ImportMapping, PincodeRule, StockLevel, StockLocation, StoredFile,
@@ -561,14 +561,8 @@ def delete_demo_account(db: Session, user: User) -> None:
     """Remove a demo user with their business and sessions. Does not commit."""
     if not user.is_demo:
         raise ValueError("refusing to delete a real account")
-    for biz_id in db.scalars(select(Business.id).where(Business.owner_id == user.id)).all():
-        clear_store(db, biz_id)
-        db.execute(delete(Mandate).where(Mandate.business_id == biz_id))
-        db.execute(delete(AgentRun).where(AgentRun.business_id == biz_id))
-        db.execute(delete(Business).where(Business.id == biz_id))
-    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
-    db.execute(delete(EmailVerification).where(EmailVerification.user_id == user.id))
-    db.execute(delete(User).where(User.id == user.id))
+    from .services.account import delete_account  # imported here because it uses clear_store from this module
+    delete_account(db, user)
 
 
 def purge_expired_demos(db: Session, now: datetime | None = None) -> int:

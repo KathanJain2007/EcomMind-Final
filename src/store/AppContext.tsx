@@ -58,6 +58,8 @@ interface AppActions {
   demoLogin: () => Promise<MeResponse>
   register: (input: RegisterInput) => Promise<MeResponse>
   logout: () => Promise<void>
+  /** Erases the account on the server, then signs out here. Throws if the server refuses. */
+  deleteAccount: (proof: { email: string; password?: string; googleCredential?: string }) => Promise<void>
   setMe: (me: MeResponse) => void
   loadDemoBusiness: (silent?: boolean) => Promise<void>
   setAgentStatus: (s: 'active' | 'paused') => Promise<void>
@@ -227,13 +229,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return afterSignIn(m)
   }, [afterSignIn])
 
-  const logout = useCallback(async () => {
-    try { await api('/api/auth/logout', { method: 'POST' }) } catch { /* session may already be gone */ }
+  const signOutHere = useCallback(() => {
     data.clear()
     setMeState(null)
     setImportedDatasets([])
     resetCommerce()
   }, [data, resetCommerce])
+
+  const logout = useCallback(async () => {
+    try { await api('/api/auth/logout', { method: 'POST' }) } catch { /* session may already be gone */ }
+    signOutHere()
+  }, [signOutHere])
+
+  const deleteAccount = useCallback(async (proof: { email: string; password?: string; googleCredential?: string }) => {
+    await api('/api/auth/account/delete', { body: proof })
+    signOutHere()
+    setReadIds([])
+    // What this browser remembered about the account goes too; the theme is the person's, not the account's.
+    try {
+      Object.keys(localStorage).filter((k) => k.startsWith('ecommind.') && k !== 'ecommind.theme').forEach((k) => localStorage.removeItem(k))
+    } catch { /* private mode */ }
+  }, [signOutHere])
 
   const loadDemoBusiness = useCallback(async (silent = false) => {
     try {
@@ -276,10 +292,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     demoLoaded: !!business?.demoLoaded,
     agentStatus: (business?.agentStatus ?? 'active') as AgentStatus,
     notifications, importedDatasets,
-    refreshMe, login, googleLogin, resetPassword, demoLogin, register, logout, setMe, loadDemoBusiness, setAgentStatus,
+    refreshMe, login, googleLogin, resetPassword, demoLogin, register, logout, deleteAccount, setMe, loadDemoBusiness, setAgentStatus,
     markNotificationsRead, setAnalysisRun, markDatasetImported, resetImported,
   }), [commerce, activity, catalog, addActivity, me, loading, business, notifications, importedDatasets, refreshMe, login, googleLogin, resetPassword, demoLogin, register,
-    logout, setMe, loadDemoBusiness, setAgentStatus, markNotificationsRead, setAnalysisRun, markDatasetImported, resetImported])
+    logout, deleteAccount, setMe, loadDemoBusiness, setAgentStatus, markNotificationsRead, setAnalysisRun, markDatasetImported, resetImported])
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>
 }

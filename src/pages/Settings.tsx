@@ -18,6 +18,7 @@ import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { AutoReleaseCard } from '@/components/settings/AutoReleaseCard'
+import { DeleteAccountCard } from '@/components/settings/DeleteAccountCard'
 import { ThemeSegmentedControl } from '@/components/ThemeToggle'
 import type { AutonomyLevel } from '@/data/models'
 
@@ -253,6 +254,8 @@ export default function Settings() {
               </dl>
             </CardContent>
           </Card>
+
+          {!auth.isDemo && <DeleteAccountCard />}
         </div>
       </div>
     </div>
