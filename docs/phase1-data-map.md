@@ -43,6 +43,7 @@ The rule after Phase 1: every number a seller sees comes from stored records thr
 | Business reports | `/api/reports/sales`, `/api/reports/financial`, `/api/reports/inventory`, `/api/reports/supplier` (= performance), price history, activity | — | exports logged in this browser only |
 | Wallet | `/api/wallet`, transactions (repeated agent calls grouped) | — | ledger |
 | Header notifications | `/api/analytics/notifications` (POs, reorder points, approvals, return risk) | — | read state kept in this browser |
+| Users (owner only) | `/api/admin/users` | — | accounts, without demo workspaces |
 | Settings | `/api/mandate` incl. `minNetMarginPct`, `serviceLevelPct`, `charmPricing` | — | — |
 
 ## Hard-coded data found and what happened to it

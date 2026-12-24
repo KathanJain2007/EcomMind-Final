@@ -10,6 +10,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ["GOOGLE_MAPS_API_KEY"] = ""
 os.environ["SMTP_HOST"] = ""
 os.environ["GOOGLE_CLIENT_ID"] = ""  # tests that need Google sign-in turn it on themselves
+os.environ["ADMIN_EMAIL"] = ""
 
 from fastapi.testclient import TestClient  # noqa: E402
 

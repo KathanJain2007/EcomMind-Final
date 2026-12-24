@@ -119,7 +119,7 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
         </Section>
         <Section title="What we collect, and why">
           <ul>
-            <li><strong>Account:</strong> your name, email address and a password hash (never the password itself), or your Google account’s name and verified email if you sign in with Google. Used to sign you in and to send verification codes.</li>
+            <li><strong>Account:</strong> your name, email address and a password hash (never the password itself), or your Google account’s name and verified email if you sign in with Google. Used to sign you in, to send verification codes and to manage accounts: the owner of EcomMind can see each account’s name, email address, business name, sign-in method and joining date.</li>
             <li><strong>Business details:</strong> business name, type, GSTIN (optional) and address. Used to set up your workspace; the GSTIN is checked for format only.</li>
             <li><strong>Business records you add:</strong> products, stock, sales, suppliers, costs and settings. Used only to run EcomMind for you.</li>
             <li><strong>Session data:</strong> a sign-in cookie, plus a few preferences kept in your browser (theme, read notifications, whether you were signed in).</li>

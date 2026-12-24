@@ -41,6 +41,9 @@ class Settings:
     # OAuth client ID from Google Cloud Console (Web application). Empty = Google sign-in is off.
     google_client_id: str = field(default_factory=lambda: os.environ.get("GOOGLE_CLIENT_ID", "").strip())
 
+    # The one account that may open the Users page (/admin). Empty = nobody can. See deps.is_admin.
+    admin_email: str = field(default_factory=lambda: os.environ.get("ADMIN_EMAIL", "").strip())
+
     # Failed sign-ins allowed in the window before sign-in is locked: per email address from one IP, per IP across
     # addresses, and per address across all IPs (not applied on an IP the owner signed in from recently).
     # See services/login_guard.py.

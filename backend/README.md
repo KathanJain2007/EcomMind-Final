@@ -36,6 +36,7 @@ cd .. && npm test                          # browser-side email + GSTIN validato
 | `PLACES_REGION_CODES` | Country filter for suggestions (default `in`). |
 | `LOCATION_VERIFICATION_REQUIRED` | `true` = onboarding needs a location picked from suggestions. |
 | `EMAIL_VERIFICATION` | `off`, `optional` (default) or `required`. |
+| `ADMIN_EMAIL` | The one account that can open the Users page (`/admin`), after signing in with Google. Empty = nobody. |
 | `SMTP_*` | Mail server for verification codes. If unset, the app says no code was sent. |
 | `AGENT_TIMEOUT_SECONDS` | Service-agent calls slower than this fail without charge. |
 | `AMAZON_SP_API_*`, `FLIPKART_APP_*`, `MEESHO_SUPPLIER_API_KEY`, `SHOPIFY_*`, `META_*` | Reserved for marketplace API adapters (none built yet; see `app/integrations/marketplaces.py`). Setting them does not mark a channel as connected. |

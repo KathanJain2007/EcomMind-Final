@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..deps import SESSION_COOKIE, current_user
+from ..deps import SESSION_COOKIE, current_user, is_admin
 from ..errors import ApiError
 from ..models import AuthSession, Business, EmailVerification, User
 from ..security import DUMMY_HASH, hash_password, new_token, token_hash, verify_password
@@ -128,7 +128,7 @@ def needs_verification(user: User) -> bool:
 def user_out(user: User, biz: Business | None) -> dict:
     return {
         "user": {"id": user.id, "name": user.name, "email": user.email, "emailVerified": user.email_verified, "isDemo": user.is_demo,
-                 "googleLinked": bool(user.google_sub), "needsVerification": needs_verification(user)},
+                 "googleLinked": bool(user.google_sub), "needsVerification": needs_verification(user), "isAdmin": is_admin(user)},
         "business": None if not biz else {
             "id": biz.id, "name": biz.name, "category": biz.category, "currency": biz.currency, "channel": biz.channel,
             "businessType": biz.business_type, "onboarded": biz.onboarded, "demoLoaded": biz.demo_loaded, "agentStatus": biz.agent_status, "plan": biz.plan,
