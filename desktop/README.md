@@ -26,6 +26,8 @@ To build against a local site, add `-- -c.extraMetadata.siteUrl=http://localhost
 
 `/download` and the app's update check both read the repository's latest release, so don't publish other kinds of release here.
 
+Only the repository owner can create, move or delete tags, and a published release's files can't be changed (GitHub's immutable releases). A **draft** can still be edited by anyone with write access, so publish it soon after the build finishes and check that the files' SHA-256 values match the ones printed at the end of the build.
+
 ## Signing
 
 Without certificates both systems warn people the first time they open the app, and the Mac app can't update itself; it points to `/download` instead. For Mac, join the Apple Developer Program and add these repository secrets: `MAC_CERTIFICATE` (base64 .p12), `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. The next build is then signed, notarized and self-updating. Windows needs its own certificate, or the Microsoft Store.

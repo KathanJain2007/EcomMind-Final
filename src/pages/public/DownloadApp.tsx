@@ -10,7 +10,7 @@ type Releases = { mac: Release; windows: Release }
 const PLATFORMS: { id: Exclude<DesktopOs, null>; name: string; needs: string; icon: ReactNode; steps: string[]; warning: string }[] = [
   {
     id: 'mac', name: 'Mac', needs: 'macOS 12 or later. Apple silicon and Intel.', icon: <Apple className="h-6 w-6" aria-hidden />,
-    steps: ['Open the downloaded file.', 'Drag EcomMind into Applications.', 'Open EcomMind from Applications.'],
+    steps: ['Open the downloaded file.', 'Drag EcomMind into Applications.', 'Close that window and eject “Install EcomMind”.', 'Open EcomMind from Applications or Launchpad.'],
     warning: 'If your Mac says it can’t verify the app, open System Settings, then Privacy & Security, and choose Open Anyway. Apple hasn’t checked this app yet.',
   },
   {

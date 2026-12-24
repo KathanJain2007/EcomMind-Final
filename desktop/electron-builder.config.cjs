@@ -26,7 +26,8 @@ module.exports = {
     minimumSystemVersion: '12.0',
     ...(signedMac ? { hardenedRuntime: true, notarize: true } : { identity: '-', hardenedRuntime: false, notarize: false }),
   },
-  dmg: { title: 'EcomMind' },
+  // Not just "EcomMind": people mistook the opened installer disk for the app itself.
+  dmg: { title: 'Install EcomMind' },
   win: { icon: 'build/icon-win.png', target: [{ target: 'nsis', arch: 'x64' }], artifactName: 'EcomMind-windows.${ext}' },
   nsis: { oneClick: true, perMachine: false },
 }

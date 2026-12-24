@@ -61,6 +61,8 @@ jobs:
         with:
           path: files
           merge-multiple: true
+      - name: Print the files' SHA-256, to compare with the draft before publishing
+        run: cd files && sha256sum *
       - run: gh release create "$GITHUB_REF_NAME" files/* --draft --title "EcomMind desktop ${GITHUB_REF_NAME#desktop-v}" --notes "EcomMind for Mac and Windows."
         env:
           GH_TOKEN: ${{ github.token }}
