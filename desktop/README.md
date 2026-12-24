@@ -21,13 +21,15 @@ To build against a local site, add `-- -c.extraMetadata.siteUrl=http://localhost
 ## Publish a version
 
 1. Raise `version` in `desktop/package.json` and merge it. Website-only changes don't need a new version.
-2. Push a matching tag, such as `desktop-v1.0.0`. GitHub Actions builds both installers into a **draft** release.
-3. Try the installers, then publish the draft as the latest release. The website's `/download` page picks it up within about ten minutes.
+2. Run both builds above from the merged code.
+3. As the repository owner, publish the files as the latest release:
 
-`/download` and the app's update check both read the repository's latest release, so don't publish other kinds of release here.
+```bash
+gh release create desktop-v1.0.0 dist/EcomMind-mac.dmg dist/EcomMind-windows.exe dist/latest-mac.yml dist/latest.yml --title "EcomMind desktop 1.0.0"
+```
 
-Only the repository owner can create, move or delete tags, and a published release's files can't be changed (GitHub's immutable releases). A **draft** can still be edited by anyone with write access, so publish it soon after the build finishes and check that the files' SHA-256 values match the ones printed at the end of the build.
+The website's `/download` page shows it within about ten minutes. The page and the app's update check both read the repository's latest release, so don't publish other kinds of release here. Only the owner can create, move or delete tags, and a published release's files can't be changed.
 
 ## Signing
 
-Without certificates both systems warn people the first time they open the app, and the Mac app can't update itself; it points to `/download` instead. For Mac, join the Apple Developer Program and add these repository secrets: `MAC_CERTIFICATE` (base64 .p12), `MAC_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. The next build is then signed, notarized and self-updating. Windows needs its own certificate, or the Microsoft Store.
+Without certificates both systems warn people the first time they open the app, and the Mac app can't update itself; it points to `/download` instead. For Mac, join the Apple Developer Program and set `CSC_LINK` (the .p12 certificate), `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` when building. The app is then signed, notarized and self-updating. Windows needs its own certificate, or the Microsoft Store.

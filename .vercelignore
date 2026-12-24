@@ -14,7 +14,6 @@ docs
 marketing
 # The desktop app is built separately (see desktop/README.md).
 desktop
-.github
 node_modules
 info.md
 

@@ -79,14 +79,15 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
-/** The main page always opens at /, signed in or not. Its sign-in and sign-up forms are only for
- *  people who are signed out; a browser that was signed in last time waits for the session check. */
+/** The main page is the same for everyone. Only its sign-in and sign-up forms step aside, for sellers
+ *  who are signed in and set up. Someone who left setup unfinished can still use them, so they can
+ *  open the demo or pick another account instead of being sent back to the setup form. */
 function PublicOnly({ children }: { children: ReactNode }) {
   const { auth } = useApp()
   const { pathname } = useLocation()
   if (pathname === '/') return <>{children}</>
   if (auth.status === 'loading') return hasSessionHint() ? <SessionLoader /> : <>{children}</>
-  if (auth.loggedIn) return <Navigate to={auth.needsVerification ? '/verify-email' : auth.onboarded ? '/overview' : '/onboarding'} replace />
+  if (auth.loggedIn && auth.onboarded) return <Navigate to="/overview" replace />
   return <>{children}</>
 }
 

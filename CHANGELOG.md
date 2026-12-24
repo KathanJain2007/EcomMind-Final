@@ -6,12 +6,12 @@
 - **EcomMind for Mac and Windows** (`desktop/`). The website in its own window, with menus and shortcuts, a remembered window size, an offline screen and update checks.
 - **Google sign-in in the app.** It opens the normal browser and comes back with a one-time code. Confirming an account deletion with Google works the same way.
 - **Download page** at `/download`, linked from the header and footer. It shows "Coming soon" until an installer is published, then offers it by itself.
-- **Automatic builds.** Pushing a `desktop-v*` tag builds both installers into a draft GitHub release (`.github/workflows/desktop.yml`).
+- **Download for Mac or Windows** on the main page, shown on computers.
 
 ## Main page always opens first (2026-12-25)
 
 ### Changed
-- **The website's address always opens the main page.** Signed-in sellers used to be sent straight to the dashboard or the setup form. The page now offers them "Open dashboard" or "Finish setup", shows which account is signed in and has a Sign out link.
+- **The website's address always opens the main page,** the same for everyone. Signed-in sellers used to be sent straight to the dashboard or the setup form. Sellers who are set up get "Open dashboard" in the header; anyone who left setup unfinished can still sign in, sign up or open the demo from there.
 
 ### Fixed
 - **Back on the first setup step** goes to the main page. It used to lead straight back to the same form.

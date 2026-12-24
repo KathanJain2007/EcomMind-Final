@@ -65,6 +65,7 @@ export function landingShell(markSvg: string, shots: Record<number, string>): st
 <h1 id="hero-title" class="lp-hero-title"><span>${e(HERO.titleLead)}</span> <span class="lp-hero-accent">${e(HERO.titleAccent)}</span></h1>
 <p class="lp-hero-sub">${e(HERO.sub)}</p>
 <div class="lp-hero-ctas"><a href="/login" class="lp-cta lp-cta-primary btn-glow">${blank} ${e(HERO.primaryCta)}</a><a href="/register" class="lp-cta lp-cta-secondary">${e(HERO.secondaryCta)} ${blank}</a></div>
+<a href="/download" class="lp-hero-download">${blank} ${e(HERO.downloadCta)}</a>
 <p class="lp-hero-note">${e(HERO.note)}</p>
 <div class="lp-shot-stage"><figure class="lp-shot" style="transform: rotateX(10deg)"><div class="lp-shot-bar" aria-hidden="true"><span></span><span></span><span></span></div><img src="${shots[1280]}" srcset="${srcset}" sizes="${HERO.shotSizes}" width="1280" height="800" fetchpriority="high" alt="${e(HERO.shotAlt)}"></figure></div>
 </div></section></main>
