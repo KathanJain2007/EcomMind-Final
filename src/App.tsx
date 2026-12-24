@@ -34,6 +34,7 @@ const ImportData = lazy(() => import('@/pages/ImportData'))
 const ProfitLoss = lazy(() => import('@/pages/ProfitLoss'))
 const Payouts = lazy(() => import('@/pages/Payouts'))
 const CodReturns = lazy(() => import('@/pages/CodReturns'))
+const AdminUsers = lazy(() => import('@/pages/AdminUsers'))
 // Public information pages: their own chunk, so the landing page doesn't carry their text.
 const InfoPage = lazy(() => import('@/pages/public/InfoPage'))
 
@@ -124,7 +125,10 @@ function AppRoutes() {
         <Route path="reports" element={<Navigate to="/activity?tab=reports" replace />} />
         <Route path="settings" element={<Suspense fallback={<PageLoader />}><Settings /></Suspense>} />
         <Route path="import" element={<Suspense fallback={<PageLoader />}><ImportData /></Suspense>} />
+        {auth.isAdmin && <Route path="admin" element={<Suspense fallback={<PageLoader />}><AdminUsers /></Suspense>} />}
       </Route>
+      {/* The owner's Users page exists only once we know who is signed in; everyone else gets the 404. */}
+      {auth.status === 'loading' && <Route path="/admin" element={<SessionLoader />} />}
       <Route path="*" element={<NotFound />} />
     </Routes>
   )

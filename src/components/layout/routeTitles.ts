@@ -5,5 +5,5 @@ export const ROUTE_TITLES: Record<string, string> = {
   '/agents': 'Agent Marketplace', '/suppliers': 'Supplier Marketplace', '/negotiations': 'Negotiations',
   '/activity': 'Agent Activity', '/wallet': 'Wallet & Transactions', '/escrow': 'Escrow',
   '/profit': 'Profit & Loss', '/payouts': 'Payouts',
-  '/settings': 'Settings', '/import': 'Import Data',
+  '/settings': 'Settings', '/import': 'Import Data', '/admin': 'Users',
 }

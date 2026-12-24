@@ -2,7 +2,7 @@ import { NavLink, useNavigate } from 'react-router'
 import {
   LayoutDashboard, Package, BarChart3, Sparkles, Bot, Factory, Handshake, Activity,
   Wallet, ShieldCheck, Settings, Upload, ChevronsLeft, ChevronsRight, LogOut,
-  ShoppingBag, Flame, PiggyBank, HandCoins, PackageX,
+  ShoppingBag, Flame, PiggyBank, HandCoins, PackageX, Users,
 } from 'lucide-react'
 import { useApp } from '@/store/AppContext'
 import { cx } from '@/lib/format'
@@ -10,7 +10,9 @@ import { StatusBadge } from '@/components/common'
 import BrandMark from '@/components/BrandMark'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
-const NAV_SECTIONS: { label: string; items: { to: string; label: string; icon: typeof LayoutDashboard }[] }[] = [
+type NavSection = { label: string; items: { to: string; label: string; icon: typeof LayoutDashboard }[] }
+
+const NAV_SECTIONS: NavSection[] = [
   {
     label: 'Workspace',
     items: [
@@ -55,6 +57,8 @@ const NAV_SECTIONS: { label: string; items: { to: string; label: string; icon: t
   },
 ]
 
+const ADMIN_SECTION: NavSection = { label: 'Site owner', items: [{ to: '/admin', label: 'Users', icon: Users }] }
+
 export function SidebarContent({ collapsed, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
   const { auth, demoLoaded, agentStatus, logout } = useApp()
   const navigate = useNavigate()
@@ -74,7 +78,7 @@ export function SidebarContent({ collapsed, onNavigate }: { collapsed?: boolean;
 
       {/* Nav */}
       <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label="Primary">
-        {NAV_SECTIONS.map((section) => (
+        {(auth.isAdmin ? [...NAV_SECTIONS, ADMIN_SECTION] : NAV_SECTIONS).map((section) => (
           <div key={section.label}>
             {!collapsed && (
               <p className="mb-1.5 px-2 text-[10px] font-bold tracking-[0.14em] text-muted-foreground/75 uppercase">{section.label}</p>

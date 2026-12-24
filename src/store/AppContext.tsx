@@ -28,6 +28,8 @@ export interface AuthState {
   /** The server requires a verified email address and this account hasn't entered its code yet. */
   needsVerification: boolean
   isDemo: boolean
+  /** The site owner. Only decides whether links are shown; the server checks every request itself. */
+  isAdmin: boolean
   /** Masked GSTIN (full value only on the owner-only profile endpoint). */
   gstin?: string
   state?: string
@@ -73,7 +75,7 @@ interface RegisterInput {
   name: string; business: string; email: string; password: string; confirmPassword: string; category: string; location: string; gstin?: string
 }
 
-const SIGNED_OUT: AuthState = { status: 'signed_out', loggedIn: false, onboarded: false, sellerName: '', storeName: '', email: '', plan: 'Growth Plan', emailVerified: false, needsVerification: false, isDemo: false }
+const SIGNED_OUT: AuthState = { status: 'signed_out', loggedIn: false, onboarded: false, sellerName: '', storeName: '', email: '', plan: 'Growth Plan', emailVerified: false, needsVerification: false, isDemo: false, isAdmin: false }
 
 function authFrom(me: MeResponse | null, loading = false): AuthState {
   if (loading) return { ...SIGNED_OUT, status: 'loading' }
@@ -81,7 +83,7 @@ function authFrom(me: MeResponse | null, loading = false): AuthState {
   return {
     status: 'signed_in', loggedIn: true, onboarded: !!me.business?.onboarded,
     sellerName: me.user.name, storeName: me.business?.name ?? '', email: me.user.email,
-    plan: me.business?.plan ?? 'Growth Plan', emailVerified: me.user.emailVerified, isDemo: me.user.isDemo,
+    plan: me.business?.plan ?? 'Growth Plan', emailVerified: me.user.emailVerified, isDemo: me.user.isDemo, isAdmin: !!me.user.isAdmin,
     needsVerification: !!me.user.needsVerification,
     gstin: me.business?.gstinMasked ?? undefined, state: me.business?.location?.state ?? undefined,
     businessType: me.business?.businessType ?? undefined,

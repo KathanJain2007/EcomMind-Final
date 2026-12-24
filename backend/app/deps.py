@@ -12,6 +12,7 @@ from .db import get_db
 from .errors import ApiError
 from .models import AuthSession, Business, User
 from .security import token_hash
+from .validation.email import validate_email
 
 SESSION_COOKIE = "ecommind_session"
 _IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9_.:-]{8,80}$")
@@ -42,6 +43,20 @@ def require_verified(user: User) -> None:
     from .config import settings
     if settings.email_verification == "required" and not user.email_verified and not user.is_demo:
         raise ApiError(403, "email_unverified", f"Verify your email address first. Enter the 6-digit code sent to {user.email}.")
+
+
+def is_admin(user: User) -> bool:
+    """Is this the site owner (ADMIN_EMAIL)? The account must be linked to Google: anyone can register an address
+    they don't own with a password, but only its real owner can sign in to it with Google."""
+    from .config import settings
+    owner = validate_email(settings.admin_email)
+    return bool(owner.ok and user.email_canonical == owner.canonical and user.google_sub and user.email_verified and not user.is_demo)
+
+
+def current_admin(user: User = Depends(current_user)) -> User:
+    if not is_admin(user):
+        raise ApiError(404, "not_found", "Not Found")  # the same answer as an address that doesn't exist
+    return user
 
 
 def current_business(user: User = Depends(current_user), db: Session = Depends(get_db)) -> Business:

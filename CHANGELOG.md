@@ -1,5 +1,15 @@
 # Changelog
 
+## Users page for the site owner (2026-12-25)
+
+### Added
+- **Users page** (`/admin`). Lists everyone with an account: name, email, business, how they sign in, whether the email is verified and when they joined. It has search and pages, and leaves demo visitors out.
+- **One person can open it.** The account in the `ADMIN_EMAIL` setting, and only after signing in with Google. Registering that address with a password gives nothing. Everyone else gets "not found", and with no setting nobody can open it.
+- **Tests.** `backend/tests/test_admin.py`.
+
+### Changed
+- The privacy page says the owner can see account details.
+
 ## Phase 4: operations (2026-12-23)
 
 ### Added

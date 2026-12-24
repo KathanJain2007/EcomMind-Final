@@ -154,12 +154,20 @@ export interface ApiBusiness {
 }
 
 export interface MeResponse {
-  user: { id: number; name: string; email: string; emailVerified: boolean; isDemo: boolean; googleLinked?: boolean; needsVerification?: boolean }
+  user: { id: number; name: string; email: string; emailVerified: boolean; isDemo: boolean; googleLinked?: boolean; needsVerification?: boolean; isAdmin?: boolean }
   business: ApiBusiness | null
   /** Sign-up: a verification code was emailed. Google sign-in: a new account was made. */
   verificationSent?: boolean
   created?: boolean
   verification: { mode: 'off' | 'optional' | 'required'; providerConfigured: boolean }
+}
+
+export interface ApiAdminUsers {
+  summary: { total: number; google: number; verified: number; last7Days: number }
+  total: number
+  page: number
+  pageSize: number
+  users: { id: number; name: string; email: string; emailVerified: boolean; googleLinked: boolean; business: string | null; onboarded: boolean; createdAt: string }[]
 }
 
 export interface ApiProduct {
