@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import {
-  Bell, Calendar, ChevronDown, Menu, Play, Search, Store, User, Settings2, LogOut, Sparkles,
+  Bell, Calendar, ChevronDown, Download, Menu, Play, Search, Store, User, Settings2, LogOut, Sparkles,
 } from 'lucide-react'
 import { useApp } from '@/store/AppContext'
+import { canOfferDesktopApp } from '@/lib/desktop'
 import { cx, timeAgo, todayLabel } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet'
@@ -165,6 +166,9 @@ export function AppHeader() {
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => navigate('/settings')}><User className="mr-2 h-4 w-4" /> Profile & mandate</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => navigate('/settings')}><Settings2 className="mr-2 h-4 w-4" /> Settings</DropdownMenuItem>
+          {canOfferDesktopApp() && (
+            <DropdownMenuItem onSelect={() => navigate('/download')}><Download className="mr-2 h-4 w-4" /> Download desktop app</DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={async () => { await logout(); navigate('/login') }} className="text-danger focus:text-danger">
             <LogOut className="mr-2 h-4 w-4" /> Log out

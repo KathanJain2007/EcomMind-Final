@@ -1,5 +1,10 @@
 # Changelog
 
+## Download the app from the dashboard (2026-12-25)
+
+### Added
+- **Download desktop app** at the bottom of the sidebar and in the profile menu, for signed-in sellers on Mac and Windows. They're hidden on phones and inside the desktop app itself.
+
 ## Desktop app (2026-12-25)
 
 ### Added
