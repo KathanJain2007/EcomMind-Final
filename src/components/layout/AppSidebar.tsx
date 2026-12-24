@@ -1,10 +1,11 @@
-import { NavLink, useNavigate } from 'react-router'
+import { Link, NavLink, useNavigate } from 'react-router'
 import {
   LayoutDashboard, Package, BarChart3, Sparkles, Bot, Factory, Handshake, Activity,
   Wallet, ShieldCheck, Settings, Upload, ChevronsLeft, ChevronsRight, LogOut,
-  ShoppingBag, Flame, PiggyBank, HandCoins, PackageX, Users,
+  ShoppingBag, Flame, PiggyBank, HandCoins, PackageX, Users, Download,
 } from 'lucide-react'
 import { useApp } from '@/store/AppContext'
+import { canOfferDesktopApp } from '@/lib/desktop'
 import { cx } from '@/lib/format'
 import { StatusBadge } from '@/components/common'
 import BrandMark from '@/components/BrandMark'
@@ -125,8 +126,9 @@ export function SidebarContent({ collapsed, onNavigate }: { collapsed?: boolean;
         ))}
       </nav>
 
-      {/* Seller profile */}
+      {/* Desktop app and seller profile, always in view */}
       <div className="border-t border-sidebar-border p-2.5">
+        {canOfferDesktopApp() && <DownloadLink collapsed={collapsed} onNavigate={onNavigate} />}
         {!collapsed ? (
           <div className="rounded-2xl border border-border bg-secondary/70 p-3">
             <div className="flex items-center gap-2.5">
@@ -170,6 +172,30 @@ export function SidebarContent({ collapsed, onNavigate }: { collapsed?: boolean;
         )}
       </div>
     </div>
+  )
+}
+
+function DownloadLink({ collapsed, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
+  const link = (
+    <Link
+      to="/download"
+      onClick={onNavigate}
+      aria-label="Download desktop app"
+      className={cx(
+        'mb-2 flex items-center gap-2 rounded-xl text-[13px] font-medium text-brand-soft transition-colors hover:bg-brand/8',
+        collapsed ? 'mx-auto h-9 w-9 justify-center' : 'px-3 py-2',
+      )}
+    >
+      <Download className="h-4 w-4 shrink-0" aria-hidden />
+      {!collapsed && 'Download desktop app'}
+    </Link>
+  )
+  if (!collapsed) return link
+  return (
+    <Tooltip delayDuration={0}>
+      <TooltipTrigger asChild>{link}</TooltipTrigger>
+      <TooltipContent side="right">Download desktop app</TooltipContent>
+    </Tooltip>
   )
 }
 

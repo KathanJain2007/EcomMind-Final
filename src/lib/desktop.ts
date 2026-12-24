@@ -38,3 +38,6 @@ export function detectOs(ua: string, touchPoints = 0): DesktopOs {
   if (/windows/i.test(ua)) return 'windows'
   return /macintosh|mac os x/i.test(ua) ? 'mac' : null
 }
+
+/** Offer the desktop app inside the dashboard: on Mac and Windows browsers, not on phones or in the app itself. */
+export const canOfferDesktopApp = () => !desktopBridge() && detectOs(navigator.userAgent, navigator.maxTouchPoints) !== null
