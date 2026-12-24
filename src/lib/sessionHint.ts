@@ -1,7 +1,7 @@
 /**
- * Remembers (in this browser only) that someone was signed in, so the public landing page can
- * render immediately for visitors while signed-in sellers wait for the session check instead of
- * seeing the landing page flash. It's only a hint: the server session decides.
+ * Remembers (in this browser only) that someone was signed in, so the main page
+ * can offer "Open dashboard" straight away, and /login doesn't flash its form, while the session
+ * check runs. It's only a hint: the server session decides.
  */
 const KEY = 'ecommind.session-hint'
 

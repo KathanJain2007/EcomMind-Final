@@ -76,10 +76,12 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
-/** The public landing page. Visitors see it at once while the session check runs; only a browser
- *  that was signed in last time waits, so it goes straight to the dashboard without a flash. */
+/** The main page always opens at /, signed in or not. Its sign-in and sign-up forms are only for
+ *  people who are signed out; a browser that was signed in last time waits for the session check. */
 function PublicOnly({ children }: { children: ReactNode }) {
   const { auth } = useApp()
+  const { pathname } = useLocation()
+  if (pathname === '/') return <>{children}</>
   if (auth.status === 'loading') return hasSessionHint() ? <SessionLoader /> : <>{children}</>
   if (auth.loggedIn) return <Navigate to={auth.needsVerification ? '/verify-email' : auth.onboarded ? '/overview' : '/onboarding'} replace />
   return <>{children}</>

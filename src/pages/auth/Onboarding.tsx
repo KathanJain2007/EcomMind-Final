@@ -313,7 +313,7 @@ export default function Onboarding() {
       {errors.form && <p role="alert" className="mt-4 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">{errors.form}</p>}
 
       <div className="mt-8 flex items-center justify-between">
-        <Button variant="ghost" onClick={() => (step === 0 ? navigate('/login') : setStep(step - 1))} disabled={saving}>
+        <Button variant="ghost" onClick={() => (step === 0 ? navigate('/') : setStep(step - 1))} disabled={saving}>
           <ArrowLeft className="h-4 w-4" aria-hidden /> Back
         </Button>
         {step < STEPS.length - 1 ? (
