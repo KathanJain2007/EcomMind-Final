@@ -9,8 +9,10 @@
  * With no GOOGLE_CLIENT_ID on the server the button is hidden in production and
  * shown disabled, with the reason, in development.
  *
- * GoogleCredentialButton is the button alone: it hands over the token and leaves
+ * GoogleCredentialButton is the button alone: it hands over the proof and leaves
  * what to do with it to the caller (deleting an account also asks for one).
+ * Google refuses to run inside the desktop app, so there the button opens the
+ * browser and the proof is a one-time code instead of a token.
  */
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -18,6 +20,9 @@ import { Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '@/store/AppContext'
 import { api, ApiError } from '@/lib/api'
+import { desktopBridge } from '@/lib/desktop'
+import { DesktopGoogleButton } from './DesktopGoogleButton'
+import { GoogleLogo } from './GoogleLogo'
 
 const GIS_SRC = 'https://accounts.google.com/gsi/client'
 
@@ -43,15 +48,18 @@ function loadGis(): Promise<GoogleIdApi> {
   return gisLoading
 }
 
+/** Google's signed token, or in the desktop app a one-time code from the browser. */
+export type GoogleProof = { credential: string } | { appCode: string; appVerifier: string }
+
 let configRequest: Promise<{ enabled: boolean; clientId: string | null }> | null = null
 
 export function GoogleButton({ mode, remember = true, onError }: { mode: 'signin' | 'signup'; remember?: boolean; onError?: (msg: string) => void }) {
   const { googleLogin } = useApp()
   const navigate = useNavigate()
   return (
-    <GoogleCredentialButton text={mode === 'signup' ? 'signup_with' : 'continue_with'} onCredential={async (credential) => {
+    <GoogleCredentialButton text={mode === 'signup' ? 'signup_with' : 'continue_with'} onProof={async (proof) => {
       try {
-        const me = await googleLogin(credential, remember)
+        const me = await googleLogin(proof, remember)
         toast.success(me.created ? 'Account created with Google' : 'Signed in with Google', { description: me.user.email })
         navigate(me.business?.onboarded ? '/overview' : '/onboarding')
       } catch (e) {
@@ -61,14 +69,19 @@ export function GoogleButton({ mode, remember = true, onError }: { mode: 'signin
   )
 }
 
-export function GoogleCredentialButton({ text, onCredential }: { text: 'signup_with' | 'continue_with'; onCredential: (credential: string) => void | Promise<void> }) {
+export function GoogleCredentialButton({ text, confirm = false, onProof }: {
+  text: 'signup_with' | 'continue_with'
+  /** Proving it's you while signed in, rather than signing in. */
+  confirm?: boolean
+  onProof: (proof: GoogleProof) => void | Promise<void>
+}) {
   const holder = useRef<HTMLDivElement>(null)
   const [config, setConfig] = useState<{ enabled: boolean; clientId: string | null } | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [busy, setBusy] = useState(false)
   // The Google callback is registered once; keep it reading the latest props.
-  const latest = useRef(onCredential)
-  latest.current = onCredential
+  const latest = useRef(onProof)
+  latest.current = onProof
 
   useEffect(() => {
     configRequest ??= api<{ enabled: boolean; clientId: string | null }>('/api/auth/google/config')
@@ -77,7 +90,7 @@ export function GoogleCredentialButton({ text, onCredential }: { text: 'signup_w
   }, [])
 
   useEffect(() => {
-    if (!config?.enabled || !config.clientId) return
+    if (!config?.enabled || !config.clientId || desktopBridge()) return
     let alive = true
     loadGis().then((gis) => {
       if (!alive || !holder.current) return
@@ -89,7 +102,7 @@ export function GoogleCredentialButton({ text, onCredential }: { text: 'signup_w
         callback: async (resp: { credential?: string }) => {
           if (!resp.credential) return
           setBusy(true)
-          try { await latest.current(resp.credential) } finally { setBusy(false) }
+          try { await latest.current({ credential: resp.credential }) } finally { setBusy(false) }
         },
       })
       const width = Math.round(Math.min(400, Math.max(220, holder.current.offsetWidth)))
@@ -113,6 +126,7 @@ export function GoogleCredentialButton({ text, onCredential }: { text: 'signup_w
       </div>
     )
   }
+  if (desktopBridge()) return <DesktopGoogleButton label={text === 'signup_with' ? 'Sign up with Google' : 'Continue with Google'} confirm={confirm} onProof={onProof} />
   return (
     <div className="relative">
       <div ref={holder} className="flex min-h-10 w-full justify-center [color-scheme:light]" />
@@ -123,17 +137,6 @@ export function GoogleCredentialButton({ text, onCredential }: { text: 'signup_w
       )}
       {loadError && <p className="text-center text-xs text-danger">Couldn’t load Google sign-in. Check your connection, or sign in with email.</p>}
     </div>
-  )
-}
-
-function GoogleLogo() {
-  return (
-    <svg viewBox="0 0 48 48" className="h-4 w-4" aria-hidden>
-      <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z" />
-      <path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
-      <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z" />
-      <path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z" />
-    </svg>
   )
 }
 

@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, Download, Loader2, Trash2 } from 'lucide-r
 import { toast } from 'sonner'
 import { ApiError, downloadFile } from '@/lib/api'
 import { useApp } from '@/store/AppContext'
-import { GoogleCredentialButton } from '@/components/auth/GoogleButton'
+import { GoogleCredentialButton, type GoogleProof } from '@/components/auth/GoogleButton'
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
@@ -26,7 +26,7 @@ export function DeleteAccountCard() {
   const [step, setStep] = useState<null | 'warning' | 'confirm'>(null)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [google, setGoogle] = useState('')
+  const [google, setGoogle] = useState<GoogleProof | null>(null)
   const [usePassword, setUsePassword] = useState(false)
   const [error, setError] = useState<{ field?: string; message: string }>()
   const [busy, setBusy] = useState<null | 'download' | 'delete'>(null)
@@ -36,7 +36,7 @@ export function DeleteAccountCard() {
 
   const open = (next: 'warning' | null) => {
     if (busy === 'delete') return
-    setStep(next); setEmail(''); setPassword(''); setGoogle(''); setUsePassword(false); setError(undefined)
+    setStep(next); setEmail(''); setPassword(''); setGoogle(null); setUsePassword(false); setError(undefined)
   }
 
   const download = async () => {
@@ -55,11 +55,11 @@ export function DeleteAccountCard() {
     setBusy('delete')
     setError(undefined)
     try {
-      await deleteAccount(withGoogle ? { email, googleCredential: google } : { email, password })
+      await deleteAccount(!withGoogle || !google ? { email, password } : 'credential' in google ? { email, googleCredential: google.credential } : { email, ...google })
       // Signing out swaps the dashboard for the landing page; wait until that page can show messages.
       setTimeout(() => toast.success('Your account was deleted', { description: 'All your data has been erased from EcomMind.' }), 400)
     } catch (e) {
-      setGoogle('')
+      setGoogle(null)
       setError({ field: e instanceof ApiError ? e.field : undefined, message: e instanceof ApiError ? e.message : 'Your account wasn’t deleted. Try again.' })
       setBusy(null)
     }
@@ -90,7 +90,7 @@ export function DeleteAccountCard() {
                   <p className="text-sm font-medium">Confirm it’s you</p>
                   {google
                     ? <p role="status" className="flex items-center gap-2 text-sm text-success"><CheckCircle2 className="h-4 w-4" aria-hidden /> Google account chosen</p>
-                    : <GoogleCredentialButton text="continue_with" onCredential={(c) => { setGoogle(c); setError(undefined) }} />}
+                    : <GoogleCredentialButton text="continue_with" confirm onProof={(p) => { setGoogle(p); setError(undefined) }} />}
                   <button type="button" className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground" onClick={() => { setUsePassword(true); setError(undefined) }}>Use my EcomMind password instead</button>
                 </div>
               ) : (

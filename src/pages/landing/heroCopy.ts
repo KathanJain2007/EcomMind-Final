@@ -19,4 +19,5 @@ export const HEADER_NAV = [
   { to: '/pricing', label: 'Pricing' },
   { to: '/security', label: 'Data & Security' },
   { to: '/about', label: 'About' },
+  { to: '/download', label: 'Download' },
 ] as const

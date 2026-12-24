@@ -12,7 +12,7 @@ from ..deps import SESSION_COOKIE, current_user
 from ..errors import ApiError
 from ..models import User
 from ..security import verify_password
-from ..services import account, google_auth, login_guard
+from ..services import account, app_codes, google_auth, login_guard
 from ..validation.password import MAX_LENGTH as PASSWORD_MAX
 from .activity import _cell
 
@@ -22,9 +22,12 @@ router = APIRouter(prefix="/api/auth/account", tags=["account"])  # under /api/a
 
 class DeleteIn(BaseModel):
     email: str = Field(max_length=400)
-    # One of the two: a fresh proof that this is the owner, not someone at an unlocked computer.
+    # One of these: a fresh proof that this is the owner, not someone at an unlocked computer.
     password: str | None = Field(default=None, max_length=PASSWORD_MAX)
     googleCredential: str | None = Field(default=None, max_length=4096)
+    # The desktop app confirms with Google through the browser (services/app_codes.py).
+    appCode: str | None = Field(default=None, max_length=100)
+    appVerifier: str | None = Field(default=None, max_length=128)
 
 
 def own_account(user: User = Depends(current_user)) -> User:
@@ -46,6 +49,10 @@ def delete(body: DeleteIn, request: Request, user: User = Depends(own_account), 
         raise ApiError(422, "email_mismatch", "That isn't this account's email address.", field="email")
     if body.googleCredential:
         if not user.google_sub or str(google_auth.verify_id_token(body.googleCredential)["sub"]) != user.google_sub:
+            raise ApiError(403, "wrong_google_account", f"That's a different Google account. Choose {user.email}.", field="google")
+    elif body.appCode and body.appVerifier:
+        if app_codes.use(db, body.appCode, body.appVerifier, app_codes.CONFIRM).id != user.id:
+            db.commit()  # the code is spent either way
             raise ApiError(403, "wrong_google_account", f"That's a different Google account. Choose {user.email}.", field="google")
     elif body.password:
         # The same guessing limits as sign-in, so a stolen session can't be used to work out the password.

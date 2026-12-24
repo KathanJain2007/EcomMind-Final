@@ -1,5 +1,13 @@
 # Changelog
 
+## Desktop app (2026-12-25)
+
+### Added
+- **EcomMind for Mac and Windows** (`desktop/`). The website in its own window, with menus and shortcuts, a remembered window size, an offline screen and update checks.
+- **Google sign-in in the app.** It opens the normal browser and comes back with a one-time code. Confirming an account deletion with Google works the same way.
+- **Download page** at `/download`, linked from the header and footer. It shows "Coming soon" until an installer is published, then offers it by itself.
+- **Automatic builds.** Pushing a `desktop-v*` tag builds both installers into a draft GitHub release (`.github/workflows/desktop.yml`).
+
 ## Main page always opens first (2026-12-25)
 
 ### Changed

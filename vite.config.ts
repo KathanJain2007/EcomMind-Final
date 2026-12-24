@@ -23,6 +23,7 @@ export default defineConfig(({ command }) => ({
   server: {
     port: 3000,
     host: true,
+    watch: { ignored: ['**/desktop/**'] }, // the desktop app's builds hold thousands of files
     // Only nosniff here: the full CSP from vercel.json would block Vite's hot-reload scripts.
     headers: { 'X-Content-Type-Options': 'nosniff' },
     // Same-origin API calls: the browser talks to :3000 and Vite forwards

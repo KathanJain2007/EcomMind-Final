@@ -12,7 +12,7 @@
       "destination": "/api/index"
     },
     {
-      "source": "/:page(pricing|about|contact|privacy|terms|security|login|register)",
+      "source": "/:page(pricing|about|contact|privacy|terms|security|download|login|register|desktop-login)",
       "destination": "/:page/index.html"
     },
     {

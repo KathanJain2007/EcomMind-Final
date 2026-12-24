@@ -6,10 +6,11 @@ import { metaFor } from '@/lib/routeMeta'
 import { CONTACT_EMAIL, POLICIES_UPDATED } from '@/lib/siteConfig'
 import { useDocumentMeta } from '@/lib/useDocumentMeta'
 import LandingHeader from '@/pages/landing/LandingHeader'
+import DownloadApp from './DownloadApp'
 import PricingPlans from './PricingPlans'
 import '@/pages/landing/landing.css'
 
-export type InfoPageId = 'pricing' | 'about' | 'contact' | 'privacy' | 'terms' | 'security'
+export type InfoPageId = 'pricing' | 'about' | 'contact' | 'privacy' | 'terms' | 'security' | 'download'
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -59,6 +60,7 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
       </>
     ),
   },
+  download: { eyebrow: 'Desktop app', title: 'EcomMind for Mac and Windows.', body: <DownloadApp /> },
   about: {
     eyebrow: 'About',
     title: 'An agent that runs the busywork of selling online.',
@@ -242,7 +244,7 @@ export default function InfoPage({ page }: { page: InfoPageId }) {
     <div className="lp-page min-h-dvh">
       <LandingHeader />
       <main className="lp-container pt-6 pb-16 sm:pt-10">
-        <div className={page === 'pricing' ? '' : 'max-w-3xl'}>
+        <div className={page === 'pricing' || page === 'download' ? '' : 'max-w-3xl'}>
           <p className="lp-eyebrow">{content.eyebrow}</p>
           <h1 className="mt-2 text-[clamp(2rem,5vw,3rem)] leading-[1.1] font-extrabold tracking-[-0.03em]">{content.title}</h1>
           {content.body}
