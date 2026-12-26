@@ -17,7 +17,7 @@ from ..db import get_db
 from ..deps import current_business
 from ..errors import ApiError
 from ..models import RFQ, ActivityEvent, AgentCall, Business, Escrow, Negotiation, Product, SalesDaily, ServiceAgent, WalletTxn
-from ..services import intelligence
+from ..services import intelligence, replenishment
 from ..services.ledger import escrow_held
 
 router = APIRouter(prefix="/api/activity", tags=["activity"])
@@ -287,9 +287,12 @@ def _report_rows(key: str, days: int, biz: Business, db: Session) -> tuple[list[
         return (["Date", "SKU", "Product", "Units", "Orders", "Revenue (INR)"],
                 [[r.day.isoformat(), r.sku, products[r.sku].name if r.sku in products else r.sku, r.units, r.orders, rupees(r.revenue)] for r in rows])
     if key == "inventory":
-        return (["SKU", "Product", "Category", "Price (INR)", "Cost (INR)", "Stock", "Avg daily sales", "Coverage (days)", "Status"],
-                [[p.sku, p.name, p.category, rupees(p.price), rupees(p.cost), p.stock, p.avg_daily_sales,
-                  intelligence.coverage_days(p) or "", intelligence.stock_status(p)] for p in products.values()])
+        views = replenishment.stock_views(db, biz.id)
+        return (["SKU", "Product", "Category", "Price (INR)", "Cost (INR)", "Stock", "Expected sales per day", "Days on hand", "On the way",
+                 "Days including on the way", "Runs out", "Status"],
+                [[p.sku, p.name, p.category, rupees(p.price), rupees(p.cost), p.stock,
+                  *("" if v[k] is None else v[k] for k in ("forecastDaily", "onHandCoverDays", "inbound", "coverDays", "stockoutDate", "status"))]
+                 for p in products.values() for v in (views[p.sku],)])
     if key == "agent-usage":
         start = datetime.combine(since, time(0), IST).astimezone(timezone.utc)
         rows = db.execute(select(ServiceAgent.name, AgentCall.status, func.count(AgentCall.id),

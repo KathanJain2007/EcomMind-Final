@@ -27,7 +27,7 @@ The rule after Phase 1: every number a seller sees comes from stored records thr
 
 | Page | Numbers | Recommendations | Records |
 |---|---|---|---|
-| Overview | `/api/analytics/summary` (metrics window, `limits`), `/api/analytics/daily`, `/api/analytics/inventory`, `/api/marketplaces` (names all 5 channels) | `/api/analytics/recommendations` (replenishment engine + returns, each with a Why panel) | `/api/activity/events`, `/api/festivals` |
+| Overview | `/api/analytics/summary` (metrics window, `limits`), `/api/analytics/daily`, `/api/products`, `/api/marketplaces` (names all 5 channels) | `/api/analytics/recommendations` (replenishment engine + returns, each with a Why panel) | `/api/activity/events`, `/api/festivals` |
 | Sales Analytics | summary, daily, `/api/analytics/products`, `/api/analytics/channels` | — | — |
 | Profit & Loss | `/api/profit` (period or month, channel, product), fee rates `/api/channel-fees/{channel}` | — | — |
 | Payouts | `/api/settlements` | — | payout reports from `/api/imports` |

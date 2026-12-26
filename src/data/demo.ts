@@ -112,19 +112,6 @@ export const PRODUCTS: Product[] = [
   { sku: 'LED-005', name: 'LED Desk Lamp', category: 'Electronics', price: 1199, cost: 640, stock: 12, avgDailySales: 3, returnRate: 0.05, icon: 'lamp' },
 ]
 
-export function stockCoverage(p: Product): number {
-  return p.avgDailySales > 0 ? Math.round((p.stock / p.avgDailySales) * 10) / 10 : Infinity
-}
-
-export function stockStatus(p: Product): StockStatus {
-  if (p.paused) return 'Paused'
-  if (p.stock === 0) return 'Out of Stock'
-  const cov = p.stock / p.avgDailySales
-  if (cov <= 5) return 'Critical'
-  if (cov <= 12) return 'Low Stock'
-  return 'In Stock'
-}
-
 /* ------------------------------------------------------------------ */
 /* 90 days of sales history (deterministic)                            */
 /* ------------------------------------------------------------------ */

@@ -16,7 +16,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 interface Pricing {
   competitors: { channel: string; price: number }[]; suggestedPrice: number | null; lowestCompetitor?: number
-  marginNowPct?: number | null; marginAtSuggestedPct?: number | null; marginFloor: number; limitedBy?: string | null; reason?: string
+  marginNowPct?: number | null; marginAtSuggestedPct?: number | null; minNetMarginPct: number
+  worstChannelNow: string; worstChannelAtSuggested?: string; reason?: string
 }
 interface Returns {
   overallReturnRate: number | null
@@ -133,10 +134,13 @@ export default function Insights() {
                 ))}
                 {pr.suggestedPrice != null ? (
                   <div className="mt-3 rounded-lg border border-success/30 bg-success/8 p-3.5">
-                    <p className="text-sm font-semibold text-success">Suggested price: {formatPaise(pr.suggestedPrice)}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      About 2% above the cheapest channel, kept above your {formatPaise(pr.marginFloor)} minimum-margin floor and within your repricing limit
-                      {pr.limitedBy ? ` (set by your ${pr.limitedBy})` : ''}. Gross margin {pr.marginNowPct ?? '—'}% → {pr.marginAtSuggestedPct ?? '—'}%.
+                    <p className="text-sm font-semibold text-success">Suggested price: {formatPaise(pr.suggestedPrice)}{product && pr.suggestedPrice === product.price ? ' (no change)' : ''}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{pr.reason}</p>
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      {pr.worstChannelNow === pr.worstChannelAtSuggested
+                        ? <>Net margin on {pr.worstChannelNow}, your lowest: {pr.marginNowPct}% now, {pr.marginAtSuggestedPct}% at this price.</>
+                        : <>Lowest net margin: {pr.marginNowPct}% now on {pr.worstChannelNow}, {pr.marginAtSuggestedPct}% at this price on {pr.worstChannelAtSuggested}.</>}
+                      {' '}Your minimum is {pr.minNetMarginPct}%.
                     </p>
                   </div>
                 ) : <p className="text-xs text-muted-foreground">{pr.reason}</p>}

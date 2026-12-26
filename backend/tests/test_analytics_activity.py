@@ -7,7 +7,7 @@ def test_summary_changes_with_range_and_is_deterministic(seller):
     assert 0 < s7["revenue"] < s30["revenue"]
     assert s30["orders"] < s30["units"]  # orders and units are different measures now
     assert seller.get("/api/analytics/summary", params={"days": 30}).json() == s30  # no randomness
-    assert s30["productCount"] == 5 and s30["needsAttention"] == 2  # EAR-001 critical, LED-005 critical
+    assert s30["productCount"] == 5
     assert s30["activeAgents"] == 5 and s30["agentsDiscovered"] == 7
 
 

@@ -24,7 +24,7 @@ export interface Summary {
   /** Revenue minus product cost only. */
   grossProfit: number; grossMarginPct: number | null
   deltas: { revenue: number | null; orders: number | null; units: number | null; netProfit: number | null; grossProfit: number | null }
-  productCount: number; needsAttention: number; inventoryValue: number
+  productCount: number; inventoryValue: number
   activeAgents: number; agentsDiscovered: number; walletBalance: number
   budget: { daily: number; consumedToday: number }
 }

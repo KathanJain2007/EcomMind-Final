@@ -15,7 +15,7 @@ from ..db import get_db
 from ..deps import current_business
 from ..errors import ApiError
 from ..models import Business, Product
-from ..services import intelligence, metrics, profit, replenishment, supplier_ledger
+from ..services import metrics, profit, replenishment, supplier_ledger
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
@@ -63,8 +63,8 @@ def inventory(biz: Business = Depends(current_business), db: Session = Depends(g
     for i in items:
         p = products[i["sku"]]
         rows.append({"sku": i["sku"], "name": i["name"], "category": i["category"], "stock": i["stock"], "inbound": i["inbound"],
-                     "unitCost": p.cost, "price": p.price, "valuation": p.stock * p.cost, "coverDays": i["coverDays"],
-                     "status": intelligence.stock_status(p), "reorderPoint": i["reorderPoint"],
+                     "unitCost": p.cost, "price": p.price, "valuation": p.stock * p.cost, "onHandCoverDays": i["onHandCoverDays"], "coverDays": i["coverDays"],
+                     "status": i["status"], "urgency": i["urgency"], "reorderPoint": i["reorderPoint"],
                      "recommendation": i["why"]["decision"]})
     return {"rows": rows, "totals": {"valuation": sum(r["valuation"] for r in rows), "units": sum(r["stock"] for r in rows),
                                      "skus": len(rows), "belowReorderPoint": sum(1 for i in items if i["urgency"] == "now")}}

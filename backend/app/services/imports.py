@@ -537,7 +537,7 @@ def _sales(ctx: Ctx, rows: list[dict], fail: Callable[[int, str], None]) -> None
 
 
 def _refresh_averages(ctx: Ctx, cat: dict[str, Product]) -> None:
-    """Coverage and forecasts use avg_daily_sales: recompute it from the last 28 days of sales."""
+    """Recompute avg_daily_sales from the last 28 days of sales. New products are forecast from it."""
     today = datetime.now(IST).date()
     since = today - timedelta(days=27)
     for sku in ctx.touched_skus:

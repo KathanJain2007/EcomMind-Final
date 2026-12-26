@@ -181,7 +181,12 @@ export interface ApiProduct {
   returnRate: number
   icon: string
   paused: boolean
-  coverageDays: number | null
+  /** Expected sales a day, cover and run-out date all come from the replenishment engine, like the status. */
+  forecastDaily: number
+  inbound: number
+  onHandCoverDays: number | null
+  coverDays: number | null
+  stockoutDate: string | null
   status: 'In Stock' | 'Low Stock' | 'Critical' | 'Out of Stock' | 'Paused'
   marginPct: number | null
   /** A bundle's stock and cost come from its components. */
@@ -595,7 +600,7 @@ export interface ApiPlannedQuote {
 export interface ApiReplenishment {
   sku: string; name: string; category: string; icon: string; status: string
   stock: number; inbound: number; inboundOrders: { escrowId: string; quantity: number; status: string; supplierName: string }[]
-  position: number; forecastDaily: number; demand30: number; coverDays: number | null; stockoutDate: string | null
+  position: number; forecastDaily: number; demand30: number; onHandCoverDays: number | null; coverDays: number | null; stockoutDate: string | null
   leadTimeDays: number; safetyStock: number; reorderPoint: number; orderUpTo: number; serviceLevelPct: number
   reorderQty: number; plannedQty: number; daysToReorderPoint: number | null; urgency: 'now' | 'soon' | 'ok'; paused: boolean
   quote: ApiPlannedQuote | null; bestQuote: ApiPlannedQuote | null; unverifiedSupplier: boolean

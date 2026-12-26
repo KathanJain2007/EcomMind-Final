@@ -14,12 +14,13 @@ import { Button } from '@/components/ui/button'
 import { useReorderPlan, type ReorderItem } from '@/hooks/useReorderPlan'
 import { WhyPanel } from '@/components/why/WhyPanel'
 import { cx, downloadCSV, formatNum, formatPaise, shortDate } from '@/lib/format'
+import { coverText } from '@/lib/stock'
 import { PanelError, ProductIcon, StatusBadge } from '@/components/common'
 
 const URGENCY = {
   now: { label: 'Order now', tone: 'danger' as const },
   soon: { label: 'Order soon', tone: 'warning' as const },
-  ok: { label: 'Covered', tone: 'success' as const },
+  ok: { label: 'No order yet', tone: 'success' as const },
 }
 
 const shortSupplier = (name: string) => name.split('—')[0].trim()
@@ -35,8 +36,8 @@ export function ReorderPlanSheet({ open, onOpenChange }: { open: boolean; onOpen
 
   const exportCsv = () => {
     downloadCSV('reorder_plan.csv',
-      ['SKU', 'Product', 'Urgency', 'Stock', 'Inbound', 'Reorder point', 'Safety stock', 'Forecast per day', 'Days of cover', 'Runs out', 'Reorder qty', 'Supplier', 'Unit price (₹)', 'Order qty', 'Order total (₹)', 'Delivery days', 'Quote valid till', 'Restock under way'],
-      items.map((i) => [i.sku, i.name, URGENCY[i.urgency].label, i.stock, i.inbound, i.reorderPoint, i.safetyStock, i.forecastDaily, i.coverDays ?? '', i.stockoutDate ?? '', i.reorderQty,
+      ['SKU', 'Product', 'Urgency', 'Stock', 'Inbound', 'Reorder point', 'Safety stock', 'Forecast per day', 'Days on hand', 'Days including inbound', 'Runs out', 'Reorder qty', 'Supplier', 'Unit price (₹)', 'Order qty', 'Order total (₹)', 'Delivery days', 'Quote valid till', 'Restock under way'],
+      items.map((i) => [i.sku, i.name, URGENCY[i.urgency].label, i.stock, i.inbound, i.reorderPoint, i.safetyStock, i.forecastDaily, i.onHandCoverDays ?? '', i.coverDays ?? '', i.stockoutDate ?? '', i.reorderQty,
         i.quote ? shortSupplier(i.quote.supplierName) : '', i.quote ? i.quote.unitPrice / 100 : '', i.quote?.quantity ?? '',
         i.quote ? i.quote.total / 100 : '', i.quote?.deliveryDays ?? '', i.quote?.validTill ?? '', i.inProgress ?? '']))
     toast.success('Reorder plan exported as CSV')
@@ -83,7 +84,7 @@ export function ReorderPlanSheet({ open, onOpenChange }: { open: boolean; onOpen
 
               {toOrder.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
-                  Stock covers forecast demand for every product. Nothing to reorder right now.
+                  No product needs ordering yet.
                 </p>
               ) : (
                 <ul className="space-y-3">
@@ -94,7 +95,7 @@ export function ReorderPlanSheet({ open, onOpenChange }: { open: boolean; onOpen
               {covered.length > 0 && (
                 <div className="rounded-xl border border-border">
                   <button className="flex w-full items-center justify-between px-3 py-2.5 text-left text-xs font-medium" onClick={() => setShowCovered((v) => !v)} aria-expanded={showCovered}>
-                    <span>{covered.length} {covered.length === 1 ? 'product is' : 'products are'} covered for the next 30 days</span>
+                    <span>{covered.length} {covered.length === 1 ? 'product doesn’t' : 'products don’t'} need ordering yet</span>
                     <ChevronDown className={cx('h-4 w-4 text-muted-foreground transition-transform', showCovered && 'rotate-180')} aria-hidden />
                   </button>
                   {showCovered && (
@@ -102,8 +103,10 @@ export function ReorderPlanSheet({ open, onOpenChange }: { open: boolean; onOpen
                       {covered.map((i) => (
                         <li key={i.sku} className="flex items-center gap-3 px-3 py-2 text-xs">
                           <ProductIcon icon={i.icon} className="h-7 w-7" />
-                          <span className="min-w-0 flex-1 truncate font-medium">{i.name}</span>
-                          <span className="tabular text-muted-foreground">{formatNum(i.stock)} in stock · {i.coverDays ?? '—'} days of cover</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium">{i.name}</span>
+                            <span className="tabular block text-muted-foreground">{formatNum(i.stock)} in stock · {formatNum(i.inbound)} on the way · {coverText(i)}</span>
+                          </span>
                         </li>
                       ))}
                     </ul>
@@ -135,8 +138,8 @@ function PlanRow({ item: i, maxOrderValue, onRequest, onOpenNegotiations }: { it
             <StatusBadge label={URGENCY[i.urgency].label} tone={URGENCY[i.urgency].tone} pulse={i.urgency === 'now'} />
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {formatNum(i.stock)} in stock{i.inbound ? ` + ${formatNum(i.inbound)} on the way` : ''} · reorder point {formatNum(i.reorderPoint)} · selling ~{i.forecastDaily}/day
-            {i.coverDays != null && <> · {i.coverDays} days of cover</>}
+            {formatNum(i.stock)} in stock · {formatNum(i.inbound)} on the way · reorder point {formatNum(i.reorderPoint)} · selling ~{i.forecastDaily}/day
+            {' · '}{coverText(i)}
             {i.stockoutDate && <> · <span className={cx(i.urgency === 'now' && 'font-medium text-danger')}>runs out around {shortDate(i.stockoutDate)}</span></>}
           </p>
         </div>

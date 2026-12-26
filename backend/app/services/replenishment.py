@@ -1,8 +1,10 @@
 """The replenishment engine: when to reorder, how much, and from whom.
 
-One engine feeds every place that talks about restocking: Overview
-recommendations, Inventory → Reorder plan, Suppliers → AI procurement selector,
-the Demand Forecast Agent's reorder quantity and the scheduled agent check.
+One engine feeds every place that talks about restocking or stock cover: the
+Inventory page, Overview, the reorder plan, reports and exports, Suppliers → AI
+procurement selector, the Demand Forecast Agent's reorder quantity and the
+scheduled agent check. Nothing else works out daily demand, days of cover, the
+run-out date or the stock status.
 
 Rules
 -----
@@ -19,6 +21,8 @@ Rules
 * Order quantity tops the position up to: demand over (lead time + 30-day
   review period) + safety stock, rounded up to the supplier's minimum order and
   capped at what the supplier has available.
+* Status: Critical = order now, Low Stock = order soon or a week or less on hand
+  while more is on the way, In Stock = neither. So it always agrees with the plan.
 * Supplier choice: lowest expected cost = unit price × the same reference
   quantity + expected stockout cost (lost gross margin on units that sell out
   before the delivery arrives). A quote that arrives after the stock runs out
@@ -32,7 +36,8 @@ All money is in paise.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from statistics import NormalDist
 from typing import Optional
@@ -41,11 +46,12 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import BundleItem, Escrow, Mandate, Product, Supplier, SupplierQuote
-from . import forecasting, intelligence
+from . import forecasting
 from .ledger import get_mandate
 from .metrics import ist_today
 
 REVIEW_DAYS = 30
+LOW_STOCK_DAYS = 7  # on hand; the reorder plan says "soon" at the same distance from the reorder point
 DEFAULT_LEAD_DAYS = 7  # used for the reorder point when no supplier has quoted
 INBOUND_STATUSES = ("pending", "locked", "dispatched")
 
@@ -128,56 +134,93 @@ def evaluate_quote(inp: Inputs, z: float, unit_price: int, lead_days: int, moq: 
     }
 
 
-def with_bundles(db: Session, p: Product, f: dict, ctx: forecasting.Context) -> tuple[list[float], float, float]:
+@dataclass
+class Book:
+    """What the engine needs to know about one business, loaded once and shared by all of its products."""
+    m: Mandate
+    today: date
+    ctx: forecasting.Context
+    products: dict[str, Product]
+    inbound: dict[str, list[dict]]
+    quotes: dict[str, list[tuple[SupplierQuote, Supplier]]]
+    contents: list[BundleItem]
+    _forecasts: dict[str, dict] = field(default_factory=dict)
+
+    def forecast(self, p: Product) -> dict:
+        if p.sku not in self._forecasts:
+            self._forecasts[p.sku] = forecasting.forecast(self.ctx, p, test=False)
+        return self._forecasts[p.sku]
+
+    def sold_in(self, sku: str) -> list[tuple[int, Product]]:
+        """The bundles on sale that use a product, with how many each one takes."""
+        found = [(i.quantity, self.products.get(i.bundle_sku)) for i in self.contents if i.component_sku == sku]
+        return [(q, b) for q, b in found if b is not None and not b.paused]
+
+    def components(self, bundle_sku: str) -> list[Product]:
+        found = [self.products.get(i.component_sku) for i in self.contents if i.bundle_sku == bundle_sku]
+        return [c for c in found if c is not None]
+
+
+def load(db: Session, business_id: int, m: Optional[Mandate] = None, today: Optional[date] = None) -> Book:
+    db.flush()
+    today = today or ist_today()
+    inbound: dict[str, list[dict]] = defaultdict(list)
+    for e in db.scalars(select(Escrow).where(Escrow.business_id == business_id, Escrow.status.in_(INBOUND_STATUSES)).order_by(Escrow.created_at)):
+        inbound[e.sku].append({"escrowId": e.id, "quantity": e.quantity, "status": e.status, "supplierName": e.supplier_name})
+    quotes: dict[str, list] = defaultdict(list)
+    for q, s in db.execute(select(SupplierQuote, Supplier).join(Supplier, Supplier.id == SupplierQuote.supplier_id).where(
+            or_(SupplierQuote.business_id.is_(None), SupplierQuote.business_id == business_id),
+            or_(Supplier.business_id.is_(None), Supplier.business_id == business_id),
+    ).order_by(SupplierQuote.unit_price, SupplierQuote.delivery_days)).all():
+        quotes[q.sku].append((q, s))
+    products = db.scalars(select(Product).where(Product.business_id == business_id).order_by(Product.id)).all()
+    return Book(m or get_mandate(db, business_id), today, forecasting.context(db, business_id, today), {p.sku: p for p in products},
+                inbound, quotes, list(db.scalars(select(BundleItem).where(BundleItem.business_id == business_id)).all()))
+
+
+def with_bundles(p: Product, book: Book) -> tuple[list[float], float, float]:
     """Daily demand and σ including the bundles that use this product, and how much of the first 30 days they add."""
+    f = book.forecast(p)
     predicted, variance, extra = list(f["predictedDaily"]), f["sigma"] ** 2, 0.0
-    rows = db.execute(select(BundleItem.quantity, Product).join(
-        Product, (Product.business_id == BundleItem.business_id) & (Product.sku == BundleItem.bundle_sku)).where(
-        BundleItem.business_id == p.business_id, BundleItem.component_sku == p.sku, Product.paused.is_(False))).all()
-    for qty, bundle in rows:
-        b = forecasting.forecast(ctx, bundle)
+    for qty, bundle in book.sold_in(p.sku):
+        b = book.forecast(bundle)
         predicted = [x + qty * y for x, y in zip(predicted, b["predictedDaily"])]
         variance += (qty * b["sigma"]) ** 2
         extra += qty * sum(b["predictedDaily"][:30])
     return predicted, math.sqrt(variance), extra
 
 
-def inbound_for(db: Session, business_id: int, sku: str) -> tuple[int, list[dict]]:
-    rows = db.scalars(select(Escrow).where(Escrow.business_id == business_id, Escrow.sku == sku,
-                                           Escrow.status.in_(INBOUND_STATUSES)).order_by(Escrow.created_at)).all()
-    return sum(e.quantity for e in rows), [{"escrowId": e.id, "quantity": e.quantity, "status": e.status,
-                                            "supplierName": e.supplier_name} for e in rows]
-
-
-def _quotes(db: Session, business_id: int, sku: str) -> list[tuple[SupplierQuote, Supplier]]:
-    return list(db.execute(select(SupplierQuote, Supplier).join(Supplier, Supplier.id == SupplierQuote.supplier_id).where(
-        SupplierQuote.sku == sku,
-        or_(SupplierQuote.business_id.is_(None), SupplierQuote.business_id == business_id),
-        or_(Supplier.business_id.is_(None), Supplier.business_id == business_id),
-    ).order_by(SupplierQuote.unit_price, SupplierQuote.delivery_days)).all())
+def stock_status(p: Product, urgency: str, on_hand_cover: Optional[float]) -> str:
+    if p.paused:
+        return "Paused"
+    if p.stock == 0:
+        return "Out of Stock"
+    if urgency == "now":
+        return "Critical"
+    if urgency == "soon" or (on_hand_cover is not None and on_hand_cover <= LOW_STOCK_DAYS):
+        return "Low Stock"
+    return "In Stock"
 
 
 def _short(name: str) -> str:
     return name.split("—")[0].strip()
 
 
-def plan_product(db: Session, p: Product, m: Optional[Mandate] = None, today: Optional[date] = None,
-                 ctx: Optional[forecasting.Context] = None) -> dict:
-    """The full replenishment decision for one product, with its reasons."""
-    m = m or get_mandate(db, p.business_id)
-    today = today or ist_today()
-    ctx = ctx or forecasting.context(db, p.business_id, today)
-    f = forecasting.forecast(ctx, p)
-    predicted, sigma, in_bundles = with_bundles(db, p, f, ctx)
+def plan_product(db: Session, p: Product, m: Optional[Mandate] = None, book: Optional[Book] = None) -> dict:
+    """The full replenishment decision for one product, with its reasons. Pass ``book`` when planning several."""
+    book = book or load(db, p.business_id, m)
+    m, today, f = book.m, book.today, book.forecast(p)
+    predicted, sigma, in_bundles = with_bundles(p, book)
     demand30 = f["demand30"] + round(in_bundles)
     level = sum(predicted[:7]) / 7 if predicted else 0.0
-    inbound, inbound_rows = inbound_for(db, p.business_id, p.sku)
+    inbound_rows = book.inbound.get(p.sku, [])
+    inbound = sum(r["quantity"] for r in inbound_rows)
     inp = Inputs(stock=p.stock, inbound=inbound, predicted=predicted, sigma=sigma,
                  service_level_pct=m.service_level_pct or 95, unit_margin=p.price - p.cost)
     z = z_score(inp.service_level_pct)
-    cover = cover_days(inp.position, predicted)
+    cover, on_hand = cover_days(inp.position, predicted), cover_days(p.stock, predicted)
 
-    rows = _quotes(db, p.business_id, p.sku)
+    rows = book.quotes.get(p.sku, [])
     valid = [(q, s) for q, s in rows if q.valid_till >= today]
     fastest = min((q.delivery_days for q, _ in valid), default=DEFAULT_LEAD_DAYS)
     ref = evaluate_quote(inp, z, 0, fastest, 0, None, 0)["need"]
@@ -237,7 +280,8 @@ def plan_product(db: Session, p: Product, m: Optional[Mandate] = None, today: Op
         {"label": "Lead time", "value": f"{lead} days" + (f" ({chosen['supplierShort']})" if chosen else " (no valid quote; default)")},
         {"label": "Safety stock", "value": f"{basis['safetyStock']:,} units"},
         {"label": "Reorder point", "value": f"{rop:,} units"},
-        {"label": "Days of cover", "value": f"{cover} days" if cover is not None else "No recent demand"},
+        {"label": "Days on hand", "value": f"{on_hand} days" if on_hand is not None else "No recent demand"},
+        *([{"label": f"Days including {inbound:,} on the way", "value": f"{cover} days"}] if inbound and cover is not None else []),
     ]
     if chosen:
         inputs.append({"label": "Chosen quote", "value": f"{chosen['supplierShort']} · {_inr(chosen['unitPrice'])}/unit · "
@@ -261,9 +305,9 @@ def plan_product(db: Session, p: Product, m: Optional[Mandate] = None, today: Op
         decision += " No valid supplier quote: request or import quotes."
 
     return {
-        "sku": p.sku, "name": p.name, "category": p.category, "icon": p.icon, "status": intelligence.stock_status(p),
+        "sku": p.sku, "name": p.name, "category": p.category, "icon": p.icon, "status": stock_status(p, urgency, on_hand),
         "stock": p.stock, "inbound": inbound, "inboundOrders": inbound_rows, "position": inp.position,
-        "forecastDaily": round(level, 1), "demand30": demand30, "coverDays": cover, "onHandCoverDays": cover_days(p.stock, predicted), "stockoutDate": stockout,
+        "forecastDaily": round(level, 1), "demand30": demand30, "coverDays": cover, "onHandCoverDays": on_hand, "stockoutDate": stockout,
         "leadTimeDays": lead, "safetyStock": basis["safetyStock"], "reorderPoint": rop, "orderUpTo": basis["orderUpTo"],
         "serviceLevelPct": inp.service_level_pct, "reorderQty": qty, "urgency": urgency, "paused": p.paused,
         "daysToReorderPoint": days_to_rop, "plannedQty": chosen["quantity"] if chosen else basis["need"],
@@ -288,14 +332,41 @@ def _quote_out(a: dict) -> dict:
 
 
 def plan(db: Session, business_id: int, *, include_paused: bool = False) -> list[dict]:
-    m = get_mandate(db, business_id)
-    today = ist_today()
-    ctx = forecasting.context(db, business_id, today)
-    stmt = select(Product).where(Product.business_id == business_id, Product.kind != "bundle").order_by(Product.id)
-    items = [plan_product(db, p, m, today, ctx) for p in db.scalars(stmt).all() if include_paused or not p.paused]
+    book = load(db, business_id)
+    items = [plan_product(db, p, book=book) for p in book.products.values() if p.kind != "bundle" and (include_paused or not p.paused)]
     order = {"now": 0, "soon": 1, "ok": 2}
     items.sort(key=lambda i: (order[i["urgency"]], i["coverDays"] if i["coverDays"] is not None else 10**6))
     return items
+
+
+VIEW = ("forecastDaily", "inbound", "onHandCoverDays", "coverDays", "stockoutDate", "status")
+
+
+def stock_views(db: Session, business_id: int, only: Optional[list[Product]] = None) -> dict[str, dict]:
+    """Daily demand, cover, run-out date and status by SKU: the plan's own figures, for every product or just ``only``.
+
+    A bundle lasts as long as the first of its products to run out, and is as urgent as its most urgent one."""
+    book, done = load(db, business_id), {}
+
+    def view(p: Product) -> dict:
+        if p.sku not in done:
+            done[p.sku] = _bundle_view(p) if p.kind == "bundle" else {k: v for k, v in plan_product(db, p, book=book).items() if k in VIEW}
+        return done[p.sku]
+
+    def _bundle_view(p: Product) -> dict:
+        parts = [view(c) for c in book.components(p.sku) if c.kind != "bundle"]
+        shortest = lambda k: min((v[k] for v in parts if v[k] is not None), default=None)  # noqa: E731
+        worst = next((s for s in ("Critical", "Low Stock") if any(v["status"] in (s, "Out of Stock") for v in parts)), "In Stock")
+        predicted = book.forecast(p)["predictedDaily"]
+        return {"forecastDaily": round(sum(predicted[:7]) / 7, 1) if predicted else 0.0, "inbound": 0, "onHandCoverDays": shortest("onHandCoverDays"),
+                "coverDays": shortest("coverDays"), "stockoutDate": shortest("stockoutDate"),
+                "status": "Paused" if p.paused else "Out of Stock" if p.stock == 0 else worst}
+
+    return {p.sku: view(p) for p in (only if only is not None else book.products.values())}
+
+
+def stock_view(db: Session, p: Product) -> dict:
+    return stock_views(db, p.business_id, [p])[p.sku]
 
 
 def _inr(paise: int) -> str:

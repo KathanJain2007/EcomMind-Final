@@ -1,5 +1,22 @@
 # Changelog
 
+## One answer for stock cover, and honest price reasons (2026-12-27)
+
+Inventory said the demo's LED Desk Lamp was Critical with 4 days of stock while the reorder plan said it was fine, because each worked out demand and cover its own way.
+
+### Changed
+- **The reorder plan is the only source** for expected daily sales, days of cover, run-out date and stock status (`backend/app/services/replenishment.py`). Inventory, the Overview, low-stock alerts, reports, exports and price suggestions all read it.
+- **Both facts are shown:** "X days on hand" and "Y days including N on the way".
+- **Status follows the plan.** Critical means order now. Low Stock means order soon, or 7 days or less on hand. A bundle takes the shortest cover and worst status of the products inside it.
+- **The plan is worked out once per request**, with a fixed number of database queries however many products there are.
+- `/api/products` returns `forecastDaily`, `inbound`, `onHandCoverDays`, `coverDays` and `stockoutDate` in place of `coverageDays`. `/api/analytics/inventory` and the summary's `needsAttention` are gone; the Overview counts from the product list.
+
+### Fixed
+- **"Covered for the next 30 days"** in the reorder plan was untrue for some products. It now says "N products don't need ordering yet" and shows the units on the way in each row.
+- **AI Insights shows the real reason for a suggested price.** It always said "About 2% above the cheapest channel", even when the price was held because stock was short.
+- **"Gross margin" beside the suggested price was a net margin.** It's now labelled that, with the channel it applies to.
+- **"At Reorder Point" in the inventory report** always showed 0. It now counts the products to order now.
+
 ## Commission depends on the price (2026-12-27)
 
 Amazon charges no referral fee on most products sold at ₹1,000 or less, and Flipkart none below ₹1,000. EcomMind charged one flat rate at every price, so it understated profit on cheaper products.

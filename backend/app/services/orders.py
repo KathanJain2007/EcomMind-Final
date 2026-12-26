@@ -17,10 +17,9 @@ from ..errors import ApiError
 from ..integrations import marketplaces as mk
 from ..models import MarketplaceListing, MarketplaceOrder, Product, ReturnStat, SalesChannelDaily, SalesDaily, StockMovement
 from ..security import new_id
-from . import cod, stock, unit_economics as ue
+from . import cod, replenishment, stock, unit_economics as ue
 from .ledger import IST, log_activity
 
-LOW_STOCK_DAYS = 7
 
 
 def inr(paise: int) -> str:
@@ -197,10 +196,12 @@ def place_order(db: Session, business_id: int, *, channel: str, sku: str, quanti
     if risk["confirm"]:
         log_activity(db, business_id, agent="EcomMind", action=f"Confirm COD order {order_id} before dispatch", product=p.name, status="warning",
                      detail=risk["confirmReason"], ref=order_id)
-    days = p.stock / p.avg_daily_sales if p.avg_daily_sales else None
-    if p.stock == 0 or (days is not None and days < LOW_STOCK_DAYS):
+    view = replenishment.stock_view(db, p)
+    days = view["onHandCoverDays"]
+    if p.stock == 0 or (days is not None and days <= replenishment.LOW_STOCK_DAYS):
         log_activity(db, business_id, agent="EcomMind", action=f"Low stock: {p.name}", product=p.name, status="warning",
-                     detail=f"{p.stock} units left" + (f" · about {days:.1f} days of cover" if days is not None else ""), ref=p.sku)
+                     detail=f"{p.stock} units left" + (f" · {days} days on hand" if days is not None else "")
+                     + (f" · {view['coverDays']} days including {view['inbound']:,} on the way" if view["inbound"] and view["coverDays"] is not None else ""), ref=p.sku)
     return o, False
 
 

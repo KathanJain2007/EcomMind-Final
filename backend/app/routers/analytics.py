@@ -28,7 +28,6 @@ def summary(days: int = Days, category: str | None = None, biz: Business = Depen
     m = metrics.summary(db, biz.id, days, category=category)
     pl = profit.totals(db, biz.id, metrics.window(days), category=category)
     pl_before = profit.totals(db, biz.id, metrics.window(days, 1), category=category)
-    statuses = [intelligence.stock_status(p) for p in products]
     mandate = get_mandate(db, biz.id)
     online = len(registry.service_agents())
     suppliers = db.scalar(select(func.count()).select_from(Supplier).where(
@@ -44,7 +43,6 @@ def summary(days: int = Days, category: str | None = None, biz: Business = Depen
                    "netProfit": metrics.delta_pct(pl["netProfit"], pl_before["netProfit"]),
                    "grossProfit": m["deltas"]["grossProfit"], "avgOrderValue": m["deltas"]["avgOrderValue"]},
         "productCount": len(products),
-        "needsAttention": sum(s in ("Critical", "Low Stock", "Out of Stock") for s in statuses),
         "inventoryValue": sum(p.stock * p.cost for p in products if p.kind != "bundle"),  # a bundle's units are its components'
         # The EcomMind core agent + the specialist agents in the registry, when not paused.
         "activeAgents": (online + 1) if agents_running else 0,
@@ -83,13 +81,6 @@ def by_channel(days: int = Days, category: str | None = None, biz: Business = De
             "channels": [{**c, **{k: net[c["channel"]][k] if c["channel"] in net else d for k, d in (("netProfit", 0), ("netMarginPct", None))}}
                          for c in metrics.by_channel(db, biz.id, w, category=category)],
             "total": metrics.totals(db, biz.id, w, category=category)}
-
-
-@router.get("/inventory")
-def inventory(biz: Business = Depends(current_business), db: Session = Depends(get_db)):
-    rows = db.scalars(select(Product).where(Product.business_id == biz.id).order_by(Product.id)).all()
-    return {"products": [{"sku": p.sku, "name": p.name, "stock": p.stock, "coverageDays": intelligence.coverage_days(p),
-                          "status": intelligence.stock_status(p)} for p in rows]}
 
 
 @router.get("/forecast/{sku}")
@@ -136,16 +127,17 @@ def logistics(biz: Business = Depends(current_business), db: Session = Depends(g
 def recommendations(biz: Business = Depends(current_business), db: Session = Depends(get_db)):
     """Restock recommendations from the replenishment engine, plus high-return pincodes."""
     from ..services import replenishment
-    from ..services.agent_runner import restock_in_progress
+    from ..services.agent_runner import restocks_in_progress
 
     out = []
     rows = db.scalars(select(Product).where(Product.business_id == biz.id).order_by(Product.id)).all()
+    under_way = restocks_in_progress(db, biz.id)
     for item in replenishment.plan(db, biz.id):
         soon = item["urgency"] == "soon" and item["bestQuote"] and item["plannedQty"] > 0
         if not soon and (item["urgency"] != "now" or item["reorderQty"] <= 0):
             continue
         q = item["quote"] or item["bestQuote"]
-        busy = restock_in_progress(db, biz.id, item["sku"])
+        busy = under_way.get(item["sku"])
         if soon and busy:  # a restock is already under way; planning another now would double-order
             continue
         cover = item["coverDays"]
@@ -191,11 +183,12 @@ def _inr(paise: int) -> str:
 def reorder_plan(biz: Business = Depends(current_business), db: Session = Depends(get_db)):
     """What to reorder now, from the replenishment engine, with the total against the seller's limits."""
     from ..services import replenishment
-    from ..services.agent_runner import restock_in_progress
+    from ..services.agent_runner import restocks_in_progress
 
     items = replenishment.plan(db, biz.id)
+    under_way = restocks_in_progress(db, biz.id)
     for i in items:
-        i["inProgress"] = restock_in_progress(db, biz.id, i["sku"])
+        i["inProgress"] = under_way.get(i["sku"])
     planned = [i for i in items if i["quote"] and not i["inProgress"]]
     m = get_mandate(db, biz.id)
     db.commit()
