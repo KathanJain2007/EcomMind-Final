@@ -5,7 +5,7 @@ import zipfile
 from datetime import date, datetime, timezone
 
 import pytest
-from sqlalchemy import Integer, LargeBinary, func, insert, select
+from sqlalchemy import JSON, Integer, LargeBinary, func, insert, select
 
 from app import db as dbmod
 from app.config import settings
@@ -62,7 +62,9 @@ def fill_every_table(uid: int, bid: int) -> None:
                         q = q.where(ref.table.c.business_id == bid)
                     values[c.name] = uid if ref.table.name == "users" else s.scalar(q.limit(1))
                 elif c.default is None and not c.nullable and not (c.primary_key and isinstance(c.type, Integer)):
-                    kind = bytes if isinstance(c.type, LargeBinary) else datetime if isinstance(c.type, UTCDateTime) else c.type.python_type
+                    # SQLAlchemy 2.1 reports a JSON column's Python type as object (2.0 said dict), so name it here.
+                    kind = (bytes if isinstance(c.type, LargeBinary) else datetime if isinstance(c.type, UTCDateTime)
+                            else dict if isinstance(c.type, JSON) else c.type.python_type)
                     values[c.name] = {str: f"x{bid}", int: 1, float: 1.0, bool: True, bytes: b"x", dict: {}, list: [],
                                       date: date(2026, 1, 1), datetime: datetime.now(timezone.utc)}[kind]
             s.execute(insert(t).values(**values))

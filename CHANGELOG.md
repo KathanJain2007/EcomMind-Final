@@ -1,5 +1,14 @@
 # Changelog
 
+## Clean baseline and project rules (2026-12-27)
+
+### Added
+- **`CLAUDE.md`**, the rules every change follows, and the four checks to run.
+
+### Fixed
+- **Two account deletion tests** stopped with an error on the library versions the live site uses. SQLAlchemy 2.1 no longer names the type of a JSON column. What the tests check is unchanged, and no app code changed.
+- **Stale documents.** Sign-up accepts any email domain, not only Gmail. The architecture PDF is marked as historical. The landing page notes describe the current page.
+
 ## Ready to send email (2026-12-26)
 
 ### Changed

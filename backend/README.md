@@ -1,4 +1,4 @@
-# EcomMind API (FastAPI + SQLite)
+# EcomMind API (FastAPI, SQLite or Postgres)
 
 ## Run it
 
@@ -22,7 +22,16 @@ use **Demo Login**.
 
 ```bash
 cd backend && python -m pytest -q        # API: auth, GSTIN, places, agent calls, RFQs, escrow, analytics, activity
-cd .. && npm test                          # browser-side email + GSTIN validators (same cases)
+cd .. && npm test                          # front end, including the browser-side email + GSTIN validators (same cases)
+```
+
+The live site runs Python 3.12 with the exact versions in `api/requirements.txt`. `requirements.txt` here
+allows a range, so an older Python can quietly install older libraries. Before merging a backend change,
+run the tests on the live versions too:
+
+```bash
+python3.12 -m venv .venv-live && .venv-live/bin/pip install -r ../api/requirements.txt "pytest>=8,<9"
+.venv-live/bin/python -m pytest -q
 ```
 
 ## Configuration (`backend/.env`)
@@ -37,14 +46,14 @@ cd .. && npm test                          # browser-side email + GSTIN validato
 | `LOCATION_VERIFICATION_REQUIRED` | `true` = onboarding needs a location picked from suggestions. |
 | `EMAIL_VERIFICATION` | `off`, `optional` (default) or `required`. |
 | `ADMIN_EMAIL` | The one account that can open the Users page (`/admin`), after signing in with Google. Empty = nobody. |
-| `SMTP_*` | Mail server for verification codes. If unset, the app says no code was sent. |
+| `SMTP_*` | Mail server for verification and password reset codes. Gmail needs `SMTP_HOST`, `SMTP_USERNAME` and `SMTP_PASSWORD` (see `.env.example`). If unset, the app says no code was sent. |
 | `AGENT_TIMEOUT_SECONDS` | Service-agent calls slower than this fail without charge. |
 | `AMAZON_SP_API_*`, `FLIPKART_APP_*`, `MEESHO_SUPPLIER_API_KEY`, `SHOPIFY_*`, `META_*` | Reserved for marketplace API adapters (none built yet; see `app/integrations/marketplaces.py`). Setting them does not mark a channel as connected. |
 
 ## Design notes
 
 * **Money** is stored as integer paise. Wallet balance is the sum of the ledger, never a stored number.
-* **Email**: Gmail only (`app/validation/email.py`, mirrored in `src/lib/validation/email.ts`). Accounts are unique on the canonical Gmail address, so `a.b+shop@gmail.com` and `ab@gmail.com` can't register twice.
+* **Email**: any domain that can receive mail (`app/validation/email.py`, mirrored in `src/lib/validation/email.ts`); reserved names such as `example.com` are refused. Accounts are unique on a canonical address. For Gmail that drops dots and `+tag`, so `a.b+shop@gmail.com` and `ab@gmail.com` can't register twice; other providers' addresses are only lower-cased.
 * **Passwords**: scrypt with a per-password salt. Sessions are random tokens in an httpOnly cookie; only their hash is stored. Passwords, tokens and request bodies are never logged.
 * **GSTIN**: structure, state code, PAN, holder type, entity code, `Z` and the mod-36 check character are validated (`app/validation/gstin.py`). This is format validation only; nothing is checked with the GST portal, and the UI says so. GSTIN is unique per business, full value only on the owner-only `/api/business/profile`.
 * **Agent calls** (`app/services/agent_calls.py`): one row per logical call keyed by `Idempotency-Key`. The counter increment (`calls_served = calls_served + 1`), wallet debit and success mark commit together under `BEGIN IMMEDIATE`. Failed, rejected and timed-out calls are recorded but never charged or counted.
