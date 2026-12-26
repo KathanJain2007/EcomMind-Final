@@ -59,10 +59,10 @@ class Settings:
 
     email_verification: str = field(default_factory=lambda: os.environ.get("EMAIL_VERIFICATION", "optional").strip().lower())
     smtp_host: str = field(default_factory=lambda: os.environ.get("SMTP_HOST", "").strip())
-    smtp_port: int = field(default_factory=lambda: int(os.environ.get("SMTP_PORT", "587")))
-    smtp_username: str = field(default_factory=lambda: os.environ.get("SMTP_USERNAME", ""))
+    smtp_port: int = field(default_factory=lambda: int(os.environ.get("SMTP_PORT", "").strip() or 587))
+    smtp_username: str = field(default_factory=lambda: os.environ.get("SMTP_USERNAME", "").strip())
     smtp_password: str = field(default_factory=lambda: os.environ.get("SMTP_PASSWORD", ""))
-    smtp_from: str = field(default_factory=lambda: os.environ.get("SMTP_FROM", ""))
+    smtp_from: str = field(default_factory=lambda: os.environ.get("SMTP_FROM", "").strip())
     smtp_starttls: bool = field(default_factory=lambda: _bool("SMTP_STARTTLS", True))
 
     # Vercel Cron sends "Authorization: Bearer <CRON_SECRET>". Without it the cron endpoint refuses every call.
@@ -72,7 +72,12 @@ class Settings:
 
     @property
     def email_provider_configured(self) -> bool:
-        return bool(self.smtp_host and self.smtp_from)
+        return bool(self.smtp_host and self.smtp_sender)
+
+    @property
+    def smtp_sender(self) -> str:
+        """SMTP_FROM, or the login address when that's an email address, as it is with Gmail."""
+        return self.smtp_from or (f"EcomMind <{self.smtp_username}>" if "@" in self.smtp_username else "")
 
 
 settings = Settings()

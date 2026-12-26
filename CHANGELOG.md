@@ -1,5 +1,16 @@
 # Changelog
 
+## Ready to send email (2026-12-26)
+
+### Changed
+- **Gmail needs only three settings:** `SMTP_HOST`, `SMTP_USERNAME` and `SMTP_PASSWORD`. The app password works however it is pasted.
+- **Sign-up emails a code only when it will ask for it** (`EMAIL_VERIFICATION=required`).
+- **Password reset requests are limited** to 20 an hour from one network.
+
+### Fixed
+- **The mail server's certificate is checked** before the password is sent to it.
+- **A mistyped mail password** no longer breaks sign-up. The reason for a failed email is logged, without the address.
+
 ## Download the app from the dashboard (2026-12-25)
 
 ### Added
