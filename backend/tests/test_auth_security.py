@@ -238,7 +238,9 @@ def test_google_sign_up_then_sign_in(client, google):
     assert r.status_code == 200 and r.json()["created"] is False and r.json()["user"]["id"] == me["user"]["id"]
 
 
-def test_google_signs_into_an_existing_verified_password_account(client, google, mail):
+def test_google_signs_into_an_existing_verified_password_account(client, google, mail, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "email_verification", "required")
     uid = register(client).json()["user"]["id"]
     assert client.post("/api/auth/verification/confirm", json={"code": code_in(mail)}).json() == {"verified": True}
     client.post("/api/auth/logout")
@@ -454,6 +456,8 @@ def test_reset_codes_cannot_be_brute_forced_by_requesting_new_ones(client, mail,
 
 def test_verification_resend_has_a_daily_limit(client, mail, monkeypatch):
     from app.routers import auth as auth_router
+    from app.config import settings
+    monkeypatch.setattr(settings, "email_verification", "required")
     monkeypatch.setattr(auth_router, "CODE_RESEND_SECONDS", 0)
     register(client)  # sends the first code
     for _ in range(auth_router.CODES_PER_DAY - 1):

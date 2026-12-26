@@ -45,6 +45,10 @@ SIGNUPS_PER_HOUR = 30
 SIGNUP_TAKEN_PER_HOUR = 10
 SIGNUP_KEY = "signup:attempt"
 SIGNUP_TAKEN_KEY = "signup:taken"
+# Reset codes one network may ask for per hour, for any address. Sending takes a moment, so a slow answer
+# hints that an account exists; this stops long lists being tested that way, and protects the mailbox.
+FORGOTS_PER_HOUR = 20
+FORGOT_KEY = "password:forgot"
 
 
 class RegisterIn(BaseModel):
@@ -239,7 +243,8 @@ def register(body: RegisterIn, request: Request, response: Response, db: Session
     log.info("user registered id=%s", user.id)
     # Prove the inbox is real and theirs: send the 6-digit code straight away.
     sent = False
-    if settings.email_verification != "off" and settings.email_provider_configured:
+    # Only when sign-up goes on to ask for it: a code nobody asks for is just confusing.
+    if needs_verification(user) and settings.email_provider_configured:
         code = _issue_code(db, user, "verify")
         try:
             email_sender.send_verification_code(user.email, code)
@@ -444,12 +449,18 @@ FORGOT_MESSAGE = "If an EcomMind account uses that email address, we've sent it 
 
 
 @router.post("/password/forgot")
-def forgot_password(body: ForgotIn, db: Session = Depends(get_db)):
+def forgot_password(body: ForgotIn, request: Request, db: Session = Depends(get_db)):
     """Always gives the same answer, so it can't be used to find out which email addresses have accounts."""
     email = _check_email(body.email)
     if not settings.email_provider_configured:
         raise ApiError(503, "email_provider_not_configured",
                        "Password reset needs email, and no email provider is set up on this server yet.")
+    ip = login_guard.client_ip(request)
+    if login_guard.count_recent(db, FORGOT_KEY, ip, timedelta(hours=1)) >= FORGOTS_PER_HOUR:
+        raise ApiError(429, "too_many_resets", "Too many password reset requests from this network. Try again in an hour.",
+                       headers={"Retry-After": "3600"})
+    login_guard.note(db, FORGOT_KEY, ip)
+    db.commit()
     user = db.scalar(select(User).where(User.email_canonical == email.canonical))
     if user and not user.is_demo:
         code = _issue_code(db, user, "reset")

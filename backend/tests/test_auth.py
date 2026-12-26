@@ -108,6 +108,7 @@ def test_email_verification_with_provider(client, monkeypatch):
     monkeypatch.setattr(settings, "smtp_host", "smtp.example.test")
     monkeypatch.setattr(settings, "smtp_from", "noreply@example.test")
     monkeypatch.setattr(email_sender, "deliver", lambda msg: sent.update(body=msg.get_content(), to=msg["To"]))
+    monkeypatch.setattr(settings, "email_verification", "required")
     assert register(client).json()["verificationSent"] is True  # sign-up sends the code straight away
     assert sent["to"] == "seller.one@gmail.com"
     assert client.post("/api/auth/verification/send").status_code == 429  # no second code within a minute
