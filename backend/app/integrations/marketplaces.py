@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Callable, Optional
 
 
@@ -16,7 +17,7 @@ from typing import Callable, Optional
 class Channel:
     id: str
     name: str
-    commission_pct: float  # of the order value
+    commission_pct: float  # of the order value; services/unit_economics.commission_rate says when it applies
     fixed_fee: int  # paise per order
     credential_env: tuple[str, ...] = field(default_factory=tuple)
     docs: str = ""
@@ -26,16 +27,31 @@ class Channel:
     deducts_shipping: bool = False
     deducts_tax: bool = False
     payout_days: int = 7  # payout expected this many days after delivery
+    zero_commission_upto: Optional[int] = None  # paise: no commission on a unit sold at this price or less
+    reviewed: Optional[date] = None  # when the commission default was last checked against the channel's own published fees
 
 
+FEES_REVIEWED = date(2026, 12, 27)
+
+
+# Default commissions, from each channel's public page on FEES_REVIEWED:
+#   Amazon    0% up to and including ₹1,000 in most categories (sell.amazon.in/fees-and-pricing); 14.5% stands in for the
+#             category rates above it, which run from about 3% to 16%.
+#   Flipkart  0% below ₹1,000 in every category (seller.flipkart.com/fees-and-commission). Fashion pays 0% at any price:
+#             set 0% on those listings. 12% stands in for the category rates.
+#   Meesho    0% in every category (supplier.meesho.com/pricing).
+#   Shopify   2% on the Basic plan with an outside payment gateway (shopify.com/pricing); the gateway's own charge isn't included.
+# Instagram's rate hasn't been confirmed, so it has no review date. Fixed fees and shipping are rough estimates everywhere.
 CHANNELS: dict[str, Channel] = {c.id: c for c in [
     Channel("amazon", "Amazon India", 14.5, 25_00, ("AMAZON_SP_API_CLIENT_ID", "AMAZON_SP_API_CLIENT_SECRET", "AMAZON_SP_API_REFRESH_TOKEN"),
-            "Amazon Selling Partner API (Seller Central developer registration)", deducts_shipping=True, deducts_tax=True, payout_days=14),
+            "Amazon Selling Partner API (Seller Central developer registration)", deducts_shipping=True, deducts_tax=True, payout_days=14,
+            zero_commission_upto=1000_00, reviewed=FEES_REVIEWED),
     Channel("flipkart", "Flipkart", 12.0, 20_00, ("FLIPKART_APP_ID", "FLIPKART_APP_SECRET"), "Flipkart Marketplace Seller API",
-            deducts_shipping=True, deducts_tax=True, payout_days=14),
-    Channel("meesho", "Meesho", 1.5, 5_00, ("MEESHO_SUPPLIER_API_KEY",), "Meesho supplier panel API access",
-            deducts_shipping=True, deducts_tax=True, payout_days=14),
-    Channel("shopify", "Shopify Storefront", 2.0, 0, ("SHOPIFY_STORE_DOMAIN", "SHOPIFY_ADMIN_API_TOKEN"), "Shopify Admin API custom app"),
+            deducts_shipping=True, deducts_tax=True, payout_days=14, zero_commission_upto=999_99, reviewed=FEES_REVIEWED),
+    Channel("meesho", "Meesho", 0.0, 5_00, ("MEESHO_SUPPLIER_API_KEY",), "Meesho supplier panel API access",
+            deducts_shipping=True, deducts_tax=True, payout_days=14, reviewed=FEES_REVIEWED),
+    Channel("shopify", "Shopify Storefront", 2.0, 0, ("SHOPIFY_STORE_DOMAIN", "SHOPIFY_ADMIN_API_TOKEN"), "Shopify Admin API custom app",
+            reviewed=FEES_REVIEWED),
     Channel("instagram", "Instagram Shopping", 5.0, 0, ("META_COMMERCE_ACCESS_TOKEN", "META_CATALOG_ID"), "Meta Commerce Manager catalog API"),
 ]}
 

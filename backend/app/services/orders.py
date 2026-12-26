@@ -80,8 +80,10 @@ def listing_stats(db: Session, business_id: int) -> dict[str, dict]:
     return out
 
 
-def listing_out(l: MarketplaceListing, p: Optional[Product], stats: dict, available: stock.Availability) -> dict:
-    ch = mk.get(l.channel)
+def listing_out(l: MarketplaceListing, p: Optional[Product], stats: dict, available: stock.Availability,
+                channels: dict[str, mk.Channel]) -> dict:
+    """``channels`` holds the seller's fee rates (unit_economics.channels)."""
+    ch = channels.get(l.channel)
     st = stats.get(l.id, {"orders": 0, "units": 0, "revenue": 0})
     units = available.on(p.sku, l.channel) if p else 0  # what this channel can sell
     status = l.status
@@ -93,7 +95,8 @@ def listing_out(l: MarketplaceListing, p: Optional[Product], stats: dict, availa
             "productName": p.name if p else l.sku, "title": l.title, "price": price_on(l, p) if p else 0,
             "ownPrice": l.price is not None, "cataloguePrice": p.price if p else 0, "mrp": l.mrp,
             "stock": units, "totalStock": p.stock if p else 0, "status": status, "listingStatus": l.status, "externalListingId": l.external_listing_id,
-            "commissionPct": ch.commission_pct if ch else 0, "ordersCount": st["orders"], "unitsSold": st["units"],
+            "commissionPct": ue.rate_on(ue.for_listing(ch, l.commission_pct), price_on(l, p)) if ch and p else 0,
+            "ownCommissionPct": l.commission_pct, "ordersCount": st["orders"], "unitsSold": st["units"],
             "revenue": st["revenue"], "createdAt": l.created_at.isoformat(), "updatedAt": l.updated_at.isoformat()}
 
 
@@ -134,9 +137,10 @@ def order_out(o: MarketplaceOrder) -> dict:
 
 
 def order_money(p: Product, ch: mk.Channel, unit_price: int, quantity: int, gross: Optional[int] = None) -> dict:
-    """The amounts stored on an order when it is recorded, at the seller's fee rates for the channel."""
+    """The amounts stored on an order when it is recorded. ``ch`` holds the fees this product pays there
+    (unit_economics.product_channels). Commission goes by what one unit sold for."""
     gross = unit_price * quantity if gross is None else gross
-    commission = round(gross * ch.commission_pct / 100) + ch.fixed_fee
+    commission = round(gross * ue.rate_on(ch, gross / quantity) / 100) + ch.fixed_fee
     shipping, packaging = ch.shipping_per_unit * quantity, mk.PACKAGING_PER_UNIT * quantity
     tax = round(gross * p.gst_rate / (100 + p.gst_rate))
     return {"quantity": quantity, "unit_price": unit_price, "unit_cost": p.cost, "gross_amount": gross, "commission": commission,
@@ -165,7 +169,7 @@ def place_order(db: Session, business_id: int, *, channel: str, sku: str, quanti
     if listing.status != "active" or p.paused:
         raise ApiError(409, "listing_paused", f"The {ch.name} listing for {p.name} is paused.")
 
-    money = order_money(p, ch, price_on(listing, p), quantity)
+    money = order_money(p, ue.for_listing(ch, listing.commission_pct), price_on(listing, p), quantity)
     risk = cod.assess(db, p, pincode=customer_pincode, payment=payment_method, quantity=quantity, gross=money["gross_amount"])
     if risk["blocked"]:
         raise ApiError(422, "prepaid_only", f"Your rule for pincodes starting {risk['rule']['prefix']} allows prepaid orders only.",

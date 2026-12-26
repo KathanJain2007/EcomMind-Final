@@ -188,7 +188,7 @@ def _reprice(r: _Run, p: Product, level: int) -> None:
 def _hold_margin(r: _Run, p: Product, level: int) -> None:
     """Equal-margin products: move channels that drifted from the target margin back to it."""
     m = get_mandate(r.db, r.biz.id)
-    channels = ue.channels(r.db, r.biz.id)
+    channels = ue.product_channels(r.db, p)
     target = p.target_net_margin_pct
     for l in channel_pricing.listings_for(r.db, p):
         c, price = channels[l.channel], l.price or p.price

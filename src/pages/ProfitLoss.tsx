@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { useApp } from '@/store/AppContext'
 import { buildUrl, useApiQuery, useDataStore } from '@/store/DataStore'
 import { api, ApiError, type ApiProduct } from '@/lib/api'
-import { COST_LINES, monthLabel, type ChannelFeeRow, type PnlLines, type PnlReport } from '@/lib/finance'
+import { COST_LINES, commissionText, limitText, monthLabel, type ChannelFeeRow, type PnlLines, type PnlReport } from '@/lib/finance'
 import { CHART_ANIMATE, GRID_STROKE, tooltipStyle } from '@/lib/chartTheme'
 import { cx, downloadCSV, formatNum, formatPaise, signedDelta } from '@/lib/format'
 import { ChartCard, ChartEmpty, ChartSkeleton, EmptyState, MetricCard, PageHeader, PanelError, StatusBadge } from '@/components/common'
@@ -183,22 +183,27 @@ export default function ProfitLoss() {
       <Card className="card-surface mb-4 gap-0 overflow-hidden py-0">
         <div className="border-b border-border px-5 py-3.5">
           <h2 className="text-[15px] font-semibold">Channel fee rates</h2>
-          <p className="text-xs text-muted-foreground">Estimates until you enter the rates from your own rate card. They change profit, channel prices and new orders; recorded orders keep the fees they were saved with.</p>
+          <p className="text-xs text-muted-foreground">Estimates until you enter the rates from your own rate card. They change profit, channel prices and new orders; recorded orders keep the fees they were saved with. If one product pays a different commission, set it on that listing under Selling / Marketplaces.</p>
         </div>
         <Table>
           <TableHeader>
             <TableRow className="border-border hover:bg-transparent">
-              {['Channel', 'Commission', 'Fee per order', 'Shipping per unit', 'Source', ''].map((h, i) => <TableHead key={i} className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{h}</TableHead>)}
+              {['Channel', 'Commission', 'Fee per order', 'Shipping per unit', ''].map((h, i) => <TableHead key={i} className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{h}</TableHead>)}
             </TableRow>
           </TableHeader>
           <TableBody>
             {(r?.fees ?? []).map((f) => (
               <TableRow key={f.channel} className="border-border">
-                <TableCell className="whitespace-nowrap text-sm font-medium">{f.name}</TableCell>
-                <TableCell className="tabular text-sm">{f.commissionPct}%</TableCell>
+                <TableCell className="text-sm font-medium">
+                  <span className="mb-1 block whitespace-nowrap">{f.name}</span>
+                  <StatusBadge label={f.custom ? 'Your rate' : 'Estimate'} tone={f.custom ? 'info' : 'neutral'} />
+                </TableCell>
+                <TableCell className="tabular text-sm">
+                  {commissionText(f)}
+                  {!f.custom && <span className="mt-1 block w-48 whitespace-normal text-[11px] text-muted-foreground">Estimate. Check your rate card. {reviewedText(f)}</span>}
+                </TableCell>
                 <TableCell className="tabular text-sm">{formatPaise(f.fixedFee)}</TableCell>
                 <TableCell className="tabular text-sm">{formatPaise(f.shippingPerUnit)}</TableCell>
-                <TableCell><StatusBadge label={f.custom ? 'Your rate' : 'Estimate'} tone={f.custom ? 'info' : 'neutral'} /></TableCell>
                 <TableCell className="text-right"><Button variant="ghost" size="sm" onClick={() => setEditing(f)} aria-label={`Edit ${f.name} fee rates`}><Pencil className="h-3.5 w-3.5" aria-hidden /> Edit</Button></TableCell>
               </TableRow>
             ))}
@@ -251,22 +256,27 @@ function SplitTableRow({ label, sub, v, total }: { label: string; sub?: string; 
   )
 }
 
+const reviewedText = (f: ChannelFeeRow) => (f.reviewedOn
+  ? `Commission last reviewed ${new Date(`${f.reviewedOn}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}.`
+  : 'We haven’t confirmed this commission.')
+
 function FeeDialog({ fee, onClose }: { fee: ChannelFeeRow; onClose: () => void }) {
   const store = useDataStore()
-  const [form, setForm] = useState({ commission: String(fee.commissionPct), fixed: String(fee.fixedFee / 100), shipping: String(fee.shippingPerUnit / 100) })
+  const [form, setForm] = useState({ commission: String(fee.commissionPct), free: fee.zeroCommissionUpTo ? String(fee.zeroCommissionUpTo / 100) : '', fixed: String(fee.fixedFee / 100), shipping: String(fee.shippingPerUnit / 100) })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const n = (v: string) => (v.trim() === '' ? NaN : Number(v))
   const [commission, fixed, shipping] = [n(form.commission), n(form.fixed), n(form.shipping)]
+  const free = form.free.trim() === '' ? 0 : Number(form.free) // blank = commission at every price
 
   const save = async (reset: boolean) => {
-    if (!reset && ![commission, fixed, shipping].every((v) => Number.isFinite(v) && v >= 0)) { setError('Enter 0 or more in every field.'); return }
+    if (!reset && ![commission, fixed, shipping, free].every((v) => Number.isFinite(v) && v >= 0)) { setError('Enter 0 or more in every field.'); return }
     if (!reset && commission > 60) { setError('Commission can be at most 60%.'); return }
     setBusy(true)
     setError(null)
     try {
       await api(`/api/channel-fees/${fee.channel}`, reset ? { method: 'DELETE' }
-        : { method: 'PUT', body: { commissionPct: commission, fixedFee: Math.round(fixed * 100), shippingPerUnit: Math.round(shipping * 100) } })
+        : { method: 'PUT', body: { commissionPct: commission, zeroCommissionUpTo: Math.round(free * 100), fixedFee: Math.round(fixed * 100), shippingPerUnit: Math.round(shipping * 100) } })
       store.invalidate('analytics', 'products', 'orders', 'activity')
       toast.success(reset ? `${fee.name} is back to the estimated rates` : `${fee.name} rates saved`, { description: 'Profit and channel margins now use them.' })
       onClose()
@@ -294,7 +304,8 @@ function FeeDialog({ fee, onClose }: { fee: ChannelFeeRow; onClose: () => void }
           <DialogDescription className="text-xs">Copy these from your marketplace rate card, before the 18% GST charged on fees.</DialogDescription>
         </DialogHeader>
         <form id="fee-form" className="space-y-3" onSubmit={(e) => { e.preventDefault(); void save(false) }}>
-          {field('commission', 'Commission on the sale', '%', `${fee.estimate.commissionPct}%`)}
+          {field('commission', 'Commission on the sale', '%', `${fee.estimate.commissionPct}%. ${reviewedText(fee)}`)}
+          {field('free', 'No commission up to this price (leave blank if it always applies)', '₹', fee.estimate.zeroCommissionUpTo ? `no commission ${limitText(fee.estimate.zeroCommissionUpTo)}` : 'always applies')}
           {field('fixed', 'Fixed fee per order', '₹', formatPaise(fee.estimate.fixedFee))}
           {field('shipping', 'Shipping per unit', '₹', formatPaise(fee.estimate.shippingPerUnit))}
           {error && <p role="alert" className="text-xs text-danger">{error}</p>}

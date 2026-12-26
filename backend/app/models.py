@@ -514,6 +514,7 @@ class MarketplaceListing(Base):
     title: Mapped[str] = mapped_column(String(200))
     mrp: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise
     price: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise; NULL = sells at the catalogue price
+    commission_pct: Mapped[Optional[float]] = mapped_column(Float)  # this listing's own rate at any price; NULL = the channel's rule
     status: Mapped[str] = mapped_column(String(12), default="active")  # active | paused
     external_listing_id: Mapped[Optional[str]] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
@@ -601,6 +602,7 @@ class ChannelFee(Base):
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
     channel: Mapped[str] = mapped_column(String(20))
     commission_pct: Mapped[float] = mapped_column(Float)
+    zero_commission_upto: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise; NULL = the channel's default, 0 = switched off
     fixed_fee: Mapped[int] = mapped_column(BigInteger)  # paise per order
     shipping_per_unit: Mapped[int] = mapped_column(BigInteger)  # paise
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)

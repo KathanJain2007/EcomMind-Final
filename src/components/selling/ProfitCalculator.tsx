@@ -9,6 +9,7 @@ import { useState } from 'react'
 import { Calculator, Crown, Info, RotateCcw } from 'lucide-react'
 import type { Product } from '@/data/demo'
 import { cx, formatINR } from '@/lib/format'
+import { commissionText, type FeeRates } from '@/lib/finance'
 import { unitEconomics } from '@/lib/unitEconomics'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -16,14 +17,16 @@ import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
-export interface ChannelFees { id: string; name: string; commissionPct: number; fixedFee: number /* paise per order */; shippingPerUnit: number /* paise */ }
+export interface ChannelFees extends FeeRates { id: string; name: string }
+/** A listing's own commission, which applies at every price. */
+export interface ListingRate { channel: string; sku: string; ownCommissionPct: number | null }
 
 // Defaults match the backend's estimates for recorded orders (integrations/marketplaces.py).
 const DEFAULTS = { packaging: 15, gstPct: 18, targetMarginPct: 15 }
 
 const rs = (v: number) => formatINR(v, { decimals: Math.abs(v) < 1000 && Math.round(v) !== v ? 2 : 0 })
 
-export function ProfitCalculator({ products, channels }: { products: Product[]; channels: ChannelFees[] }) {
+export function ProfitCalculator({ products, channels, listings }: { products: Product[]; channels: ChannelFees[]; listings: ListingRate[] }) {
   const [sku, setSku] = useState(products[0]?.sku ?? '')
   const product = products.find((p) => p.sku === sku) ?? products[0]
   const fresh = (p?: Product) => ({
@@ -41,7 +44,14 @@ export function ProfitCalculator({ products, channels }: { products: Product[]; 
   const invalid = Object.values(inputs).some((v) => v !== null && (Number.isNaN(v) || v < 0)) || inputs.price <= 0 || inputs.returnRatePct > 100 || inputs.targetMarginPct >= 100
 
   const rows = invalid ? [] : channels
-    .map((c) => ({ c, e: unitEconomics({ ...inputs, shipping: inputs.shipping ?? c.shippingPerUnit / 100, commissionPct: c.commissionPct, fixedFee: c.fixedFee / 100 }) }))
+    .map((channel) => {
+      const own = listings.find((l) => l.channel === channel.id && l.sku === product?.sku)?.ownCommissionPct
+      return own == null ? { c: channel, own: false } : { c: { ...channel, commissionPct: own, zeroCommissionUpTo: null }, own: true }
+    })
+    .map(({ c, own }) => ({ c, own, e: unitEconomics({
+      ...inputs, shipping: inputs.shipping ?? c.shippingPerUnit / 100, commissionPct: c.commissionPct, fixedFee: c.fixedFee / 100,
+      zeroCommissionUpTo: c.zeroCommissionUpTo == null ? null : c.zeroCommissionUpTo / 100,
+    }) }))
     .sort((a, b) => b.e.net - a.e.net)
   const best = rows[0]
   const worst = rows[rows.length - 1]
@@ -128,11 +138,12 @@ export function ProfitCalculator({ products, channels }: { products: Product[]; 
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ c, e }, i) => (
+                {rows.map(({ c, own, e }, i) => (
                   <tr key={c.id} className="border-b border-border/60 last:border-0">
                     <td className="px-4 py-3">
                       <p className="flex items-center gap-1.5 font-semibold">{c.name}{i === 0 && rows.length > 1 && <Crown className="h-3.5 w-3.5 text-success" aria-label="Most profitable" />}</p>
-                      <p className="text-[10px] text-muted-foreground">{c.commissionPct}% + {formatINR(c.fixedFee / 100)} per order</p>
+                      <p className="text-[10px] text-muted-foreground">{e.commissionPct}% + {formatINR(c.fixedFee / 100)} per order{own && ' · this listing’s rate'}</p>
+                      {!!c.zeroCommissionUpTo && c.commissionPct > 0 && <p className="text-[10px] text-muted-foreground">{commissionText(c)}</p>}
                     </td>
                     <td className="px-2 py-3 text-right">
                       <p className={cx('tabular font-bold', e.net >= 0 ? 'text-success' : 'text-danger')}>{rs(e.net)}</p>
@@ -156,8 +167,8 @@ export function ProfitCalculator({ products, channels }: { products: Product[]; 
 
         <p className="flex items-start gap-2 text-[11px] leading-relaxed text-muted-foreground">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-          Same model as Profit &amp; Loss: commission on the order value plus a fixed fee per order, GST included in the price, and per-unit
-          shipping and packaging. A returned unit is refunded, so its margin is lost, and it pays shipping back.
+          Same model as Profit &amp; Loss: commission on the order value plus a fixed fee per order. Some channels charge no
+          commission up to a price limit, so a price just above it can earn less than one just below. GST is included in the price, and shipping and packaging. A returned unit is refunded, so its margin is lost, and it pays shipping back.
           Rates are estimates until you enter your own on the Profit &amp; Loss page.
         </p>
       </div>

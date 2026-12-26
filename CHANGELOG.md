@@ -1,5 +1,21 @@
 # Changelog
 
+## Commission depends on the price (2026-12-27)
+
+Amazon charges no referral fee on most products sold at ₹1,000 or less, and Flipkart none below ₹1,000. EcomMind charged one flat rate at every price, so it understated profit on cheaper products.
+
+### Changed
+- **Commission follows the selling price** in profit, price floors, suggested prices, channel prices, the Profit Calculator, new orders and imported orders. The rule is one function, `commission_rate` in `backend/app/services/unit_economics.py`, mirrored in `src/lib/unitEconomics.ts`. Both are tested against the same cases (`src/lib/feeCases.json`).
+- **Default limits:** Amazon 0% up to and including ₹1,000, then 14.5%. Flipkart 0% below ₹1,000, then 12%. Rates a seller saved earlier now get the channel's limit too, until they change it or switch it off.
+- **Meesho's default commission is 0%** (it was 1.5%), as Meesho's own pricing page says.
+- **Prices that keep a margin can be two ranges**, because ₹1,009 can earn less than ₹999. Suggested and equal-margin prices are checked again after rounding and never land in the gap between them.
+- Recorded orders and their expected payouts keep the fees they were saved with. Past profit uses today's fee rates, as before, so it changes.
+
+### Added
+- **A limit per channel** on the Profit & Loss page, which can be changed or switched off, and **a commission per listing** under Selling / Marketplaces for products that don't follow the rule, such as Flipkart fashion at 0%.
+- **When each default was last reviewed**, beside the rate. Instagram's 5% hasn't been confirmed, and the page says so.
+- Migration 14: `channel_fees.zero_commission_upto` and `marketplace_listings.commission_pct`.
+
 ## Clean baseline and project rules (2026-12-27)
 
 ### Added

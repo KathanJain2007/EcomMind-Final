@@ -40,7 +40,7 @@ def marketplaces(days: int = Query(default=30, ge=1, le=365), biz: Business = De
     for ch in ue.channels(db, biz.id).values():
         status, note = mk.connection_status(ch)
         c = sales.get(ch.id, {"revenue": 0, "orders": 0, "units": 0})
-        out.append({"id": ch.id, "name": ch.name, "commissionPct": ch.commission_pct, "fixedFee": ch.fixed_fee,
+        out.append({"id": ch.id, "name": ch.name, "commissionPct": ch.commission_pct, "zeroCommissionUpTo": ch.zero_commission_upto, "fixedFee": ch.fixed_fee,
                     "shippingPerUnit": ch.shipping_per_unit,
                     "connection": status, "connectionNote": note, "credentialsRequired": list(ch.credential_env),
                     "apiDocs": ch.docs, "listings": int(lc.get(ch.id, 0)), "revenue": c["revenue"], "orders": c["orders"],
@@ -59,7 +59,8 @@ def list_listings(channel: Optional[ChannelId] = None, biz: Business = Depends(c
     products = {p.sku: p for p in db.scalars(select(Product).where(Product.business_id == biz.id)).all()}
     stats = svc.listing_stats(db, biz.id)
     available = stock.Availability(db, biz.id)
-    return {"listings": [svc.listing_out(l, products.get(l.sku), stats, available) for l in rows]}
+    channels = ue.channels(db, biz.id)
+    return {"listings": [svc.listing_out(l, products.get(l.sku), stats, available, channels) for l in rows]}
 
 
 class ListingIn(BaseModel):
@@ -74,13 +75,14 @@ def create_listing(body: ListingIn, biz: Business = Depends(current_business), d
     l = svc.create_listing(db, biz.id, body.channel, body.sku, body.title, body.mrp)
     db.commit()
     p = db.scalar(select(Product).where(Product.business_id == biz.id, Product.sku == l.sku))
-    return svc.listing_out(l, p, {}, stock.Availability(db, biz.id))
+    return svc.listing_out(l, p, {}, stock.Availability(db, biz.id), ue.channels(db, biz.id))
 
 
 class ListingPatch(BaseModel):
     status: Optional[Literal["active", "paused"]] = None
     title: Optional[str] = Field(default=None, min_length=1, max_length=200)
     mrp: Optional[int] = Field(default=None, gt=0, le=10**12)
+    commissionPct: Optional[float] = Field(default=None, ge=0, le=60, description="this listing's own rate; null goes back to the channel's")
 
 
 @router.patch("/listings/{listing_id}")
@@ -96,6 +98,11 @@ def update_listing(listing_id: str, body: ListingPatch, biz: Business = Depends(
         ch = mk.get(l.channel)
         log_activity(db, biz.id, agent="Seller", action=f"{ch.name if ch else l.channel} listing {body.status}: {p.name if p else l.sku}",
                      product=p.name if p else None, status="info", ref=l.id)
+    if "commissionPct" in body.model_fields_set and body.commissionPct != l.commission_pct:
+        l.commission_pct = body.commissionPct
+        name = p.name if p else l.sku
+        log_activity(db, biz.id, agent="Seller", action=f"Commission updated: {name} on {mk.CHANNELS[l.channel].name}", product=p.name if p else None,
+                     status="info", ref=l.id, detail="Uses the channel's rate" if l.commission_pct is None else f"{l.commission_pct:g}% at any price")
     if body.title:
         l.title = body.title.strip()
     if body.mrp is not None:
@@ -103,7 +110,7 @@ def update_listing(listing_id: str, body: ListingPatch, biz: Business = Depends(
     from datetime import datetime, timezone
     l.updated_at = datetime.now(timezone.utc)
     db.commit()
-    return svc.listing_out(l, p, svc.listing_stats(db, biz.id), stock.Availability(db, biz.id))
+    return svc.listing_out(l, p, svc.listing_stats(db, biz.id), stock.Availability(db, biz.id), ue.channels(db, biz.id))
 
 
 class OrderIn(BaseModel):

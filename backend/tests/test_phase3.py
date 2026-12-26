@@ -71,9 +71,9 @@ def test_unassigned_sales_use_average_fees(client):
     up(client, "Sales.csv", f"date,sku,units,orders,revenue\n{day},AAA-1,2,1,2360\n")
     t = client.get("/api/profit", params={"days": 7}).json()
     assert [c["channel"] for c in t["byChannel"]] == ["unassigned"]
-    # Average of 14.5, 12, 1.5, 2 and 5% is 7%; average fixed fee ₹10.
-    assert t["totals"]["gst"] == 360_00 and t["totals"]["commission"] == round(2360_00 * 0.07) and t["totals"]["fixedFees"] == 10_00
-    assert t["totals"]["netProfit"] == 2360_00 - 360_00 - 165_20 - 10_00 - 90_00 - 30_00 - 1000_00
+    # At ₹1,180 each: the average of 14.5, 12, 0, 2 and 5% is 6.7%; average fixed fee ₹10.
+    assert t["totals"]["gst"] == 360_00 and t["totals"]["commission"] == round(2360_00 * 0.067) and t["totals"]["fixedFees"] == 10_00
+    assert t["totals"]["netProfit"] == 2360_00 - 360_00 - 158_12 - 10_00 - 90_00 - 30_00 - 1000_00
 
 
 def test_own_fee_rates_are_used_everywhere(seller):
@@ -115,7 +115,7 @@ def test_channel_price_only_changes_that_channel(seller):
 
 
 def test_guardrails_use_that_channels_fees_and_price(seller):
-    # ₹1,349 is inside the 10% band. It clears the 8% floor on Meesho (1.5% commission) but not on Amazon (14.5%).
+    # ₹1,349 is inside the 10% band. It clears the 8% floor on Meesho (no commission) but not on Amazon (14.5%).
     ok = seller.post("/api/products/EAR-001/price", json={"newPrice": 134900, "reason": "Meesho deal", "channel": "meesho"})
     assert ok.status_code == 200 and ok.json()["change"]["safeguards"]["worstChannel"] == "meesho"
     held = seller.post("/api/products/EAR-001/price", json={"newPrice": 134900, "reason": "Amazon deal", "channel": "amazon"})
