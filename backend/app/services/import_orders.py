@@ -231,6 +231,8 @@ def write_orders(ctx, rows: list[dict], fail: Callable[[int, str], None], h) -> 
 
 def _money(p: Product, ch, listing: Optional[MarketplaceListing], f: dict) -> dict:
     """The order's amounts at the seller's fee rates; the sale value comes from the file when it has one."""
+    if listing:
+        ch = ue.for_listing(ch, listing.commission_pct)
     if f["revenue"] is None:
         return orders.order_money(p, ch, orders.price_on(listing, p) if listing else p.price, f["units"])
     return orders.order_money(p, ch, round(f["revenue"] / f["units"]), f["units"], gross=f["revenue"])

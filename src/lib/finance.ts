@@ -1,5 +1,6 @@
 /** Response types and labels for Profit & Loss, payouts, channel prices and agent results. Money in paise. */
 import type { MetricWindow } from '@/lib/api'
+import { formatPaise } from '@/lib/format'
 
 export const CHANNEL_OPTIONS = [
   { id: 'amazon', name: 'Amazon India' }, { id: 'flipkart', name: 'Flipkart' }, { id: 'meesho', name: 'Meesho' },
@@ -8,7 +9,7 @@ export const CHANNEL_OPTIONS = [
 
 export const COST_LINES = [
   { key: 'gst', label: 'GST', note: '18%, included in the selling price' },
-  { key: 'commission', label: 'Commission', note: 'Each channel’s % of the sale' },
+  { key: 'commission', label: 'Commission', note: 'Each channel’s % of the sale, or none where the price qualifies' },
   { key: 'fixedFees', label: 'Fixed fees', note: 'Each channel’s fee per order' },
   { key: 'shipping', label: 'Shipping', note: 'Each channel’s rate per unit' },
   { key: 'packaging', label: 'Packaging', note: '₹15 per unit' },
@@ -21,8 +22,16 @@ export interface PnlLines extends Record<CostKey, number> {
   units: number; orders: number; revenue: number; grossProfit: number; netProfit: number
   grossMarginPct: number | null; netMarginPct: number | null
 }
-export interface FeeRates { commissionPct: number; fixedFee: number; shippingPerUnit: number }
-export interface ChannelFeeRow extends FeeRates { channel: string; name: string; custom: boolean; estimate: FeeRates }
+/** No commission on a unit sold at zeroCommissionUpTo (paise) or less; null = the channel has no such limit. */
+export interface CommissionRule { commissionPct: number; zeroCommissionUpTo: number | null }
+export interface FeeRates extends CommissionRule { fixedFee: number; shippingPerUnit: number }
+/** reviewedOn: when the estimated commission was last checked against the channel's published fees. */
+export interface ChannelFeeRow extends FeeRates { channel: string; name: string; custom: boolean; estimate: FeeRates; reviewedOn: string | null }
+
+const whole = (paise: number) => formatPaise(paise, { decimals: paise % 100 ? 2 : 0 })
+/** "up to ₹1,000", or "below ₹1,000" when the limit is one paisa under a whole rupee. */
+export const limitText = (paise: number) => ((paise + 1) % 100 === 0 ? `below ${whole(paise + 1)}` : `up to ${whole(paise)}`)
+export const commissionText = (r: CommissionRule) => (r.zeroCommissionUpTo && r.commissionPct ? `0% ${limitText(r.zeroCommissionUpTo)}, then ${r.commissionPct}%` : `${r.commissionPct}%`)
 export interface PnlMonth extends PnlLines { month: string; partial: boolean }
 export interface PnlReport {
   window: MetricWindow; month: string | null; totals: PnlLines
@@ -52,11 +61,19 @@ export interface PayoutReport {
   }
 }
 
+/** Prices in paise that keep the net margin floor. Commission limits can split them into two ranges. */
+export interface PriceRange { from: number; to: number | null }
+export const inRanges = (price: number, ranges: PriceRange[]) => ranges.some((r) => price >= r.from && (r.to == null || price <= r.to))
+export const rangesText = (ranges: PriceRange[]) => ranges
+  .map((r) => ({ from: Math.ceil(r.from / 100) * 100, to: r.to == null ? null : Math.floor(r.to / 100) * 100 }))
+  .filter((r) => r.to == null || r.from <= r.to)
+  .map((r) => (r.to == null ? `${whole(r.from)} or more` : r.from === r.to ? whole(r.from) : `${whole(r.from)} to ${whole(r.to)}`)).join(', or ')
+
 export interface ChannelEconomics { net: number; netMarginPct: number }
 export type PricingMode = 'single' | 'custom' | 'equal_margin'
 export interface ChannelPriceRow {
   listingId: string; channel: string; name: string; status: 'active' | 'paused'; price: number; ownPrice: boolean; mrp: number | null
-  economics: ChannelEconomics; floorPrice: number | null; targetPrice: number | null; targetEconomics: ChannelEconomics | null; onTarget: boolean | null
+  economics: ChannelEconomics; okPrices: PriceRange[]; targetPrice: number | null; targetEconomics: ChannelEconomics | null; onTarget: boolean | null
 }
 export interface ChannelPrices {
   sku: string; productName: string; mode: PricingMode; targetNetMarginPct: number | null; cataloguePrice: number; cost: number

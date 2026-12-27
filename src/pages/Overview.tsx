@@ -10,8 +10,9 @@ import {
 } from 'recharts'
 import { useApp } from '@/store/AppContext'
 import { useApiQuery } from '@/store/DataStore'
-import type { ApiEvent, Why } from '@/lib/api'
-import { formatNum, formatPaise, greeting, shortDate, signedDelta } from '@/lib/format'
+import type { ApiEvent, ApiProduct, Why } from '@/lib/api'
+import { cx, formatNum, formatPaise, greeting, shortDate, signedDelta } from '@/lib/format'
+import { coverText, needsAttention } from '@/lib/stock'
 import { RangeTabs } from '@/components/charts'
 import { CHART_ANIMATE, tooltipStyle, type DailyPoint, type Summary } from '@/lib/chartTheme'
 import { ChartCard, ChartEmpty, ChartSkeleton, EmptyState, MetricCard, PanelError, StatusBadge } from '@/components/common'
@@ -25,7 +26,6 @@ import { Limits } from '@/components/limits/Limits'
 import { WhyPanel } from '@/components/why/WhyPanel'
 import { CORE_AGENT } from '@/lib/agentRegistry'
 
-interface InventoryRow { sku: string; name: string; stock: number; coverageDays: number | null; status: string }
 interface Recommendation { id: string; priority: 'High' | 'Medium' | 'Low'; sku: string; title: string; reason: string; impact: string; impactValue: number | null; action: string; why?: Why }
 
 export default function Overview() {
@@ -35,7 +35,7 @@ export default function Overview() {
 
   const summary = useApiQuery<Summary>(`/api/analytics/summary?days=${range}`, ['analytics', 'products', 'wallet', 'agents'])
   const daily = useApiQuery<{ series: DailyPoint[] }>(`/api/analytics/daily?days=${range}`, ['analytics', 'products'])
-  const inventory = useApiQuery<{ products: InventoryRow[] }>('/api/analytics/inventory', ['products'])
+  const inventory = useApiQuery<{ products: ApiProduct[] }>('/api/products', ['products'])
   const recs = useApiQuery<{ recommendations: Recommendation[] }>('/api/analytics/recommendations', ['products', 'analytics'])
   const events = useApiQuery<{ items: ApiEvent[] }>('/api/activity/events?pageSize=6', ['activity'])
 
@@ -73,6 +73,7 @@ export default function Overview() {
   const prof = signedDelta(s?.deltas.netProfit)
   const chartData = (daily.data?.series ?? []).map((d) => ({ ...d, label: shortDate(d.date), revenueRs: d.revenue / 100 }))
   const stockData = (inventory.data?.products ?? []).map((p) => ({ ...p, short: p.name.replace('Insulated ', '').replace('Wireless ', '') }))
+  const attention = (inventory.data?.products ?? []).filter((p) => needsAttention(p.status)).length
   const daily_ = s?.limits.dailyBudget.limit ?? 0
   const consumed = s?.limits.dailyBudget.used ?? 0
 
@@ -101,7 +102,7 @@ export default function Overview() {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <MetricCard loading={loading} label="Total Revenue" value={<CountUp value={(s?.revenue ?? 0) / 100} format="inr" />} delta={rev?.text} up={rev?.up} hint={`vs prev ${range}d`} icon={<IndianRupee className="h-4 w-4" aria-hidden />} />
         <MetricCard loading={loading} label="Total Orders" value={<CountUp value={s?.orders ?? 0} />} delta={ord?.text} up={ord?.up} hint={`vs prev ${range}d`} icon={<ShoppingCart className="h-4 w-4" aria-hidden />} />
-        <MetricCard loading={loading} label="Total Products" value={<CountUp value={s?.productCount ?? 0} />} hint={s?.needsAttention ? `${s.needsAttention} need attention` : 'all healthy'} icon={<Package className="h-4 w-4" aria-hidden />} />
+        <MetricCard loading={loading} label="Total Products" value={<CountUp value={s?.productCount ?? 0} />} hint={!inventory.data ? undefined : attention ? `${attention} ${attention === 1 ? 'needs' : 'need'} attention` : 'all healthy'} icon={<Package className="h-4 w-4" aria-hidden />} />
         <MetricCard loading={loading} label="Inventory Value" value={<CountUp value={(s?.inventoryValue ?? 0) / 100} format="inr" />} hint="at unit cost" icon={<Boxes className="h-4 w-4" aria-hidden />} />
         <MetricCard loading={loading} label="Net Profit" value={<CountUp value={(s?.netProfit ?? 0) / 100} format="inr" />} delta={prof?.text} up={prof?.up} hint={<Link to="/profit" className="underline-offset-2 hover:text-foreground hover:underline">{formatPaise(s?.grossProfit ?? 0)} gross</Link>} icon={<PiggyBank className="h-4 w-4" aria-hidden />} />
         <MetricCard loading={loading} label="Active AI Agents" value={<CountUp value={s?.activeAgents ?? 0} durationMs={900} />} hint={`of ${s?.agentsDiscovered ?? 0} discovered`} icon={<Bot className="h-4 w-4" aria-hidden />} />
@@ -241,7 +242,7 @@ export default function Overview() {
           </div>
         </ChartCard>
 
-        <ChartCard title="Inventory overview" subtitle="Stock on hand · colour shows days of cover" className="xl:col-span-2">
+        <ChartCard title="Inventory overview" subtitle="Stock on hand · colour shows what needs reordering" className="xl:col-span-2">
           <div className="h-64">
             {inventory.loading ? <ChartSkeleton /> : inventory.error ? <PanelError message={inventory.error.message} onRetry={inventory.reload} />
               : stockData.length === 0 ? <ChartEmpty text="No products yet." /> : (
@@ -250,7 +251,7 @@ export default function Overview() {
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" horizontal={false} />
                   <XAxis type="number" tickLine={false} axisLine={false} label={{ value: 'Units in stock', position: 'insideBottom', offset: -2, fill: 'hsl(var(--muted-foreground))', fontSize: 11 }} height={32} />
                   <YAxis type="category" dataKey="short" tickLine={false} axisLine={false} width={92} />
-                  <Tooltip contentStyle={tooltipStyle} formatter={(v: number, _n, item) => [`${formatNum(v)} units · ${item.payload.coverageDays ?? '—'}d cover · ${item.payload.status}`, item.payload.name]} labelFormatter={() => ''} />
+                  <Tooltip contentStyle={tooltipStyle} formatter={(v: number, _n, item) => [`${formatNum(v)} units · ${coverText(item.payload)} · ${item.payload.status}`, item.payload.name]} labelFormatter={() => ''} />
                   <Bar isAnimationActive={CHART_ANIMATE} dataKey="stock" radius={[0, 6, 6, 0]} barSize={16}>
                     {stockData.map((d) => (
                       <Cell key={d.sku} fill={d.status === 'Critical' || d.status === 'Out of Stock' ? 'var(--chart-red)' : d.status === 'Low Stock' ? 'var(--chart-orange)' : 'var(--chart-purple)'} />
@@ -283,7 +284,7 @@ export default function Overview() {
                   </div>
                   <h3 className="text-sm font-semibold">{r.title}</h3>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{r.reason}</p>
-                  <p className="mt-2 text-xs font-medium text-success">{r.impactValue ? `Protects ~${formatPaise(r.impactValue)} of sales. ` : ''}{r.impact}</p>
+                  <p className={cx('mt-2 text-xs font-medium', r.impactValue ? 'text-warning' : 'text-success')}>{r.impactValue ? `~${formatPaise(r.impactValue)} ` : ''}{r.impact}</p>
                   <WhyPanel why={r.why} className="mt-3" />
                   <div className="mt-3 flex items-center justify-between gap-2">
                     <span className="line-clamp-1 text-[11px] text-muted-foreground">{r.action}</span>

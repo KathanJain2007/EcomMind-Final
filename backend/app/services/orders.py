@@ -17,10 +17,9 @@ from ..errors import ApiError
 from ..integrations import marketplaces as mk
 from ..models import MarketplaceListing, MarketplaceOrder, Product, ReturnStat, SalesChannelDaily, SalesDaily, StockMovement
 from ..security import new_id
-from . import cod, stock, unit_economics as ue
+from . import cod, metrics, replenishment, stock, unit_economics as ue
 from .ledger import IST, log_activity
 
-LOW_STOCK_DAYS = 7
 
 
 def inr(paise: int) -> str:
@@ -67,22 +66,16 @@ def price_on(l: MarketplaceListing, p: Product) -> int:
     return l.price or p.price
 
 
-def listing_stats(db: Session, business_id: int) -> dict[str, dict]:
-    rows = db.execute(select(MarketplaceOrder.listing_id, MarketplaceOrder.quantity, MarketplaceOrder.gross_amount, MarketplaceOrder.status)
-                      .where(MarketplaceOrder.business_id == business_id)).all()
-    out: dict[str, dict] = {}
-    for lid, q, gross, status in rows:
-        s = out.setdefault(lid, {"orders": 0, "units": 0, "revenue": 0})
-        if status != "cancelled":
-            s["orders"] += 1
-            s["units"] += q
-            s["revenue"] += gross
-    return out
+def listing_stats(db: Session, business_id: int, days: int = 30) -> dict[tuple[str, str], dict]:
+    """Sales by (channel, SKU) over the last full days, so the rows add up to the channel cards."""
+    return metrics.by_listing(db, business_id, metrics.window(days))
 
 
-def listing_out(l: MarketplaceListing, p: Optional[Product], stats: dict, available: stock.Availability) -> dict:
-    ch = mk.get(l.channel)
-    st = stats.get(l.id, {"orders": 0, "units": 0, "revenue": 0})
+def listing_out(l: MarketplaceListing, p: Optional[Product], stats: dict, available: stock.Availability,
+                channels: dict[str, mk.Channel]) -> dict:
+    """``channels`` holds the seller's fee rates (unit_economics.channels)."""
+    ch = channels.get(l.channel)
+    st = stats.get((l.channel, l.sku), {"orders": 0, "units": 0, "revenue": 0})
     units = available.on(p.sku, l.channel) if p else 0  # what this channel can sell
     status = l.status
     if status == "active" and (not p or units == 0):
@@ -93,7 +86,8 @@ def listing_out(l: MarketplaceListing, p: Optional[Product], stats: dict, availa
             "productName": p.name if p else l.sku, "title": l.title, "price": price_on(l, p) if p else 0,
             "ownPrice": l.price is not None, "cataloguePrice": p.price if p else 0, "mrp": l.mrp,
             "stock": units, "totalStock": p.stock if p else 0, "status": status, "listingStatus": l.status, "externalListingId": l.external_listing_id,
-            "commissionPct": ch.commission_pct if ch else 0, "ordersCount": st["orders"], "unitsSold": st["units"],
+            "commissionPct": ue.rate_on(ue.for_listing(ch, l.commission_pct), price_on(l, p)) if ch and p else 0,
+            "ownCommissionPct": l.commission_pct, "ordersCount": st["orders"], "unitsSold": st["units"],
             "revenue": st["revenue"], "createdAt": l.created_at.isoformat(), "updatedAt": l.updated_at.isoformat()}
 
 
@@ -134,9 +128,10 @@ def order_out(o: MarketplaceOrder) -> dict:
 
 
 def order_money(p: Product, ch: mk.Channel, unit_price: int, quantity: int, gross: Optional[int] = None) -> dict:
-    """The amounts stored on an order when it is recorded, at the seller's fee rates for the channel."""
+    """The amounts stored on an order when it is recorded. ``ch`` holds the fees this product pays there
+    (unit_economics.product_channels). Commission goes by what one unit sold for."""
     gross = unit_price * quantity if gross is None else gross
-    commission = round(gross * ch.commission_pct / 100) + ch.fixed_fee
+    commission = round(gross * ue.rate_on(ch, gross / quantity) / 100) + ch.fixed_fee
     shipping, packaging = ch.shipping_per_unit * quantity, mk.PACKAGING_PER_UNIT * quantity
     tax = round(gross * p.gst_rate / (100 + p.gst_rate))
     return {"quantity": quantity, "unit_price": unit_price, "unit_cost": p.cost, "gross_amount": gross, "commission": commission,
@@ -165,7 +160,7 @@ def place_order(db: Session, business_id: int, *, channel: str, sku: str, quanti
     if listing.status != "active" or p.paused:
         raise ApiError(409, "listing_paused", f"The {ch.name} listing for {p.name} is paused.")
 
-    money = order_money(p, ch, price_on(listing, p), quantity)
+    money = order_money(p, ue.for_listing(ch, listing.commission_pct), price_on(listing, p), quantity)
     risk = cod.assess(db, p, pincode=customer_pincode, payment=payment_method, quantity=quantity, gross=money["gross_amount"])
     if risk["blocked"]:
         raise ApiError(422, "prepaid_only", f"Your rule for pincodes starting {risk['rule']['prefix']} allows prepaid orders only.",
@@ -193,10 +188,12 @@ def place_order(db: Session, business_id: int, *, channel: str, sku: str, quanti
     if risk["confirm"]:
         log_activity(db, business_id, agent="EcomMind", action=f"Confirm COD order {order_id} before dispatch", product=p.name, status="warning",
                      detail=risk["confirmReason"], ref=order_id)
-    days = p.stock / p.avg_daily_sales if p.avg_daily_sales else None
-    if p.stock == 0 or (days is not None and days < LOW_STOCK_DAYS):
+    view = replenishment.stock_view(db, p)
+    days = view["onHandCoverDays"]
+    if p.stock == 0 or (days is not None and days <= replenishment.LOW_STOCK_DAYS):
         log_activity(db, business_id, agent="EcomMind", action=f"Low stock: {p.name}", product=p.name, status="warning",
-                     detail=f"{p.stock} units left" + (f" · about {days:.1f} days of cover" if days is not None else ""), ref=p.sku)
+                     detail=f"{p.stock} units left" + (f" · {days} days on hand" if days is not None else "")
+                     + (f" · {view['coverDays']} days including {view['inbound']:,} on the way" if view["inbound"] and view["coverDays"] is not None else ""), ref=p.sku)
     return o, False
 
 

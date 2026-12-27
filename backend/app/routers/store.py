@@ -15,7 +15,7 @@ from ..errors import ApiError
 from ..models import AgentCall, Business, Mandate, Product, ServiceAgent, User, WalletTxn
 from ..security import new_id, sign
 from ..seed import load_demo_business
-from ..services import agent_calls, catalogue, intelligence, stock
+from ..services import agent_calls, catalogue, intelligence, replenishment, stock
 from ..services.ledger import budget_consumed_today, escrow_held, get_mandate, log_activity, wallet_balance, wallet_spent_today
 
 router = APIRouter(prefix="/api", tags=["store"])
@@ -23,10 +23,11 @@ router = APIRouter(prefix="/api", tags=["store"])
 
 # --------------------------------------------------------------------------- products
 
-def product_out(p: Product) -> dict:
+def product_out(p: Product, view: dict) -> dict:
+    """``view``: its cover and status, from services/replenishment.stock_views."""
     return {"sku": p.sku, "name": p.name, "category": p.category, "price": p.price, "cost": p.cost, "stock": p.stock,
             "avgDailySales": p.avg_daily_sales, "returnRate": p.return_rate, "icon": p.icon, "paused": p.paused,
-            "coverageDays": intelligence.coverage_days(p), "status": intelligence.stock_status(p),
+            **view,
             "marginPct": round((p.price - p.cost) / p.price * 100, 1) if p.price else None,
             "kind": p.kind, "variantGroup": p.variant_group, "variantOptions": p.variant_options, "hsnCode": p.hsn_code,
             "gstRate": p.gst_rate, "imageUrl": f"/api/files/{p.image_id}" if p.image_id else None}
@@ -51,7 +52,8 @@ class ProductIn(BaseModel):
 def list_products(q: str | None = None, category: str | None = None, status: str | None = None,
                   biz: Business = Depends(current_business), db: Session = Depends(get_db)):
     rows = db.scalars(select(Product).where(Product.business_id == biz.id).order_by(Product.id)).all()
-    out = [product_out(p) for p in rows]
+    views = replenishment.stock_views(db, biz.id)
+    out = [product_out(p, views[p.sku]) for p in rows]
     if q:
         ql = q.strip().lower()
         out = [p for p in out if ql in p["name"].lower() or ql in p["sku"].lower()]
@@ -80,7 +82,7 @@ def add_product(body: ProductIn, biz: Business = Depends(current_business), db: 
     log_activity(db, biz.id, agent="Seller", action=f"Product added manually: {p.name}", product=p.name, status="success",
                  detail=f"SKU {sku} · {p.stock} units @ ₹{p.price / 100:,.0f}")
     db.commit()
-    return product_out(p)
+    return product_out(p, replenishment.stock_view(db, p))
 
 
 class ProductPatch(BaseModel):
@@ -139,7 +141,7 @@ def edit_product(sku: str, body: ProductPatch, biz: Business = Depends(current_b
         log_activity(db, biz.id, agent="Seller", action=f"Product updated: {p.name}", product=p.name,
                      status="warning" if body.paused else "info", detail="; ".join(changes)[:500])
         db.commit()
-    return product_out(p)
+    return product_out(p, replenishment.stock_view(db, p))
 
 
 @router.post("/demo/load")
@@ -335,11 +337,11 @@ def product_intelligence(sku: str, days: int = Query(default=14, ge=7, le=60), b
     p = db.scalar(select(Product).where(Product.business_id == biz.id, Product.sku == sku.upper()))
     if not p:
         raise ApiError(404, "product_not_found", "Product not found.")
-    from ..services import replenishment
     m = get_mandate(db, biz.id)
     plan = replenishment.plan_product(db, p, m)
     f = intelligence.chart_forecast(db, p, days)
     f["reorderQty"] = plan["reorderQty"]  # one engine decides how much to reorder
-    out = {"product": product_out(p), "forecast": f, "pricing": intelligence.price_suggestion(db, p, m), "replenishment": plan}
+    out = {"product": product_out(p, replenishment.stock_view(db, p) if p.kind == "bundle" else {k: plan[k] for k in replenishment.VIEW}),
+           "forecast": f, "pricing": intelligence.price_suggestion(db, p, m, plan), "replenishment": plan}
     db.commit()
     return out

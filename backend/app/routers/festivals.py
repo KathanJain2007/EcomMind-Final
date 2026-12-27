@@ -48,6 +48,7 @@ def update_event(key: str, body: EventPatch, biz: Business = Depends(current_bus
                  detail=f"{e.start_date:%d %b %Y} – {e.end_date:%d %b %Y} · {e.demand_multiplier:g}× demand · "
                         f"{'confirmed' if e.confirmed else 'estimated'}")
     products = db.scalars(select(Product).where(Product.business_id == biz.id)).all()
-    out = svc.event_out(e, products, ist_today(), get_mandate(db, biz.id).max_discount_pct)
+    out = svc.event_out(e, products, ist_today(), get_mandate(db, biz.id).max_discount_pct,
+                        svc.normal_rates(db, biz.id, products))
     db.commit()
     return {"event": out}

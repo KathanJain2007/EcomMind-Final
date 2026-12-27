@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import cases from './feeCases.json'
 import { unitEconomics } from './unitEconomics'
 
 const earbudsOnAmazon = {
@@ -39,5 +40,21 @@ describe('unitEconomics', () => {
   it('reports an unreachable margin instead of a negative price', () => {
     // GST (≈15.25% of price) + 14.5% commission + 75% margin leaves nothing to cover costs.
     expect(unitEconomics({ ...earbudsOnAmazon, targetMarginPct: 75 }).targetPrice).toBeNull()
+  })
+})
+
+// Expected answers were worked out separately; backend/tests/test_fee_tiers.py checks the same file.
+describe('fee cases shared with the backend', () => {
+  it.each(cases)('$name', (c) => {
+    const e = unitEconomics({
+      price: c.price / 100, cost: c.cost / 100, commissionPct: c.commissionPct, fixedFee: c.fixedFee / 100,
+      zeroCommissionUpTo: c.zeroCommissionUpTo == null ? null : c.zeroCommissionUpTo / 100,
+      shipping: c.shipping / 100, packaging: c.packaging / 100, gstPct: c.gstPct, returnRatePct: c.returnRatePct, targetMarginPct: c.targetMarginPct,
+    })
+    const paise = (v: number | null) => (v == null ? null : Math.ceil(v * 100 - 1e-6))
+    expect(e.commission * 100).toBeCloseTo(c.expected.fees, 3)
+    expect(e.net * 100).toBeCloseTo(c.expected.net, 3)
+    expect(paise(e.breakEven)).toBe(c.expected.breakEven)
+    expect(paise(e.targetPrice)).toBe(c.expected.targetPrice)
   })
 })

@@ -47,10 +47,10 @@ def test_demo_login_carries_sales_up_to_today(client):
 
 
 def test_restock_tip_needs_something_to_order(seller):
-    # The lamp now has ~4 months of stock against its real sales (~3/day), but a stated rate of
-    # 200/day keeps it "Critical". The forecast covers demand, so there is nothing to order.
+    # The lamp now has ~4 months of stock against its real sales (~3/day). A stated rate of 200/day doesn't
+    # change that: with weeks of sales history, the forecast decides both the status and what to order.
     assert seller.post("/api/products/LED-005/stock-adjustments", json={"delta": 400, "reason": "Found pallet"}).status_code == 201
-    assert seller.patch("/api/products/LED-005", json={"avgDailySales": 200}).json()["status"] == "Critical"
+    assert seller.patch("/api/products/LED-005", json={"avgDailySales": 200}).json()["status"] == "In Stock"
     recs = seller.get("/api/analytics/recommendations").json()["recommendations"]
     restock = {r["sku"] for r in recs if r["id"].startswith("restock")}
     assert "LED-005" not in restock and "EAR-001" in restock

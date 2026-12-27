@@ -65,7 +65,7 @@ LOGISTICS = [
 ]
 
 DEMO_PRODUCTS = [
-    dict(sku="EAR-001", name="Wireless Earbuds", category="Electronics", price=1499, cost=780, stock=100, avg=20, rr=0.06, icon="headphones", hsn="8518"),
+    dict(sku="EAR-001", name="Wireless Earbuds", category="Electronics", price=1499, cost=210, stock=100, avg=20, rr=0.06, icon="headphones", hsn="8518"),
     dict(sku="YOG-002", name="Yoga Mat", category="Fitness", price=899, cost=420, stock=240, avg=6, rr=0.04, icon="stretch", hsn="9506"),
     dict(sku="PHN-003", name="Phone Case", category="Accessories", price=349, cost=95, stock=180, avg=14, rr=0.19, icon="smartphone", hsn="3926"),
     dict(sku="BOT-004", name="Insulated Water Bottle", category="Home & Kitchen", price=649, cost=310, stock=75, avg=5, rr=0.03, icon="bottle", hsn="9617"),
@@ -388,19 +388,19 @@ def _seed_demo_payouts(db: Session, business: Business) -> None:
 
     db.flush()
     bid, today = business.id, ist_today()
-    channels = ue.channels(db, bid)
     products = {p.sku: p for p in db.scalars(select(Product).where(Product.business_id == bid)).all()}
     prefix = {"amazon": "408-55", "flipkart": "OD43", "meesho": "2190", "shopify": "UN-1", "instagram": "IG-7"}
     order = ["amazon", "flipkart", "meesho", "amazon", "flipkart", "shopify", "amazon", "meesho", "instagram"]
     skus = list(products)
     for i in range(27):
-        day, channel, c = today - timedelta(days=13 + i), order[i % len(order)], channels[order[i % len(order)]]
+        day, channel = today - timedelta(days=13 + i), order[i % len(order)]
         sale = next((s for s in (db.scalar(select(SalesChannelDaily).where(
             SalesChannelDaily.business_id == bid, SalesChannelDaily.day == day, SalesChannelDaily.channel == channel,
             SalesChannelDaily.sku == skus[(i + k) % len(skus)])) for k in range(len(skus))) if s and s.units), None)
         if not sale:
             continue
         p = products[sale.sku]
+        c = ue.product_channels(db, p)[channel]
         placed = datetime.combine(day, time(11, 0), IST).astimezone(timezone.utc) + timedelta(minutes=17 * i)
         delivered = placed + timedelta(days=3)
         ref = f"{prefix[channel]}{70412 + i * 137}"

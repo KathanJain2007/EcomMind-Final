@@ -53,11 +53,11 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
   }, [mandateQ.data])
   const priceHistory = useMemo<PriceChangeLog[]>(() => (historyQ.data?.changes ?? []).map((c) => {
     const p = catalog.find((x) => x.sku === c.sku)
-    const monthly = Math.round(rupees(c.newPrice - c.oldPrice) * (p?.avgDailySales ?? 0) * 30)
+    const monthly = Math.round(rupees(c.newPrice - c.oldPrice) * (p?.ownDemand30 ?? 0))
     return {
       id: c.id, timestamp: c.createdAt, sku: c.sku, productName: c.productName, oldPrice: rupees(c.oldPrice), newPrice: rupees(c.newPrice),
       pctChange: c.pctChange, agentResponsible: c.actor, reason: c.reason, status: c.sellerOverride ? 'approved' : 'executed',
-      // Channel changes have no monthly figure: average daily sales aren't split by channel here.
+      // Channel changes have no monthly figure: the forecast isn't split by channel here.
       expectedProfitImpact: c.channel ? '' : `${monthly >= 0 ? '+' : '−'}₹${Math.abs(monthly).toLocaleString('en-IN')}/month`,
       safeguardsChecked: { minMarginMet: c.safeguards.minMarginMet, maxDiscountMet: c.safeguards.maxDiscountMet, maxChangeMet: c.safeguards.maxChangeMet, commissionsIncluded: true },
       marginPct: c.marginPct, sellerOverride: c.sellerOverride, source: c.source, channelName: c.channelName,

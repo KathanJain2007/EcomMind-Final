@@ -73,9 +73,11 @@ def _restock(db: Session, e: Escrow) -> dict:
            f"could not have been sold without it, at {inr(round(unit))} net profit each.")
     if days >= RESTOCK_DAYS:
         return {"status": "final", "value": round(saved * unit), "projected": None, "why": why}
-    likely = min(mv.delta, max(0, round(sold + p.avg_daily_sales * (RESTOCK_DAYS - days)) - before))
+    left = RESTOCK_DAYS - days
+    ahead = round(sum(forecasting.forecast(forecasting.context(db, e.business_id), p, test=False)["predictedDaily"][:left]))
+    likely = min(mv.delta, max(0, sold + ahead - before))
     return {"status": "measuring", "value": round(saved * unit), "projected": round(likely * unit),
-            "why": f"{why} At {p.avg_daily_sales:g} a day, about {likely:,} by day {RESTOCK_DAYS}."}
+            "why": f"{why} The forecast is {ahead:,} more sold in the next {left} days, so about {likely:,} by day {RESTOCK_DAYS}."}
 
 
 def _reprice(db: Session, pc: PriceChange) -> dict:

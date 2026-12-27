@@ -14,7 +14,7 @@ from ..deps import current_business
 from ..errors import ApiError
 from ..models import Business, Product, StockLevel, StockLocation, StoredFile
 from ..services import catalogue as svc
-from ..services import files, stock
+from ..services import files, replenishment, stock
 from ..services.ledger import log_activity
 from .store import product_out
 
@@ -46,7 +46,7 @@ async def set_image(sku: str, file: UploadFile = File(...), biz: Business = Depe
                                         StoredFile.id != f.id))
     p.image_id = f.id
     db.commit()
-    return product_out(p)
+    return product_out(p, replenishment.stock_view(db, p))
 
 
 @router.delete("/products/{sku}/image")
@@ -55,7 +55,7 @@ def remove_image(sku: str, biz: Business = Depends(current_business), db: Sessio
     db.execute(delete(StoredFile).where(StoredFile.business_id == biz.id, StoredFile.kind == "product_image", StoredFile.ref == p.sku))
     p.image_id = None
     db.commit()
-    return product_out(p)
+    return product_out(p, replenishment.stock_view(db, p))
 
 
 # --------------------------------------------------------------------------- bundles
@@ -78,7 +78,8 @@ class BundleIn(BaseModel):
 @router.get("/bundles")
 def list_bundles(biz: Business = Depends(current_business), db: Session = Depends(get_db)):
     rows = db.scalars(select(Product).where(Product.business_id == biz.id, Product.kind == "bundle").order_by(Product.id)).all()
-    return {"bundles": [{**product_out(p), "items": svc.items_out(db, p)} for p in rows]}
+    views = replenishment.stock_views(db, biz.id, rows)
+    return {"bundles": [{**product_out(p, views[p.sku]), "items": svc.items_out(db, p)} for p in rows]}
 
 
 @router.post("/bundles", status_code=201)
@@ -86,7 +87,7 @@ def create_bundle(body: BundleIn, biz: Business = Depends(current_business), db:
     p = svc.create_bundle(db, biz.id, sku=body.sku.upper(), name=body.name.strip(), category=body.category.strip(), price=body.price,
                           items=[(i.sku.upper(), i.quantity) for i in body.items], hsn_code=body.hsnCode, gst_rate=body.gstRate)
     db.commit()
-    return {**product_out(p), "items": svc.items_out(db, p)}
+    return {**product_out(p, replenishment.stock_view(db, p)), "items": svc.items_out(db, p)}
 
 
 class BundleItemsIn(BaseModel):
@@ -102,7 +103,7 @@ def change_bundle(sku: str, body: BundleItemsIn, biz: Business = Depends(current
     log_activity(db, biz.id, agent="Seller", action=f"Bundle contents changed: {p.name}", product=p.name, status="info",
                  detail=svc.describe(db, p))
     db.commit()
-    return {**product_out(p), "items": svc.items_out(db, p)}
+    return {**product_out(p, replenishment.stock_view(db, p)), "items": svc.items_out(db, p)}
 
 
 # --------------------------------------------------------------------------- locations

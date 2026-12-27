@@ -53,18 +53,22 @@ def finish(t: dict) -> dict:
     return {**t, "grossProfit": gross, "netProfit": net, "grossMarginPct": pct(gross), "netMarginPct": pct(net)}
 
 
-def average_channel(channels: dict[str, mk.Channel]) -> mk.Channel:
-    """The rates used for sales that aren't assigned to a channel."""
+def average_channel(channels: dict[str, mk.Channel], price: float) -> mk.Channel:
+    """The rates used for sales at ``price`` that aren't assigned to a channel."""
     cs = list(channels.values())
-    return mk.Channel(metrics.UNASSIGNED, "Unassigned", sum(c.commission_pct for c in cs) / len(cs),
+    return mk.Channel(metrics.UNASSIGNED, "Unassigned", sum(ue.rate_on(c, price) for c in cs) / len(cs),
                       round(sum(c.fixed_fee for c in cs) / len(cs)),
                       shipping_per_unit=round(sum(c.shipping_per_unit for c in cs) / len(cs)))
 
 
+def unit_price(units: int, revenue: int) -> float:
+    return revenue / units if units else revenue
+
+
 def line(p: Product, c: mk.Channel, units: int, orders: int, revenue: int) -> dict:
-    """P&L lines for some units of one product sold on one channel."""
+    """P&L lines for some units of one product sold on one channel. Commission goes by their average price."""
     gst = revenue * p.gst_rate / (100 + p.gst_rate)
-    commission = revenue * c.commission_pct / 100
+    commission = revenue * ue.rate_on(c, unit_price(units, revenue)) / 100
     cogs, shipping = units * p.cost, units * c.shipping_per_unit
     returns = ue.return_cost(revenue - gst - commission - cogs, p.return_rate or 0.0, shipping)
     return {"units": units, "orders": orders, "revenue": revenue, "gst": round(gst), "commission": round(commission),
@@ -75,12 +79,12 @@ def line(p: Product, c: mk.Channel, units: int, orders: int, revenue: int) -> di
 def lines(db: Session, business_id: int, w: metrics.Window, *, category: Optional[str] = None,
           skus: Optional[Iterable[str]] = None, channel: Optional[str] = None) -> Iterator[tuple[date, Product, str, dict]]:
     """(day, product, channel, P&L lines) for every stored sale in the window."""
-    channels = ue.channels(db, business_id)
-    channels[metrics.UNASSIGNED] = average_channel(channels)
+    channels, rates = ue.channels(db, business_id), ue.listing_rates(db, business_id)
     for day, p, ch, units, orders, revenue in metrics.attributed(db, business_id, w, category=category, skus=skus):
         if channel and ch != channel:
             continue
-        yield day, p, ch, line(p, channels.get(ch) or channels[metrics.UNASSIGNED], units, orders, revenue)
+        c = ue.for_listing(channels[ch], rates.get((ch, p.sku))) if ch in channels else average_channel(channels, unit_price(units, revenue))
+        yield day, p, ch, line(p, c, units, orders, revenue)
 
 
 def totals(db: Session, business_id: int, w: metrics.Window, *, category: Optional[str] = None,
@@ -142,15 +146,16 @@ def months_with_sales(db: Session, business_id: int) -> list[str]:
 
 def fee_rates(db: Session, business_id: int) -> list[dict]:
     default = mk.CHANNELS
-    return [{"channel": cid, "name": c.name, "commissionPct": c.commission_pct, "fixedFee": c.fixed_fee,
-             "shippingPerUnit": c.shipping_per_unit, "custom": c != default[cid],
-             "estimate": {"commissionPct": default[cid].commission_pct, "fixedFee": default[cid].fixed_fee,
-                          "shippingPerUnit": default[cid].shipping_per_unit}}
+    rates = lambda c: {"commissionPct": c.commission_pct, "zeroCommissionUpTo": c.zero_commission_upto, "fixedFee": c.fixed_fee,  # noqa: E731
+                       "shippingPerUnit": c.shipping_per_unit}
+    return [{"channel": cid, "name": c.name, **rates(c), "custom": c != default[cid], "estimate": rates(default[cid]),
+             "reviewedOn": c.reviewed.isoformat() if c.reviewed else None}
             for cid, c in ue.channels(db, business_id).items()]
 
 
 METHOD = ("Revenue comes from your sales records. GST is inside the selling price, at each product's own rate. Commission, fixed fees and shipping use "
-          "your channel fee rates; sales with no channel use the average of your channels. Packaging is ₹15 per unit. Returns are "
+          "your channel fee rates; commission goes by the average price of each day's sales, because some channels charge none at lower "
+          "prices. Sales with no channel use the average of your channels. Packaging is ₹15 per unit. Returns are "
           "expected from each product's return rate: the refunded margin plus shipping back. Product cost, GST rates, return rates and fee "
           "rates are today's, applied to the whole period. Agent spend, ads and overheads are not included.")
 

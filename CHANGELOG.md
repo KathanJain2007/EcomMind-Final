@@ -1,5 +1,62 @@
 # Changelog
 
+## The same figure on every page (2026-12-27)
+
+Seven places showed one measure with two values, or gave it the wrong name.
+
+### Changed
+- **Festival stock, price-change estimates and restock results use the forecast**, not the daily sales typed in for the product. Festival stock uses the forecast for a day with no festival (`normalDaily`), so an event isn't counted twice.
+- **Sales on each marketplace listing** cover the last 30 full days and come from the same records as the channel cards, so the rows add up to them. They used to count only orders recorded one by one in EcomMind.
+- **The demo's Wireless Earbuds cost ₹210**, not ₹780, because the demo's suppliers quote ₹189 to ₹198. The demo's profit is higher as a result. Sellers' own products aren't affected.
+
+### Fixed
+- **Reorder plan button and panel** show the same count: products to order now, leaving out restocks already under way.
+- **"Recommended stock" on AI Insights** is the reorder plan's order-up-to amount. It had a formula of its own.
+- **Revenue in Business reports** and its sales export cover full days, like the Overview. They used to include today.
+- **The Overview's restock advice** says gross margin at risk. It called the same amount sales.
+
+## One answer for stock cover, and honest price reasons (2026-12-27)
+
+Inventory said the demo's LED Desk Lamp was Critical with 4 days of stock while the reorder plan said it was fine, because each worked out demand and cover its own way.
+
+### Changed
+- **The reorder plan is the only source** for expected daily sales, days of cover, run-out date and stock status (`backend/app/services/replenishment.py`). Inventory, the Overview, low-stock alerts, reports, exports and price suggestions all read it.
+- **Both facts are shown:** "X days on hand" and "Y days including N on the way".
+- **Status follows the plan.** Critical means order now. Low Stock means order soon, or 7 days or less on hand. A bundle takes the shortest cover and worst status of the products inside it.
+- **The plan is worked out once per request**, with a fixed number of database queries however many products there are.
+- `/api/products` returns `forecastDaily`, `inbound`, `onHandCoverDays`, `coverDays` and `stockoutDate` in place of `coverageDays`. `/api/analytics/inventory` and the summary's `needsAttention` are gone; the Overview counts from the product list.
+
+### Fixed
+- **"Covered for the next 30 days"** in the reorder plan was untrue for some products. It now says "N products don't need ordering yet" and shows the units on the way in each row.
+- **AI Insights shows the real reason for a suggested price.** It always said "About 2% above the cheapest channel", even when the price was held because stock was short.
+- **"Gross margin" beside the suggested price was a net margin.** It's now labelled that, with the channel it applies to.
+- **"At Reorder Point" in the inventory report** always showed 0. It now counts the products to order now.
+
+## Commission depends on the price (2026-12-27)
+
+Amazon charges no referral fee on most products sold at ₹1,000 or less, and Flipkart none below ₹1,000. EcomMind charged one flat rate at every price, so it understated profit on cheaper products.
+
+### Changed
+- **Commission follows the selling price** in profit, price floors, suggested prices, channel prices, the Profit Calculator, new orders and imported orders. The rule is one function, `commission_rate` in `backend/app/services/unit_economics.py`, mirrored in `src/lib/unitEconomics.ts`. Both are tested against the same cases (`src/lib/feeCases.json`).
+- **Default limits:** Amazon 0% up to and including ₹1,000, then 14.5%. Flipkart 0% below ₹1,000, then 12%. Rates a seller saved earlier now get the channel's limit too, until they change it or switch it off.
+- **Meesho's default commission is 0%** (it was 1.5%), as Meesho's own pricing page says.
+- **Prices that keep a margin can be two ranges**, because ₹1,009 can earn less than ₹999. Suggested and equal-margin prices are checked again after rounding and never land in the gap between them.
+- Recorded orders and their expected payouts keep the fees they were saved with. Past profit uses today's fee rates, as before, so it changes.
+
+### Added
+- **A limit per channel** on the Profit & Loss page, which can be changed or switched off, and **a commission per listing** under Selling / Marketplaces for products that don't follow the rule, such as Flipkart fashion at 0%.
+- **When each default was last reviewed**, beside the rate. Instagram's 5% hasn't been confirmed, and the page says so.
+- Migration 14: `channel_fees.zero_commission_upto` and `marketplace_listings.commission_pct`.
+
+## Clean baseline and project rules (2026-12-27)
+
+### Added
+- **`CLAUDE.md`**, the rules every change follows, and the four checks to run.
+
+### Fixed
+- **Two account deletion tests** stopped with an error on the library versions the live site uses. SQLAlchemy 2.1 no longer names the type of a JSON column. What the tests check is unchanged, and no app code changed.
+- **Stale documents.** Sign-up accepts any email domain, not only Gmail. The architecture PDF is marked as historical. The landing page notes describe the current page.
+
 ## Ready to send email (2026-12-26)
 
 ### Changed

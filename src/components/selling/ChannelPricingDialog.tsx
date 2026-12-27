@@ -4,7 +4,7 @@ import { AlertTriangle, CheckCircle2, Clock, Loader2, MinusCircle } from 'lucide
 import { toast } from 'sonner'
 import { useApiQuery, useDataStore } from '@/store/DataStore'
 import { api, ApiError } from '@/lib/api'
-import { summarizePriceResults, type ChannelPriceResult, type ChannelPrices, type PricingMode } from '@/lib/finance'
+import { inRanges, rangesText, summarizePriceResults, type ChannelPriceResult, type ChannelPrices, type PricingMode } from '@/lib/finance'
 import { cx, formatPaise } from '@/lib/format'
 import { PanelError } from '@/components/common'
 import { Button } from '@/components/ui/button'
@@ -58,7 +58,7 @@ export function ChannelPricingDialog({ sku, name, onClose }: { sku: string; name
     const change = next ? ((next - c.price) / c.price) * 100 : 0
     const reasons = !next || next === c.price ? [] : [
       Math.abs(change) > (saved?.maxPriceChangePct ?? 100) && `more than ±${saved?.maxPriceChangePct}%`,
-      (c.floorPrice == null || next < c.floorPrice) && `below your ${floor}% net margin floor`,
+      !inRanges(next, c.okPrices) && `below your ${floor}% net margin floor`,
     ].filter(Boolean) as string[]
     return { c, typed, next, change, reasons, margin: mode === 'equal_margin' ? t?.targetEconomics?.netMarginPct : undefined }
   })
@@ -164,7 +164,7 @@ export function ChannelPricingDialog({ sku, name, onClose }: { sku: string; name
                             ? <Input type="number" min={1} step="1" aria-label={`${c.name} price in rupees`} value={typed} onChange={(e) => setPrices({ ...prices, [c.channel]: e.target.value })} className="ml-auto h-8 w-28 text-right text-xs" />
                             : <p className="tabular font-semibold">{next ? money(next) : mode === 'equal_margin' && targetOk && preview ? 'No price reaches it' : '…'}{margin != null && <span className="ml-1 font-normal text-muted-foreground">{margin}% net</span>}</p>}
                           {!!next && next !== c.price && <p className="tabular mt-0.5 text-[10px] text-muted-foreground">{change > 0 ? '+' : ''}{change.toFixed(1)}%</p>}
-                          {mode === 'custom' && c.floorPrice != null && <p className="tabular mt-0.5 text-[10px] text-muted-foreground">{money(Math.ceil(c.floorPrice / 100) * 100)} keeps {floor}% net</p>}
+                          {mode === 'custom' && c.okPrices.length > 0 && <p className="tabular mt-0.5 text-[10px] text-muted-foreground">{rangesText(c.okPrices)} keeps {floor}% net</p>}
                           {reasons.length > 0 && <p className="mt-0.5 text-[10px] text-warning">Needs approval: {reasons.join(', ')}</p>}
                         </td>
                       </tr>

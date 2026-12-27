@@ -17,7 +17,7 @@ from ..db import get_db
 from ..deps import current_business
 from ..errors import ApiError
 from ..models import RFQ, ActivityEvent, AgentCall, Business, Escrow, Negotiation, Product, SalesDaily, ServiceAgent, WalletTxn
-from ..services import intelligence
+from ..services import intelligence, metrics, replenishment
 from ..services.ledger import escrow_held
 
 router = APIRouter(prefix="/api/activity", tags=["activity"])
@@ -268,13 +268,13 @@ def reports(days: int = Query(default=30, ge=1, le=365), biz: Business = Depends
     for key in REPORTS:
         counts[key] = len(_report_rows(key, days, biz, db)[1])
     since = datetime.now(IST).date() - timedelta(days=days - 1)
-    revenue = db.scalar(select(func.coalesce(func.sum(SalesDaily.revenue), 0)).where(SalesDaily.business_id == biz.id, SalesDaily.day >= since)) or 0
+    revenue = metrics.totals(db, biz.id, metrics.window(days))["revenue"]  # full days, as on the Overview
     spend = db.scalar(select(func.coalesce(func.sum(WalletTxn.amount), 0)).where(
         WalletTxn.business_id == biz.id, WalletTxn.kind == "service_call",
         WalletTxn.time >= datetime.combine(since, time(0), IST).astimezone(timezone.utc))) or 0
     risk = intelligence.return_risk(db, biz.id)
     return {"days": days, "reports": [{"id": k, "title": v, "rows": counts[k]} for k, v in REPORTS.items()],
-            "snapshot": {"revenue": int(revenue), "agentSpend": -int(spend), "highRiskPincodes": len(risk["highRisk"]),
+            "snapshot": {"revenue": revenue, "agentSpend": -int(spend), "highRiskPincodes": len(risk["highRisk"]),
                          "inEscrow": escrow_held(db, biz.id)}}
 
 
@@ -282,14 +282,18 @@ def _report_rows(key: str, days: int, biz: Business, db: Session) -> tuple[list[
     since = datetime.now(IST).date() - timedelta(days=days - 1)
     products = {p.sku: p for p in db.scalars(select(Product).where(Product.business_id == biz.id)).all()}
     if key == "sales":
-        rows = db.scalars(select(SalesDaily).where(SalesDaily.business_id == biz.id, SalesDaily.day >= since)
+        w = metrics.window(days)
+        rows = db.scalars(select(SalesDaily).where(SalesDaily.business_id == biz.id, SalesDaily.day >= w.start, SalesDaily.day <= w.end)
                           .order_by(SalesDaily.day, SalesDaily.sku)).all()
         return (["Date", "SKU", "Product", "Units", "Orders", "Revenue (INR)"],
                 [[r.day.isoformat(), r.sku, products[r.sku].name if r.sku in products else r.sku, r.units, r.orders, rupees(r.revenue)] for r in rows])
     if key == "inventory":
-        return (["SKU", "Product", "Category", "Price (INR)", "Cost (INR)", "Stock", "Avg daily sales", "Coverage (days)", "Status"],
-                [[p.sku, p.name, p.category, rupees(p.price), rupees(p.cost), p.stock, p.avg_daily_sales,
-                  intelligence.coverage_days(p) or "", intelligence.stock_status(p)] for p in products.values()])
+        views = replenishment.stock_views(db, biz.id)
+        return (["SKU", "Product", "Category", "Price (INR)", "Cost (INR)", "Stock", "Expected sales per day", "Days on hand", "On the way",
+                 "Days including on the way", "Runs out", "Status"],
+                [[p.sku, p.name, p.category, rupees(p.price), rupees(p.cost), p.stock,
+                  *("" if v[k] is None else v[k] for k in ("forecastDaily", "onHandCoverDays", "inbound", "coverDays", "stockoutDate", "status"))]
+                 for p in products.values() for v in (views[p.sku],)])
     if key == "agent-usage":
         start = datetime.combine(since, time(0), IST).astimezone(timezone.utc)
         rows = db.execute(select(ServiceAgent.name, AgentCall.status, func.count(AgentCall.id),

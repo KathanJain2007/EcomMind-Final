@@ -138,15 +138,16 @@ def channel_name(channel: Optional[str]) -> Optional[str]:
 
 
 def _monthly_impact(db: Session, p: Product, change: int, channel: Optional[str]) -> int:
-    """Revenue change per month at current sales, for the units sold at the price that is changing."""
-    from . import metrics
+    """Revenue change over the next 30 days at the forecast sales, for the units sold at the price that is changing."""
+    from . import forecasting, metrics
     own = {l.channel for l in db.scalars(select(MarketplaceListing).where(
         MarketplaceListing.business_id == p.business_id, MarketplaceListing.sku == p.sku, MarketplaceListing.price.is_not(None))).all()}
     sold = {c["channel"]: c["units"] for c in metrics.by_channel(db, p.business_id, metrics.window(30), skus=[p.sku])}
     total = sum(sold.values())
     affected = sold.get(channel, 0) if channel else sum(u for c, u in sold.items() if c not in own)
     share = affected / total if total else 1.0
-    return round(change * p.avg_daily_sales * share * 30)
+    expected = forecasting.forecast(forecasting.context(db, p.business_id), p, test=False)["demand30"]
+    return round(change * expected * share)
 
 
 def _validate_price(new_price: int, p: Product) -> None:
@@ -217,7 +218,7 @@ def change_price(db: Session, business_id: int, sku: str, new_price: int, *, rea
     if source == "agent" and m.agents_paused:
         raise ApiError(403, "agents_paused", "All agents are paused. Resume EcomMind before agents change prices.")
     from . import unit_economics as ue
-    sells_on = [ue.channels(db, business_id)[channel]] if channel else ue.selling_channels(db, p)
+    sells_on = [ue.product_channels(db, p)[channel]] if channel else ue.selling_channels(db, p)
     ev = evaluate(p, new_price, m, source, sells_on, old_price)
     if ev.violations and not approved:
         raise ApiError(409, "needs_approval", f"{p.name}{where}: {_explain(ev, m)}. This change needs your approval.",
@@ -278,7 +279,32 @@ def request_change(db: Session, business_id: int, sku: str, new_price: int, *, r
 SCARCE_INCREASE_PCT = 3.0  # the most the agent nudges a price up when stock is short
 
 
-def suggest_price(db: Session, p: Product, m: Mandate) -> dict:
+def _settle(p: Product, price: int, channels: list, ok: list, *, low: int, high: int, charm: bool) -> int:
+    """Re-check a rounded price against the commission limits, staying within [low, high].
+
+    Just above a channel's zero-commission limit a unit can earn less than just below it, or miss the margin floor
+    altogether. So the price drops to the limit when that earns more per unit, and otherwise moves up to the next price
+    that keeps the floor. When nothing in the range keeps the floor, the price is returned as it is."""
+    from . import unit_economics as ue
+
+    def earns(x: int) -> float:
+        return sum(e.net for e in ue.by_channel(p, x, channels))
+
+    limits = {c.zero_commission_upto for c in channels if c.zero_commission_upto is not None and c.zero_commission_upto < price}
+    below = {ue.whole_rupees(x, charm=charm, at_most=x) for x in limits} | {ue.whole_rupees(x, charm=False, at_most=x) for x in limits}
+    options = [x for x in below if low <= x <= high and ue.within(x, ok)]
+    fits = ue.within(price, ok)
+    best = max(options, key=lambda x: (earns(x), charm and x // 100 % 10 == 9), default=None)
+    if best is not None and (not fits or earns(best) > earns(price)):
+        return best
+    if not fits:
+        above = ue.price_in([(max(lo, price), hi) for lo, hi in ok if hi is None or hi >= price], charm=charm)
+        if above is not None and above <= high:
+            return above
+    return price
+
+
+def suggest_price(db: Session, p: Product, m: Mandate, plan: Optional[dict] = None) -> dict:
     """Suggest a price from competitor prices, inside the net-margin floor and the repricing band.
 
     Inventory comes first: when stock on hand covers fewer days than the supplier lead time plus the
@@ -292,12 +318,13 @@ def suggest_price(db: Session, p: Product, m: Mandate) -> dict:
                                                     CompetitorPrice.sku == p.sku)).all()
     competitors = [{"channel": r.channel, "price": r.price} for r in rows]
     channels = ue.selling_channels(db, p)
-    floor = ue.net_margin_floor_price(p, channels, m.min_net_margin_pct)
+    ok = ue.shared_ranges(p, channels, m.min_net_margin_pct)  # prices that keep the margin floor on every channel
+    floor = ok[0][0] if ok else None
     band_low = round(p.price * (1 - m.max_price_change_pct / 100))
     band_high = round(p.price * (1 + m.max_price_change_pct / 100))
     lower = max(band_low, floor or 0)
 
-    plan = replenishment.plan_product(db, p, m)
+    plan = plan or replenishment.plan_product(db, p, m)
     on_hand_cover = plan["onHandCoverDays"]
     daily = plan["forecastDaily"] or 0
     safety_days = round(plan["safetyStock"] / daily, 1) if daily else 0.0
@@ -306,13 +333,16 @@ def suggest_price(db: Session, p: Product, m: Mandate) -> dict:
     inventory = {"coverDays": on_hand_cover, "leadTimeDays": plan["leadTimeDays"], "safetyDays": safety_days,
                  "neededDays": round(needed, 1), "scarce": scarce}
 
+    names = {c.id: c.name for c in channels}
+
     def margins(price: int) -> dict:
         w = ue.worst(p, price, channels)
-        return {"netPct": round(w.margin_pct, 1), "worstChannel": w.channel, "grossPct": gross_margin_pct(price, p.cost)}
+        return {"netPct": round(w.margin_pct, 1), "worstChannel": w.channel, "worstChannelName": names[w.channel], "grossPct": gross_margin_pct(price, p.cost)}
 
+    now = margins(p.price)
     base = {"competitors": competitors, "marginFloor": floor, "minNetMarginPct": m.min_net_margin_pct, "inventory": inventory,
             "band": {"low": band_low, "high": band_high, "pct": m.max_price_change_pct}, "charmPricing": m.charm_pricing,
-            "marginNowPct": margins(p.price)["netPct"], "netByChannel": [e.out() for e in ue.by_channel(p, p.price, channels)]}
+            "marginNowPct": now["netPct"], "worstChannelNow": now["worstChannelName"], "netByChannel": [e.out() for e in ue.by_channel(p, p.price, channels)]}
     if not competitors:
         return {**base, "suggestedPrice": None, "lowestCompetitor": None, "limitedBy": None,
                 "reason": "No competitor prices on file for this product."}
@@ -320,24 +350,23 @@ def suggest_price(db: Session, p: Product, m: Mandate) -> dict:
     target = lowest * 1.02  # ~2% above the cheapest channel
     limited_by = None
     if scarce:
+        short = (f"Stock on hand covers {on_hand_cover} days, less than the {needed:g} days until a reorder arrives "
+                 f"(lead time {plan['leadTimeDays']} + {safety_days:g} safety days). ")
         if lowest >= p.price:
             up = min(SCARCE_INCREASE_PCT, m.max_price_change_pct)
             suggested = ue.whole_rupees(p.price * (1 + up / 100), charm=m.charm_pricing, at_least=p.price, at_most=band_high)
             if suggested <= p.price:
                 suggested = p.price
-            reason = (f"Stock covers {on_hand_cover} days, less than the {needed:g} days until a reorder arrives "
-                      f"(lead time {plan['leadTimeDays']} + {safety_days:g} safety days). No price cut; a small increase is within your band "
-                      f"because the cheapest competitor is {inr(lowest)}.")
+            reason = short + (f"No price cut; a small increase is within your band because the cheapest competitor is {inr(lowest)}."
+                              if suggested > p.price else f"Keeping the price: a small increase doesn't fit your pricing settings. The cheapest competitor is {inr(lowest)}.")
         else:
             suggested = p.price
-            reason = (f"Stock covers {on_hand_cover} days, less than the {needed:g} days until a reorder arrives "
-                      f"(lead time {plan['leadTimeDays']} + {safety_days:g} safety days). Holding the price instead of matching "
-                      f"the cheapest competitor at {inr(lowest)}.")
+            reason = short + f"Holding the price instead of matching the cheapest competitor at {inr(lowest)}."
         limited_by = "inventory"
     else:
         suggested = ue.whole_rupees(min(max(target, lower), band_high), charm=m.charm_pricing, at_least=lower, at_most=band_high)
         if floor and suggested < floor:
-            suggested = ue.whole_rupees(floor, charm=m.charm_pricing, at_least=floor)
+            suggested = ue.price_in(ok, charm=m.charm_pricing)
             limited_by = "net margin floor"
         elif target < lower:
             limited_by = "net margin floor" if floor and floor >= band_low else "repricing limit"
@@ -347,7 +376,16 @@ def suggest_price(db: Session, p: Product, m: Mandate) -> dict:
         if limited_by:
             reason += f", limited by your {limited_by}"
         reason += "."
+    if suggested != p.price or not scarce:  # when stock is short the price is held, never cut
+        settled = _settle(p, suggested, channels, ok, low=p.price if scarce else band_low, high=band_high, charm=m.charm_pricing)
+        if settled < suggested:
+            limited_by = "zero-commission limit"
+            reason += f" {inr(settled)} is within a zero-commission limit, so it keeps a better margin than {inr(suggested)}."
+        elif settled > suggested:
+            limited_by = "net margin floor"
+            reason += f" {inr(suggested)} would miss your net margin floor after commission, so it moves up to {inr(settled)}."
+        suggested = settled
     at = margins(suggested)
     return {**base, "lowestCompetitor": lowest, "suggestedPrice": suggested, "limitedBy": limited_by, "reason": reason,
-            "marginAtSuggestedPct": at["netPct"], "grossMarginAtSuggestedPct": at["grossPct"], "worstChannel": at["worstChannel"],
+            "marginAtSuggestedPct": at["netPct"], "grossMarginAtSuggestedPct": at["grossPct"], "worstChannel": at["worstChannel"], "worstChannelAtSuggested": at["worstChannelName"],
             "netByChannelAtSuggested": [e.out() for e in ue.by_channel(p, suggested, channels)]}

@@ -40,8 +40,7 @@ def listings_for(db: Session, p: Product) -> list[MarketplaceListing]:
 
 def target_price(p: Product, c: mk.Channel, target_pct: float, m: Mandate) -> Optional[int]:
     """Whole-rupee price that earns at least ``target_pct`` net on this channel; None if no price can."""
-    exact = ue.channel_price_for_margin(p, c, target_pct)
-    return None if exact is None else ue.whole_rupees(exact, charm=m.charm_pricing, at_least=exact)
+    return ue.price_in(ue.channel_ranges(p, c, target_pct), charm=m.charm_pricing)
 
 
 def off_target(p: Product, c: mk.Channel, price: int, target_pct: float, m: Mandate) -> Optional[int]:
@@ -65,7 +64,7 @@ def on_campaign(db: Session, p: Product, channel: str) -> bool:
 
 def view(db: Session, p: Product, target_pct: Optional[float] = None) -> dict:
     m = get_mandate(db, p.business_id)
-    channels = ue.channels(db, p.business_id)
+    channels = ue.product_channels(db, p)
     target = target_pct if target_pct is not None else p.target_net_margin_pct
     rows = []
     for l in listings_for(db, p):
@@ -74,7 +73,7 @@ def view(db: Session, p: Product, target_pct: Optional[float] = None) -> dict:
         want = target_price(p, c, target, m) if target is not None else None
         rows.append({"listingId": l.id, "channel": c.id, "name": c.name, "status": l.status, "price": price,
                      "ownPrice": l.price is not None, "mrp": l.mrp, "economics": ue.on_channel(p, price, c).out(),
-                     "floorPrice": ue.channel_price_for_margin(p, c, m.min_net_margin_pct),
+                     "okPrices": [{"from": lo, "to": hi} for lo, hi in ue.channel_ranges(p, c, m.min_net_margin_pct)],
                      "targetPrice": want, "targetEconomics": ue.on_channel(p, want, c).out() if want else None,
                      "onTarget": off_target(p, c, price, target, m) is None if target is not None and want else None})
     return {"sku": p.sku, "productName": p.name, "mode": p.channel_pricing, "targetNetMarginPct": target,
@@ -115,7 +114,7 @@ def save(db: Session, p: Product, *, mode: str, target_pct: Optional[float], pri
     if unknown:
         raise ApiError(422, "not_listed", f"{p.name} isn't listed on {', '.join(sorted(unknown))}.", field="prices")
     kw = {"reason": reason, "source": "seller", "actor": actor, "user_id": user_id}
-    channels = ue.channels(db, p.business_id)
+    channels = ue.product_channels(db, p)
     p.channel_pricing = mode
     p.target_net_margin_pct = target_pct if mode == "equal_margin" else None
     db.flush()

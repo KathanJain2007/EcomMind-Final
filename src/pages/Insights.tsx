@@ -4,7 +4,7 @@ import { BrainCircuit, Loader2, RefreshCw, TrendingUp, BarChart3, ShieldAlert, T
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useApp } from '@/store/AppContext'
 import { useApiQuery, useDataStore } from '@/store/DataStore'
-import type { ApiForecast, ApiProduct } from '@/lib/api'
+import type { ApiForecast, ApiProduct, ApiReplenishment } from '@/lib/api'
 import { ForecastAccuracy } from '@/components/ForecastAccuracy'
 import { ForecastChart } from '@/components/ForecastChart'
 import { cx, formatNum, formatPaise } from '@/lib/format'
@@ -16,7 +16,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 interface Pricing {
   competitors: { channel: string; price: number }[]; suggestedPrice: number | null; lowestCompetitor?: number
-  marginNowPct?: number | null; marginAtSuggestedPct?: number | null; marginFloor: number; limitedBy?: string | null; reason?: string
+  marginNowPct?: number | null; marginAtSuggestedPct?: number | null; minNetMarginPct: number
+  worstChannelNow: string; worstChannelAtSuggested?: string; reason?: string
 }
 interface Returns {
   overallReturnRate: number | null
@@ -34,7 +35,7 @@ export default function Insights() {
   const sku = picked ?? list[0]?.sku ?? null
   const product = list.find((p) => p.sku === sku)
 
-  const intel = useApiQuery<{ forecast: ApiForecast; pricing: Pricing }>(sku ? `/api/products/${encodeURIComponent(sku)}/intelligence` : null, ['analytics', 'products', 'mandate'])
+  const intel = useApiQuery<{ forecast: ApiForecast; pricing: Pricing; replenishment: ApiReplenishment }>(sku ? `/api/products/${encodeURIComponent(sku)}/intelligence` : null, ['analytics', 'products', 'mandate'])
   const returns = useApiQuery<Returns>('/api/analytics/returns', ['analytics', 'products'])
   const logistics = useApiQuery<Logistics>('/api/analytics/logistics', ['analytics'])
   const refreshing = intel.fetching || returns.fetching || logistics.fetching
@@ -50,6 +51,7 @@ export default function Insights() {
 
   const f = intel.data?.forecast
   const pr = intel.data?.pricing
+  const plan = intel.data?.replenishment
   const risk = (returns.data?.byProduct ?? []).map((r) => ({ name: r.name, rate: r.returnRate * 100 }))
   const recommended = logistics.data?.quotes.find((q) => q.id === logistics.data?.recommended)
 
@@ -104,7 +106,7 @@ export default function Insights() {
                 { l: 'Predicted 30-day demand', v: f ? `${f.demand30} units` : '—', d: f && `likely ${f.range30.p10} to ${f.range30.p90}` },
                 ...(f?.festival && f.festival.extraUnits ? [{ l: `Festival effect · ${f.festival.days} days`, v: `${f.festival.extraUnits < 0 ? '−' : '+'}${formatNum(Math.abs(f.festival.extraUnits))} units`, d: 'included above' }] : []),
                 { l: 'Backtest accuracy', v: f?.confidencePct != null ? `${f.confidencePct}%` : 'Not enough history' },
-                { l: 'Recommended stock', v: f ? `${f.recommendedStock} units` : '—', accent: true },
+                { l: 'Recommended stock', v: product?.kind === 'bundle' ? 'Follows its products' : plan ? `${formatNum(plan.orderUpTo)} units` : '—', d: product?.kind !== 'bundle' && plan && 'same as the reorder plan', accent: true },
               ].map((r) => (
                 <div key={r.l} className="flex items-center justify-between border-b border-border pb-3 text-sm last:border-0 last:pb-0">
                   <span className="text-muted-foreground">{r.l}</span>
@@ -133,10 +135,13 @@ export default function Insights() {
                 ))}
                 {pr.suggestedPrice != null ? (
                   <div className="mt-3 rounded-lg border border-success/30 bg-success/8 p-3.5">
-                    <p className="text-sm font-semibold text-success">Suggested price: {formatPaise(pr.suggestedPrice)}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      About 2% above the cheapest channel, kept above your {formatPaise(pr.marginFloor)} minimum-margin floor and within your repricing limit
-                      {pr.limitedBy ? ` (set by your ${pr.limitedBy})` : ''}. Gross margin {pr.marginNowPct ?? '—'}% → {pr.marginAtSuggestedPct ?? '—'}%.
+                    <p className="text-sm font-semibold text-success">Suggested price: {formatPaise(pr.suggestedPrice)}{product && pr.suggestedPrice === product.price ? ' (no change)' : ''}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{pr.reason}</p>
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      {pr.worstChannelNow === pr.worstChannelAtSuggested
+                        ? <>Net margin on {pr.worstChannelNow}, your lowest: {pr.marginNowPct}% now, {pr.marginAtSuggestedPct}% at this price.</>
+                        : <>Lowest net margin: {pr.marginNowPct}% now on {pr.worstChannelNow}, {pr.marginAtSuggestedPct}% at this price on {pr.worstChannelAtSuggested}.</>}
+                      {' '}Your minimum is {pr.minNetMarginPct}%.
                     </p>
                   </div>
                 ) : <p className="text-xs text-muted-foreground">{pr.reason}</p>}

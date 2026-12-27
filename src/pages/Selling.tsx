@@ -26,11 +26,13 @@ import type { PricingRuleConfig } from '@/data/models'
 import { ChannelPricingDialog } from '@/components/selling/ChannelPricingDialog'
 import { RiskBadge, RiskReasons } from '@/components/cod/Risk'
 import { ProfitCalculator } from '@/components/selling/ProfitCalculator'
+import { ListingCommissionDialog } from '@/components/selling/ListingCommissionDialog'
+import { commissionText } from '@/lib/finance'
 
 type ChannelId = 'amazon' | 'flipkart' | 'meesho' | 'shopify' | 'instagram'
 
 interface ApiMarketplace {
-  id: ChannelId; name: string; commissionPct: number; fixedFee: number; shippingPerUnit: number
+  id: ChannelId; name: string; commissionPct: number; zeroCommissionUpTo: number | null; fixedFee: number; shippingPerUnit: number
   connection: 'connected' | 'credentials_only' | 'not_connected'; connectionNote: string
   listings: number; revenue: number; orders: number; units: number; pendingOrders: number
 }
@@ -39,6 +41,8 @@ interface ApiListing {
   /** The price this channel sells at; ownPrice = it doesn't follow the catalogue price. */
   price: number; ownPrice: boolean; cataloguePrice: number; mrp: number | null; /** stock = what this channel can sell; totalStock = every location */ stock: number; totalStock: number; status: 'active' | 'paused' | 'out_of_stock'; listingStatus: 'active' | 'paused'
   ordersCount: number; unitsSold: number; revenue: number
+  /** ordersCount, unitsSold and revenue cover the same 30 full days as the channel cards. The commission at this price; ownCommissionPct = the seller set one for this listing. */
+  commissionPct: number; ownCommissionPct: number | null
 }
 interface ApiOrder {
   id: string; channel: ChannelId; channelName: string; sku: string; productName: string; quantity: number
@@ -117,6 +121,7 @@ export default function Selling() {
   // Reprice Modal State
   const [repriceModal, setRepriceModal] = useState<{ open: boolean; sku: string; currentPrice: number; name: string; channel?: ChannelId } | null>(null)
   const [channelPricing, setChannelPricing] = useState<{ sku: string; name: string } | null>(null)
+  const [commissionOf, setCommissionOf] = useState<ApiListing | null>(null)
   const [newPriceInput, setNewPriceInput] = useState('')
   const [repriceReason, setRepriceReason] = useState('Optimize for competitor pricing and seasonal demand')
 
@@ -129,6 +134,11 @@ export default function Selling() {
       return true
     })
   }, [marketplaceListings, channelFilter, search])
+
+  // Channel sales the rows can't show, because the product isn't listed on that channel.
+  const inView = <T extends { revenue: number }>(rows: T[], ch: (r: T) => ChannelId) =>
+    rows.filter((r) => channelFilter === 'All' || ch(r) === channelFilter).reduce((sum, r) => sum + r.revenue, 0)
+  const notListed = inView(marketplaces, (m) => m.id) - inView(marketplaceListings, (l) => l.channel)
 
   const refreshCommerce = () => store.invalidate('orders', 'products', 'analytics', 'activity')
 
@@ -309,7 +319,7 @@ export default function Selling() {
               <div className="pt-1">
                 <p className="tabular text-base font-bold text-foreground">{money(m.revenue)}</p>
                 <p className="text-[10px] text-muted-foreground">
-                  {formatNum(m.orders)} orders · {m.listings} listings · {m.commissionPct}% commission{m.pendingOrders ? ` · ${m.pendingOrders} open` : ''}
+                  {formatNum(m.orders)} orders · {m.listings} listings · commission {commissionText(m)}{m.pendingOrders ? ` · ${m.pendingOrders} open` : ''}
                 </p>
               </div>
             </CardContent>
@@ -387,7 +397,7 @@ export default function Selling() {
             <Table>
               <TableHeader>
                 <TableRow className="border-border hover:bg-transparent">
-                  {['Channel', 'Product & SKU', 'Selling Price', 'Stock It Can Sell', 'Units Sold', 'Revenue', 'Status'].map((h) => (
+                  {['Channel', 'Product & SKU', 'Selling Price', 'Commission', 'Stock It Can Sell', 'Units Sold · 30d', 'Revenue · 30d', 'Status'].map((h) => (
                     <TableHead key={h} className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{h}</TableHead>
                   ))}
                   <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground text-right">Actions</TableHead>
@@ -407,6 +417,10 @@ export default function Selling() {
                       {money(l.price)}
                       {l.mrp ? <span className="ml-1 text-[10px] line-through text-muted-foreground font-normal">{money(l.mrp)}</span> : null}
                       <span className="block text-[10px] font-normal text-muted-foreground">{l.ownPrice ? `Own price · catalogue ${money(l.cataloguePrice)}` : 'Catalogue price'}</span>
+                    </TableCell>
+                    <TableCell className="tabular text-xs whitespace-nowrap">
+                      <button type="button" onClick={() => setCommissionOf(l)} className="font-semibold underline decoration-dotted underline-offset-4 hover:text-brand-soft" aria-label={`Change the commission for ${l.productName} on ${l.channelName}`}>{l.commissionPct}%</button>
+                      <span className="block text-[10px] text-muted-foreground">{l.ownCommissionPct != null ? 'This listing’s rate' : 'Channel rate'}</span>
                     </TableCell>
                     <TableCell className="tabular text-xs whitespace-nowrap">
                       <span className={cx('font-semibold', l.stock <= 15 ? 'text-danger' : 'text-foreground')}>{l.stock} units</span>
@@ -445,7 +459,7 @@ export default function Selling() {
                 ))}
                 {listingsQ.data && filteredListings.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={8} className="py-12 text-center text-xs text-muted-foreground">
+                    <TableCell colSpan={9} className="py-12 text-center text-xs text-muted-foreground">
                       No listings yet. Click "List Product" to offer a catalogue product on a channel.
                     </TableCell>
                   </TableRow>
@@ -453,6 +467,12 @@ export default function Selling() {
               </TableBody>
             </Table>
           </div>
+          {listingsQ.data && marketsQ.data && (
+            <p className="text-[11px] text-muted-foreground">
+              Units and revenue cover the last 30 full days, like the channel cards above. Today’s orders count from tomorrow.
+              {notListed > 0 && ` Another ${money(notListed)} came from products with no listing here.`}
+            </p>
+          )}
         </TabsContent>
 
         {/* TAB 2: Sales & Orders Tracking */}
@@ -762,9 +782,11 @@ export default function Selling() {
 
         {/* TAB 5: Channel profit calculator */}
         <TabsContent value="profit" className="space-y-4">
-          <ProfitCalculator products={allProducts} channels={marketplaces} />
+          <ProfitCalculator products={allProducts} channels={marketplaces} listings={marketplaceListings} />
         </TabsContent>
       </Tabs>
+
+      {commissionOf && <ListingCommissionDialog key={commissionOf.id} listing={commissionOf} channel={marketplaces.find((m) => m.id === commissionOf.channel)} onClose={() => setCommissionOf(null)} />}
 
       {/* Create Listing Dialog */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>

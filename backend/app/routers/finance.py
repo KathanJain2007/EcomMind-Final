@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..deps import current_business
 from ..models import Business, ChannelFee, utcnow
-from ..services import metrics, outcomes, profit, settlements
+from ..services import metrics, outcomes, profit, settlements, unit_economics as ue
 from ..services.ledger import log_activity
 from ..services.pricing import channel_name, get_product, inr
 
@@ -34,6 +34,7 @@ def profit_and_loss(days: int = Query(default=30, ge=1, le=365), month: Optional
 
 class FeeIn(BaseModel):
     commissionPct: float = Field(ge=0, le=60)
+    zeroCommissionUpTo: Optional[int] = Field(default=None, ge=0, le=100_000_00, description="paise; 0 switches it off, null is the channel's default")
     fixedFee: int = Field(ge=0, le=10_000_00, description="paise per order")
     shippingPerUnit: int = Field(ge=0, le=100_000_00, description="paise")
 
@@ -46,8 +47,12 @@ def set_fee(channel: ChannelId, body: FeeIn, biz: Business = Depends(current_bus
         row = ChannelFee(business_id=biz.id, channel=channel)
         db.add(row)
     row.commission_pct, row.fixed_fee, row.shipping_per_unit, row.updated_at = body.commissionPct, body.fixedFee, body.shippingPerUnit, utcnow()
+    if "zeroCommissionUpTo" in body.model_fields_set:  # left out: keep what is saved
+        row.zero_commission_upto = body.zeroCommissionUpTo
+    db.flush()
+    limit = ue.channels(db, biz.id)[channel].zero_commission_upto
     log_activity(db, biz.id, agent="Seller", action=f"Fee rates updated: {channel_name(channel)}", status="info",
-                 detail=f"{body.commissionPct:g}% commission + {inr(body.fixedFee)} per order · {inr(body.shippingPerUnit)} shipping per unit")
+                 detail=f"{body.commissionPct:g}% commission{f' (none up to {inr(limit)})' if limit else ''} + {inr(body.fixedFee)} per order · {inr(body.shippingPerUnit)} shipping per unit")
     db.commit()
     return {"fees": profit.fee_rates(db, biz.id)}
 

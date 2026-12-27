@@ -1,4 +1,4 @@
-"""Business intelligence computed from stored data: stock status, demand
+"""Business intelligence computed from stored data: demand
 forecast, price suggestion, return risk and courier ranking. Used by the
 analytics endpoints AND by the paid service agents, so a forecast bought from
 the Demand Forecast Agent matches the forecast chart."""
@@ -15,31 +15,10 @@ from . import forecasting
 HIGH_RISK_RETURN_RATE = 0.15
 
 
-def coverage_days(p: Product) -> float | None:
-    if p.avg_daily_sales <= 0:
-        return None
-    return round(p.stock / p.avg_daily_sales, 1)
-
-
-def stock_status(p: Product) -> str:
-    if p.paused:
-        return "Paused"
-    if p.stock == 0:
-        return "Out of Stock"
-    cov = p.stock / p.avg_daily_sales if p.avg_daily_sales > 0 else float("inf")
-    if cov <= 5:
-        return "Critical"
-    if cov <= 12:
-        return "Low Stock"
-    return "In Stock"
-
-
 def forecast(db: Session, product: Product, history_days: int = 14, ctx: Optional[forecasting.Context] = None) -> dict:
-    """The product's demand forecast (services/forecasting.py). Pass ``ctx`` when forecasting several products."""
-    f = forecasting.forecast(ctx or forecasting.context(db, product.business_id), product, history_days)
-    # Indicative only (charts); reorder decisions come from services/replenishment.py.
-    safety = round(f["demand30"] / 30 * 5)
-    return {**f, "recommendedStock": f["demand30"] + safety, "reorderQty": max(0, f["demand30"] - product.stock + safety)}
+    """The product's demand forecast (services/forecasting.py). Pass ``ctx`` when forecasting several products.
+    How much to stock or reorder comes from services/replenishment.py."""
+    return forecasting.forecast(ctx or forecasting.context(db, product.business_id), product, history_days)
 
 
 def chart_forecast(db: Session, product: Product, history_days: int) -> dict:
@@ -48,10 +27,10 @@ def chart_forecast(db: Session, product: Product, history_days: int) -> dict:
     return {k: v for k, v in f.items() if k not in ("predictedDaily", "historyDaily", "sigma")}
 
 
-def price_suggestion(db: Session, product: Product, mandate: Mandate) -> dict:
+def price_suggestion(db: Session, product: Product, mandate: Mandate, plan: Optional[dict] = None) -> dict:
     """Inventory-aware, net-margin price suggestion (see pricing.suggest_price)."""
     from .pricing import suggest_price
-    return suggest_price(db, product, mandate)
+    return suggest_price(db, product, mandate, plan)
 
 
 def return_risk(db: Session, business_id: int, sku: str | None = None) -> dict:

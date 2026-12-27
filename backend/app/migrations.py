@@ -184,6 +184,12 @@ def _m13_operations(conn: Connection) -> None:
     conn.exec_driver_sql("UPDATE escrows SET paid_amount = 0, refunded_amount = amount WHERE status = 'refunded' AND paid_amount IS NULL")
 
 
+def _m14_fee_tiers(conn: Connection) -> None:
+    # NULL keeps today's meaning for existing rows: the channel's own limit, and no rate of the listing's own.
+    _add_column(conn, "channel_fees", "zero_commission_upto", "BIGINT")
+    _add_column(conn, "marketplace_listings", "commission_pct", "FLOAT")
+
+
 # From this version on, migrations also run on Postgres: the live database
 # already exists there, so create_all alone can't add columns to it.
 ALL_DIALECTS_FROM = 9
@@ -202,6 +208,7 @@ MIGRATIONS: list[tuple[int, Callable[[Connection], None]]] = [
     (11, _m11_one_source_of_truth),
     (12, _m12_profit_and_pricing),
     (13, _m13_operations),
+    (14, _m14_fee_tiers),
 ]
 
 

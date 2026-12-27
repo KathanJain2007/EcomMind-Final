@@ -11,7 +11,8 @@ import { api, ApiError, upload, type ApiBundle, type ApiForecast, type ApiProduc
 import { formatOptions, GST_RATES, HSN_OK, parseOptions, shrinkImage } from '@/lib/catalogue'
 import { WhyPanel } from '@/components/why/WhyPanel'
 import { Badge } from '@/components/ui/badge'
-import { cx, downloadCSV, formatNum, formatPaise } from '@/lib/format'
+import { cx, downloadCSV, formatNum, formatPaise, shortDate } from '@/lib/format'
+import { onHandText, withInboundText } from '@/lib/stock'
 import { ChartEmpty, ChartSkeleton, EmptyState, PageHeader, PanelError, ProductIcon, StatusBadge, stockTone } from '@/components/common'
 import { ForecastChart } from '@/components/ForecastChart'
 import { BundleDialog } from '@/components/inventory/BundleDialog'
@@ -33,31 +34,23 @@ const formatINR = (paise: number) => formatPaise(paise)
 const STATUSES = ['All', 'In Stock', 'Low Stock', 'Critical', 'Out of Stock', 'Paused']
 const SEVERITY: Record<string, number> = { 'Out of Stock': 0, Critical: 1, 'Low Stock': 2, 'In Stock': 3, Paused: 4 }
 
-type SortKey = 'name' | 'sku' | 'category' | 'price' | 'cost' | 'stock' | 'avgDailySales' | 'coverage' | 'status'
+type SortKey = 'name' | 'sku' | 'category' | 'price' | 'cost' | 'stock' | 'forecastDaily' | 'coverage' | 'status'
 const COLUMNS: { key: SortKey; label: string }[] = [
   { key: 'name', label: 'Product' }, { key: 'sku', label: 'SKU' }, { key: 'category', label: 'Category' },
   { key: 'price', label: 'Selling price' }, { key: 'cost', label: 'Unit cost' }, { key: 'stock', label: 'Stock' },
-  { key: 'avgDailySales', label: 'Avg daily sales' }, { key: 'coverage', label: 'Coverage' }, { key: 'status', label: 'Status' },
+  { key: 'forecastDaily', label: 'Expected sales' }, { key: 'coverage', label: 'Days of cover' }, { key: 'status', label: 'Status' },
 ]
 
 // Biggest first for amounts; A–Z, soonest stock-out and most urgent status first otherwise.
-const NUMERIC_DESC: SortKey[] = ['price', 'cost', 'stock', 'avgDailySales']
+const NUMERIC_DESC: SortKey[] = ['price', 'cost', 'stock', 'forecastDaily']
 
 function sortValue(p: ApiProduct, key: SortKey): string | number {
   switch (key) {
-    case 'coverage': return p.coverageDays ?? Number.POSITIVE_INFINITY
+    case 'coverage': return p.onHandCoverDays ?? Number.POSITIVE_INFINITY
     case 'status': return SEVERITY[p.status] ?? 9
     case 'name': case 'sku': case 'category': return p[key].toLowerCase()
     default: return p[key]
   }
-}
-
-/** Calendar day stock runs out at the stated sales rate. */
-function runsOutLabel(coverageDays: number | null): string | null {
-  if (coverageDays == null || !Number.isFinite(coverageDays)) return null
-  const d = new Date()
-  d.setDate(d.getDate() + Math.floor(coverageDays))
-  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 }
 
 const NEW_PRODUCT = { name: '', sku: '', category: 'Electronics', price: '', cost: '', stock: '', avgDaily: '', hsn: '', gst: '18' }
@@ -78,7 +71,7 @@ export default function Inventory() {
   const [locationsOpen, setLocationsOpen] = useState(false)
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' } | null>(null)
   const plan = useReorderPlan()
-  const toReorder = (plan.data?.items ?? []).filter((i) => i.urgency !== 'ok').length
+  const toReorder = plan.data?.totals.products ?? 0 // the panel's own count
   const [draft, setDraft] = useState(NEW_PRODUCT)
   const navigate = useNavigate()
 
@@ -203,8 +196,8 @@ export default function Inventory() {
         actions={
           <>
             <Button variant="outline" size="sm" onClick={() => {
-              downloadCSV('inventory_export.csv', ['SKU', 'Product', 'Category', 'Price', 'Cost', 'Stock', 'Avg daily sales', 'Coverage (days)', 'Status', 'HSN', 'GST %', 'Type', 'Variant group', 'Options'],
-                allProducts.map((p) => [p.sku, p.name, p.category, p.price / 100, p.cost / 100, p.stock, p.avgDailySales, p.coverageDays ?? '', p.status, p.hsnCode ?? '', p.gstRate, p.kind === 'bundle' ? 'Bundle' : 'Product', p.variantGroup ?? '', formatOptions(p.variantOptions)]))
+              downloadCSV('inventory_export.csv', ['SKU', 'Product', 'Category', 'Price', 'Cost', 'Stock', 'Expected sales per day', 'Days on hand', 'On the way', 'Days including on the way', 'Runs out', 'Status', 'HSN', 'GST %', 'Type', 'Variant group', 'Options'],
+                allProducts.map((p) => [p.sku, p.name, p.category, p.price / 100, p.cost / 100, p.stock, p.forecastDaily, p.onHandCoverDays ?? '', p.inbound, p.coverDays ?? '', p.stockoutDate ?? '', p.status, p.hsnCode ?? '', p.gstRate, p.kind === 'bundle' ? 'Bundle' : 'Product', p.variantGroup ?? '', formatOptions(p.variantOptions)]))
               toast.success('Inventory exported as CSV')
             }}>
               <Download className="h-3.5 w-3.5" aria-hidden /> Export
@@ -281,7 +274,7 @@ export default function Inventory() {
           <TableBody>
             {filtered.map((p) => {
               const st = p.status
-              const cov = p.coverageDays ?? 0
+              const cov = p.onHandCoverDays ?? 0
               return (
                 <TableRow key={p.sku} className="cursor-pointer border-border hover:bg-accent/60" onClick={() => setSelectedSku(p.sku)}>
                   <TableCell>
@@ -299,17 +292,18 @@ export default function Inventory() {
                   <TableCell className="tabular font-semibold">
                     <div className="flex items-center gap-2.5">
                       <span className="min-w-[2.25rem]">{formatNum(p.stock)}</span>
-                      {/* Days of cover, on a 30-day scale. */}
+                      {/* Days on hand, on a 30-day scale. */}
                       <span className="h-1.5 w-14 overflow-hidden rounded-full bg-secondary" aria-hidden>
                         <span className={cx('block h-full rounded-full', st === 'In Stock' ? 'bg-[var(--chart-teal)]' : st === 'Low Stock' ? 'bg-[var(--chart-orange)]' : 'bg-[var(--chart-red)]')} style={{ width: `${Math.min(100, cov / 30 * 100)}%` }} />
                       </span>
                     </div>
                   </TableCell>
-                  <TableCell className="tabular">{p.avgDailySales}/day</TableCell>
+                  <TableCell className="tabular">{p.forecastDaily}/day</TableCell>
                   <TableCell className="tabular whitespace-nowrap">
-                    {p.coverageDays == null ? '—' : `${cov} days`}
-                    {st !== 'Paused' && runsOutLabel(p.coverageDays) && (
-                      <span className={cx('block text-[11px]', st === 'Critical' || st === 'Out of Stock' ? 'text-danger' : 'text-muted-foreground')}>runs out ~{runsOutLabel(p.coverageDays)}</span>
+                    {onHandText(p) ?? '—'}
+                    {withInboundText(p) && <span className="block text-[11px] text-muted-foreground">{withInboundText(p)}</span>}
+                    {st !== 'Paused' && p.stockoutDate && (
+                      <span className={cx('block text-[11px]', st === 'Critical' || st === 'Out of Stock' ? 'text-danger' : 'text-muted-foreground')}>runs out around {shortDate(p.stockoutDate)}</span>
                     )}
                   </TableCell>
                   <TableCell><StatusBadge label={st} tone={stockTone(st)} pulse={st === 'Critical'} /></TableCell>
@@ -415,7 +409,6 @@ function ProductDrawer({ product, products, onSelect, categories, onClose }: { p
   const bundle = bundlesQ.data?.bundles.find((b) => b.sku === product.sku)
   const siblings = product.variantGroup ? products.filter((p) => p.variantGroup === product.variantGroup && p.sku !== product.sku) : []
   const st = product.status
-  const cov = product.coverageDays == null ? '—' : `${product.coverageDays} days`
   const f = intel.data?.forecast
   const competitors = intel.data?.pricing.competitors ?? []
   // The engine's view of every quote: chosen first, then the eligible ones by expected cost, expired last.
@@ -463,7 +456,7 @@ function ProductDrawer({ product, products, onSelect, categories, onClose }: { p
               { l: 'Unit cost', v: formatINR(product.cost) },
               { l: 'Gross margin', v: `${Math.round(product.marginPct ?? 0)}%` },
               { l: 'Stock on hand', v: formatNum(product.stock) },
-              { l: 'Coverage', v: cov },
+              { l: 'Days on hand', v: product.onHandCoverDays == null ? '—' : `${product.onHandCoverDays} days`, d: withInboundText(product) },
               { l: 'Return rate', v: `${(product.returnRate * 100).toFixed(0)}%` },
               { l: 'GST rate', v: `${product.gstRate}%` },
               { l: 'HSN code', v: product.hsnCode ?? 'Not set' },
@@ -472,6 +465,7 @@ function ProductDrawer({ product, products, onSelect, categories, onClose }: { p
               <div key={s.l} className="rounded-lg border border-border bg-card/70 p-3">
                 <p className="text-[10px] text-muted-foreground">{s.l}</p>
                 <p className="tabular mt-0.5 text-sm font-semibold">{s.v}</p>
+                {s.d && <p className="tabular text-[10px] text-muted-foreground">{s.d}</p>}
               </div>
             ))}
           </div>
@@ -647,6 +641,7 @@ function EditProductDialog({ product, categories, open, onOpenChange }: { produc
           <div className="space-y-1.5">
             <Label htmlFor="ep-avg">Avg daily sales</Label>
             <Input id="ep-avg" type="number" min={0} step="0.1" value={draft.avgDaily} onChange={(e) => setDraft({ ...draft, avgDaily: e.target.value })} />
+            <p className="text-[11px] text-muted-foreground">Used to forecast until the product has 4 weeks of sales.</p>
           </div>
           <div className="space-y-1.5"><Label htmlFor="ep-hsn">HSN code</Label><Input id="ep-hsn" inputMode="numeric" maxLength={8} value={draft.hsn} onChange={(e) => setDraft({ ...draft, hsn: e.target.value })} placeholder="4, 6 or 8 digits" /></div>
           <GstSelect id="ep-gst" value={draft.gst} onChange={(gst) => setDraft({ ...draft, gst })} />

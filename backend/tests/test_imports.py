@@ -98,7 +98,7 @@ def test_sales_import_updates_avg_daily_sales(client):
     lines = "\n".join(f"{(date.today() - timedelta(days=i)).isoformat()},CUP-1,4" for i in range(28))
     up(client, "sales.csv", "date,sku,units\n" + lines)
     p = products(client)["CUP-1"]
-    assert p["avgDailySales"] == 4 and p["coverageDays"] == 12.5
+    assert p["avgDailySales"] == 4 and p["forecastDaily"] > 0 and p["onHandCoverDays"] > 0
 
 
 def test_returns_and_supplier_quotes(seller):

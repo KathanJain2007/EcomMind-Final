@@ -181,7 +181,16 @@ export interface ApiProduct {
   returnRate: number
   icon: string
   paused: boolean
-  coverageDays: number | null
+  /** Expected sales a day, cover and run-out date all come from the replenishment engine, like the status. */
+  forecastDaily: number
+  /** Forecast sales on a day with no festival. */
+  normalDaily: number
+  /** Forecast sales over the next 30 days, without units sold inside bundles. */
+  ownDemand30: number
+  inbound: number
+  onHandCoverDays: number | null
+  coverDays: number | null
+  stockoutDate: string | null
   status: 'In Stock' | 'Low Stock' | 'Critical' | 'Out of Stock' | 'Paused'
   marginPct: number | null
   /** A bundle's stock and cost come from its components. */
@@ -237,7 +246,7 @@ export interface ApiForecast {
   sku: string; productName: string
   series: { date: string; actual?: number; predicted?: number; low?: number; high?: number; festival?: number }[]
   demand7: number; demand30: number; range7: ForecastRange; range30: ForecastRange
-  recommendedStock: number; reorderQty: number; confidencePct: number | null; backtest: ForecastBacktest | null
+  reorderQty: number; confidencePct: number | null; backtest: ForecastBacktest | null
   basis: 'history' | 'new' | 'none'; basisNote: string
   festival: { days: number; extraUnits: number; responsePct: number } | null
   method: string
@@ -595,7 +604,7 @@ export interface ApiPlannedQuote {
 export interface ApiReplenishment {
   sku: string; name: string; category: string; icon: string; status: string
   stock: number; inbound: number; inboundOrders: { escrowId: string; quantity: number; status: string; supplierName: string }[]
-  position: number; forecastDaily: number; demand30: number; coverDays: number | null; stockoutDate: string | null
+  position: number; forecastDaily: number; demand30: number; onHandCoverDays: number | null; coverDays: number | null; stockoutDate: string | null
   leadTimeDays: number; safetyStock: number; reorderPoint: number; orderUpTo: number; serviceLevelPct: number
   reorderQty: number; plannedQty: number; daysToReorderPoint: number | null; urgency: 'now' | 'soon' | 'ok'; paused: boolean
   quote: ApiPlannedQuote | null; bestQuote: ApiPlannedQuote | null; unverifiedSupplier: boolean

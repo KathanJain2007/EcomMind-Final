@@ -259,8 +259,9 @@ def backtest(ctx: Context, sku: str, category: str) -> Optional[dict]:
             "inRangePct": round(100 * mean(e * f.low <= u <= e * f.high for ((_, u), _), e in zip(test, expected)))}
 
 
-def forecast(ctx: Context, p: Product, chart_days: int = 14) -> dict:
-    """The forecast for one product from today, with its range, accuracy and what it is based on."""
+def forecast(ctx: Context, p: Product, chart_days: int = 14, *, test: bool = True) -> dict:
+    """The forecast for one product from today, with its range, accuracy and what it is based on.
+    ``test=False`` skips measuring the accuracy, which takes as long as the forecast itself."""
     series = ctx.series(p.sku)
     prior, source = None, None
     if len(series) < NEW_DAYS:
@@ -281,7 +282,7 @@ def forecast(ctx: Context, p: Product, chart_days: int = 14) -> dict:
         note = f"New product: based on {own}{source}. The range is wide until it has 4 weeks of sales."
     else:
         basis, note = ("new", f"New product: based on only {len(series)} days of sales.") if series else ("none", "No sales yet to forecast from.")
-    test = backtest(ctx, p.sku, p.category)
+    tested = backtest(ctx, p.sku, p.category) if test else None
     seven, thirty = _span(f, days[:7], means[:7]), _span(f, days[:30], means[:30])
     shown = [{"date": d.isoformat(), "actual": u} for d, u in series[-chart_days:]]
     if len(shown) < chart_days:
@@ -292,10 +293,13 @@ def forecast(ctx: Context, p: Product, chart_days: int = 14) -> dict:
               for d, m, up in list(zip(days, means, ups))[:14]]
     boosted = [(d, m, up) for d, m, up in list(zip(days, means, ups))[:30] if up != 1.0]
     extra = sum(m - m / (1 + f.response * (up - 1)) for _, m, up in boosted)
+    normal = [f.expect(d, 1.0) for d in days[:30]]
     return {
         "sku": p.sku, "productName": p.name, "series": shown,
         "demand7": seven["p50"], "demand30": thirty["p50"], "range7": seven, "range30": thirty,
-        "confidencePct": test["accuracyPct"] if test else None, "backtest": test, "basis": basis, "basisNote": note,
+        "confidencePct": tested["accuracyPct"] if tested else None, "backtest": tested, "basis": basis, "basisNote": note,
         "festival": {"days": len(boosted), "extraUnits": round(extra), "responsePct": round(f.response * 100)} if boosted else None,
+        # A day with no festival. Use it, not demand30, when applying an event's own multiplier.
+        "normalDaily": round(mean(normal), 2),
         "predictedDaily": [round(m, 3) for m in means], "historyDaily": [u for _, u in series], "sigma": f.sigma, "method": METHOD,
     }

@@ -41,7 +41,7 @@ from ..models import (
     AgentRun, Approval, Business, CompetitorPrice, Escrow, Negotiation, Product, Supplier, SupplierQuote, User,
 )
 from ..security import new_id
-from . import approvals, channel_pricing, escrow, forecasting, intelligence, negotiation, outcomes, pricing, replenishment, unit_economics as ue
+from . import approvals, channel_pricing, escrow, intelligence, negotiation, outcomes, pricing, replenishment, unit_economics as ue
 from .ledger import get_mandate, log_activity
 
 log = logging.getLogger(__name__)
@@ -86,6 +86,13 @@ def restock_in_progress(db: Session, business_id: int, sku: str) -> Optional[str
         return neg
     return db.scalar(select(Escrow.id).where(Escrow.business_id == business_id, Escrow.sku == sku,
                                              Escrow.status.in_(INCOMING_ESCROW)).limit(1))
+
+
+def restocks_in_progress(db: Session, business_id: int) -> dict[str, str]:
+    """restock_in_progress for every product at once, by SKU."""
+    out = dict(db.execute(select(Escrow.sku, Escrow.id).where(Escrow.business_id == business_id, Escrow.status.in_(INCOMING_ESCROW))).all())
+    return {**out, **dict(db.execute(select(Negotiation.sku, Negotiation.id).where(
+        Negotiation.business_id == business_id, Negotiation.status.in_(OPEN_NEGOTIATION))).all())}
 
 
 class _Run:
@@ -188,7 +195,7 @@ def _reprice(r: _Run, p: Product, level: int) -> None:
 def _hold_margin(r: _Run, p: Product, level: int) -> None:
     """Equal-margin products: move channels that drifted from the target margin back to it."""
     m = get_mandate(r.db, r.biz.id)
-    channels = ue.channels(r.db, r.biz.id)
+    channels = ue.product_channels(r.db, p)
     target = p.target_net_margin_pct
     for l in channel_pricing.listings_for(r.db, p):
         c, price = channels[l.channel], l.price or p.price
@@ -274,11 +281,11 @@ def run_for_business(db: Session, biz: Business, trigger: str) -> AgentRun:
     products = db.scalars(select(Product).where(Product.business_id == biz.id, Product.paused.is_(False))
                           .order_by(Product.id)).all()
     priced = set(db.scalars(select(CompetitorPrice.sku).where(CompetitorPrice.business_id == biz.id)).all())
-    ctx = forecasting.context(db, biz.id)
+    book = replenishment.load(db, biz.id, m)
     for p in products:
         if p.kind == "bundle":
             continue  # its components are restocked instead
-        item = replenishment.plan_product(db, p, m, ctx=ctx)
+        item = replenishment.plan_product(db, p, book=book)
         if item["urgency"] == "now" and item["reorderQty"] > 0:
             r.step("restock", p, lambda p=p, item=item: _restock(r, p, level, item))
     if m.pricing_mode != "manual":

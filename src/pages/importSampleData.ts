@@ -40,7 +40,7 @@ export function downloadSampleRows(slotKey: string): Record<string, string>[] {
       // Replace the order numbers with the marketplace order numbers on your recorded orders.
       return [
         { order_id: '408-1234567-1234567', channel: 'Amazon', settlement_id: 'SETTLE-001', settlement_date: '2026-12-15', sale_amount: '1499', commission: '217.36', fixed_fee: '25', shipping_fee: '45', other_fee: '0', gst_on_fees: '51.72', tcs: '6.35', tds: '1.50', net_payout: '1152.07' },
-        { order_id: 'OD123456789012345', channel: 'Flipkart', settlement_id: 'NEFT-002', settlement_date: '2026-12-16', sale_amount: '899', commission: '107.88', fixed_fee: '20', shipping_fee: '45', other_fee: '0', gst_on_fees: '31.12', tcs: '3.81', tds: '0.90', net_payout: '690.29' },
+        { order_id: 'OD123456789012345', channel: 'Flipkart', settlement_id: 'NEFT-002', settlement_date: '2026-12-16', sale_amount: '899', commission: '0', fixed_fee: '20', shipping_fee: '45', other_fee: '0', gst_on_fees: '11.70', tcs: '3.81', tds: '0.90', net_payout: '817.59' },
       ]
     case 'mandate':
       return [

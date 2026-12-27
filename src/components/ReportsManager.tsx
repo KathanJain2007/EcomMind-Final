@@ -91,7 +91,7 @@ interface FinancialReport {
 }
 interface InventoryReport {
   rows: { sku: string; name: string; category: string; stock: number; inbound: number; unitCost: number; price: number; valuation: number
-    coverDays: number | null; status: string; reorderPoint: number; recommendation: string }[]
+    onHandCoverDays: number | null; coverDays: number | null; urgency: 'now' | 'soon' | 'ok'; status: string; reorderPoint: number; recommendation: string }[]
 }
 interface ReportData {
   headers: string[]
@@ -152,14 +152,14 @@ export function ReportsManager() {
         if (!r) return EMPTY
         const items = r.rows.filter((p) => productFilter === 'All' || p.sku === productFilter)
         const valuation = items.reduce((a, p) => a + p.valuation, 0)
-        const headers = ['SKU', 'Product Name', 'Category', 'Stock Units', 'Inbound', 'Unit Cost', 'Selling Price', 'Total Valuation (Cost)', 'Cover (Days)', 'Reorder Point', 'Status', 'Recommendation']
+        const headers = ['SKU', 'Product Name', 'Category', 'Stock Units', 'Inbound', 'Unit Cost', 'Selling Price', 'Total Valuation (Cost)', 'Days on Hand', 'Days incl. Inbound', 'Reorder Point', 'Status', 'Recommendation']
         const rows = items.map((p) => [p.sku, p.name, p.category, p.stock, p.inbound, formatPaise(p.unitCost), formatPaise(p.price),
-          formatPaise(p.valuation), p.coverDays === null ? '—' : `${p.coverDays} days`, p.reorderPoint, p.status, p.recommendation])
+          formatPaise(p.valuation), p.onHandCoverDays ?? '—', p.coverDays ?? '—', p.reorderPoint, p.status, p.recommendation])
         const summaryCards: PDFSummaryCard[] = [
           { label: 'Total Stock Valuation', value: formatPaise(valuation) },
           { label: 'Total Units in Stock', value: formatNum(items.reduce((a, p) => a + p.stock, 0)) },
           { label: 'Active SKUs', value: String(items.length) },
-          { label: 'At Reorder Point', value: String(items.filter((p) => p.recommendation.startsWith('Order')).length) },
+          { label: 'At Reorder Point', value: String(items.filter((p) => p.urgency === 'now').length) },
         ]
         return { headers, rows, summaryCards, note: 'Stock as of now. Cover and reorder points come from the replenishment engine.', stockValuation: valuation / 100 }
       }

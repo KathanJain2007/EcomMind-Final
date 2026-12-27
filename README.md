@@ -1,11 +1,17 @@
 # EcomMind
 
+> **Note:** `docs/EcomMind-architecture.pdf` (and the `.png` beside it) is historical. It says there is no
+> backend, and there is one. Trust the code, this file and [backend/README.md](backend/README.md).
+
 An autonomous commerce agent for e-commerce sellers: it forecasts demand, buys
 data from paid service agents, negotiates restocks with supplier agents and
 works inside a spending mandate the seller sets.
 
 * `src/` — React 19 + Vite + Tailwind/shadcn front end
-* `backend/` — FastAPI + SQLite API ([backend/README.md](backend/README.md))
+* `backend/` — FastAPI API, on SQLite locally and Postgres when hosted ([backend/README.md](backend/README.md))
+* `desktop/` — the Mac and Windows app ([desktop/README.md](desktop/README.md))
+
+Rules for anyone changing the code, people or coding agents: [CLAUDE.md](CLAUDE.md).
 
 ## Quick start
 
@@ -48,16 +54,18 @@ can also press **Run check now** on the Overview page (`POST /api/agent/runs`).
 ## Tests
 
 ```bash
-cd backend && python -m pytest -q
+(cd backend && python -m pytest -q)
 npm test
+npm run lint
+npm run build
 ```
 
 ## Landing page
 
-The signed-out experience lives in `src/pages/landing/`. `/` is the page itself (signed-in
-sellers go on to `/overview`); `/login` and `/register` keep their URLs and open the same page
-with the matching form in a dialog. Pricing, About, Contact, Privacy, Terms and Data & Security
-are in `src/pages/public/`.
+The signed-out experience lives in `src/pages/landing/`. `/` is the page itself and
+opens first for everyone, signed in or not; `/login` and `/register` keep their URLs and open the same
+page with the matching form in a dialog. Pricing, About, Contact, Privacy, Terms, Data & Security and
+Download are in `src/pages/public/`.
 
 * **First paint** — `npm run build` writes the hero into `index.html` as static HTML and gives
   every public route its own `<head>` and a `sitemap.xml` (`scripts/seoPlugin.ts`, titles in
@@ -67,13 +75,12 @@ are in `src/pages/public/`.
 
 * **Structure** — `Landing` holds the header, ambient background and dialog, and renders `Hero`
   straight away. `Sections` (How It Works, `LivePreview`, `Features`, `Autonomy`, Who It's For,
-  `Faq`, `FinalCta`) is a lazy chunk, and `LivePreview` loads separately just before it scrolls in.
+  Pricing, `Faq`, `FinalCta`) is a lazy chunk, and `LivePreview` loads separately just before it scrolls in.
 * **First screen** — `heroMotion.ts` runs one `requestAnimationFrame` loop that shares a smoothed
-  pointer position with the blobs, grid glow, card tilt, badges and magnetic button. It sleeps when
+  pointer position with the blobs and spotlight in `HeroAmbient.tsx`. It sleeps when
   the pointer rests and stops when the hero is off screen or the tab is hidden.
 * **Background** — `BackgroundDecor.tsx` holds the floating ₹ coins, profit pill, bars and graphs. They
-  are decorative, carry no numbers and sit behind the content. The running logo's white background
-  is removed live by an SVG colour filter in `HeroChartCard.tsx`, without changing the video file.
+  are decorative and sit behind the content.
 * **Scroll reveals** — `Reveal.tsx` keeps one shared `IntersectionObserver` (threshold 0.2). An
   element gets `.is-visible` once and is then dropped. Stagger comes from the `--lp-delay` CSS
   variable, and only `opacity` and `transform` animate.
@@ -92,6 +99,3 @@ are in `src/pages/public/`.
   pages through the router outlet, so their forms, validation, API calls and redirects are the
   ones in use. CTAs call `useAuthCta()`, which navigates to the right route. "Try the Live Demo"
   passes `startDemo` in the route state, and `Login` then runs its own Demo Login handler.
-
-Files changed: `src/App.tsx`, `src/pages/auth/Login.tsx`, `src/pages/auth/Register.tsx`,
-`index.html`, this README, and everything new in `src/pages/landing/`.
