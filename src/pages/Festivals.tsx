@@ -74,11 +74,11 @@ export default function Festivals() {
   const surge = soon.length ? soon.map((f) => f.expectedDemandMultiplier) : null
 
   // Extra revenue if the event's demand multiplier holds, after the discount, from the
-  // products' own selling price and daily sales rate. An estimate, not a promise.
+  // products' own selling price and forecast sales on a normal day. An estimate, not a promise.
   const estimateImpact = (fest: FestivalEvent, discountPct: number) => {
     const days = Math.max(1, daysUntil(fest.endDate, localDay(fest.startDate)) + 1)
     const items = allProducts.filter((p) => fest.suggestedSkus.includes(p.sku))
-    const base = items.reduce((s, p) => s + p.avgDailySales * p.price, 0) * days
+    const base = items.reduce((s, p) => s + (p.normalDaily ?? 0) * p.price, 0) * days
     const during = base * fest.expectedDemandMultiplier * (1 - discountPct / 100)
     return { days, extra: Math.round(during - base), items: items.length }
   }

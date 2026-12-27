@@ -514,7 +514,7 @@ function ReportsTab() {
         {q.loading && Array.from({ length: 3 }).map((_, i) => <Card key={i} className="card-surface h-44 animate-pulse" />)}
         {reports.map((r) => (
           <ReportCard key={r.id} icon={REPORT_ICONS[r.id] ?? FileText} title={r.title} desc={REPORT_DESC[r.id] ?? ''}
-            meta={`${r.rows} rows · ${r.id === 'sales' || r.id === 'agent-usage' || r.id === 'escrow' ? `last ${days} days` : 'current snapshot'}`}
+            meta={`${r.rows} rows · ${r.id === 'sales' ? `last ${days} full days` : r.id === 'agent-usage' || r.id === 'escrow' ? `last ${days} days` : 'current snapshot'}`}
             onDownload={() => downloadFile(`/api/activity/reports/${r.id}.csv`, { days }, `ecommind_${r.id}_report.csv`)} />
         ))}
         <ReportCard icon={ActivityIcon} title="Daily Agent Activity Report" desc="Every autonomous action with timestamps, agents and amounts." meta="all activity · use the Activity log tab to filter"
@@ -529,8 +529,8 @@ function ReportsTab() {
         <Card className="card-surface">
           <CardContent className="flex flex-wrap items-center gap-x-8 gap-y-2 p-4 text-sm">
             <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Snapshot</span>
-            <span className="text-muted-foreground">Revenue ({days}d): <span className="tabular font-semibold text-foreground">{formatPaise(q.data.snapshot.revenue)}</span></span>
-            <span className="text-muted-foreground">Agent spend ({days}d): <span className="tabular font-semibold text-foreground">{money(q.data.snapshot.agentSpend)}</span></span>
+            <span className="text-muted-foreground">Revenue (last {days} full days): <span className="tabular font-semibold text-foreground">{formatPaise(q.data.snapshot.revenue)}</span></span>
+            <span className="text-muted-foreground">Agent spend (last {days} days, with today): <span className="tabular font-semibold text-foreground">{money(q.data.snapshot.agentSpend)}</span></span>
             <span className="text-muted-foreground">In escrow now: <span className="tabular font-semibold text-foreground">{money(q.data.snapshot.inEscrow)}</span></span>
             <span className="text-muted-foreground">High-risk pincodes: <span className="tabular font-semibold text-warning">{q.data.snapshot.highRiskPincodes}</span></span>
           </CardContent>

@@ -16,11 +16,9 @@ HIGH_RISK_RETURN_RATE = 0.15
 
 
 def forecast(db: Session, product: Product, history_days: int = 14, ctx: Optional[forecasting.Context] = None) -> dict:
-    """The product's demand forecast (services/forecasting.py). Pass ``ctx`` when forecasting several products."""
-    f = forecasting.forecast(ctx or forecasting.context(db, product.business_id), product, history_days)
-    # Indicative only (charts); reorder decisions come from services/replenishment.py.
-    safety = round(f["demand30"] / 30 * 5)
-    return {**f, "recommendedStock": f["demand30"] + safety, "reorderQty": max(0, f["demand30"] - product.stock + safety)}
+    """The product's demand forecast (services/forecasting.py). Pass ``ctx`` when forecasting several products.
+    How much to stock or reorder comes from services/replenishment.py."""
+    return forecasting.forecast(ctx or forecasting.context(db, product.business_id), product, history_days)
 
 
 def chart_forecast(db: Session, product: Product, history_days: int) -> dict:

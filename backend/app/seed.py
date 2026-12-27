@@ -65,7 +65,7 @@ LOGISTICS = [
 ]
 
 DEMO_PRODUCTS = [
-    dict(sku="EAR-001", name="Wireless Earbuds", category="Electronics", price=1499, cost=780, stock=100, avg=20, rr=0.06, icon="headphones", hsn="8518"),
+    dict(sku="EAR-001", name="Wireless Earbuds", category="Electronics", price=1499, cost=210, stock=100, avg=20, rr=0.06, icon="headphones", hsn="8518"),
     dict(sku="YOG-002", name="Yoga Mat", category="Fitness", price=899, cost=420, stock=240, avg=6, rr=0.04, icon="stretch", hsn="9506"),
     dict(sku="PHN-003", name="Phone Case", category="Accessories", price=349, cost=95, stock=180, avg=14, rr=0.19, icon="smartphone", hsn="3926"),
     dict(sku="BOT-004", name="Insulated Water Bottle", category="Home & Kitchen", price=649, cost=310, stock=75, avg=5, rr=0.03, icon="bottle", hsn="9617"),

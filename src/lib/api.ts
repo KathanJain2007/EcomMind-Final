@@ -183,6 +183,10 @@ export interface ApiProduct {
   paused: boolean
   /** Expected sales a day, cover and run-out date all come from the replenishment engine, like the status. */
   forecastDaily: number
+  /** Forecast sales on a day with no festival. */
+  normalDaily: number
+  /** Forecast sales over the next 30 days, without units sold inside bundles. */
+  ownDemand30: number
   inbound: number
   onHandCoverDays: number | null
   coverDays: number | null
@@ -242,7 +246,7 @@ export interface ApiForecast {
   sku: string; productName: string
   series: { date: string; actual?: number; predicted?: number; low?: number; high?: number; festival?: number }[]
   demand7: number; demand30: number; range7: ForecastRange; range30: ForecastRange
-  recommendedStock: number; reorderQty: number; confidencePct: number | null; backtest: ForecastBacktest | null
+  reorderQty: number; confidencePct: number | null; backtest: ForecastBacktest | null
   basis: 'history' | 'new' | 'none'; basisNote: string
   festival: { days: number; extraUnits: number; responsePct: number } | null
   method: string

@@ -14,6 +14,9 @@ export interface Product {
   cost: number
   stock: number
   avgDailySales: number
+  /** Forecast sales on a day with no festival, and over the next 30 days. Only on products from the API. */
+  normalDaily?: number
+  ownDemand30?: number
   returnRate: number
   icon: string // lucide icon key
   paused?: boolean
@@ -105,7 +108,7 @@ export interface WalletTxn {
 /* ------------------------------------------------------------------ */
 
 export const PRODUCTS: Product[] = [
-  { sku: 'EAR-001', name: 'Wireless Earbuds', category: 'Electronics', price: 1499, cost: 780, stock: 100, avgDailySales: 20, returnRate: 0.06, icon: 'headphones' },
+  { sku: 'EAR-001', name: 'Wireless Earbuds', category: 'Electronics', price: 1499, cost: 210, stock: 100, avgDailySales: 20, returnRate: 0.06, icon: 'headphones' },
   { sku: 'YOG-002', name: 'Yoga Mat', category: 'Fitness', price: 899, cost: 420, stock: 240, avgDailySales: 6, returnRate: 0.04, icon: 'stretch' },
   { sku: 'PHN-003', name: 'Phone Case', category: 'Accessories', price: 349, cost: 95, stock: 180, avgDailySales: 14, returnRate: 0.19, icon: 'smartphone' },
   { sku: 'BOT-004', name: 'Insulated Water Bottle', category: 'Home & Kitchen', price: 649, cost: 310, stock: 75, avgDailySales: 5, returnRate: 0.03, icon: 'bottle' },

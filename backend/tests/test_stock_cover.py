@@ -92,7 +92,9 @@ def test_the_plan_is_loaded_once_not_once_per_product(seller):
             event.remove(dbmod.engine, "before_cursor_execute", hook)
         return len(seen)
 
-    pages = ("/api/products", "/api/analytics/reorder-plan", "/api/analytics/recommendations", "/api/analytics/notifications")
+    pages = ("/api/products", "/api/analytics/reorder-plan", "/api/analytics/recommendations", "/api/analytics/notifications",
+             "/api/festivals")
+    seller.get("/api/festivals")  # the first visit copies the calendar
     before = [queries(p) for p in pages]
     for n in range(20):
         assert seller.post("/api/products", json={"sku": f"NEW-{n}", "name": f"New {n}", "category": "Fitness", "price": 50000, "cost": 20000,

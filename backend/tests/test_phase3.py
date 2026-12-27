@@ -115,6 +115,7 @@ def test_channel_price_only_changes_that_channel(seller):
 
 
 def test_guardrails_use_that_channels_fees_and_price(seller):
+    seller.patch("/api/products/EAR-001", json={"cost": 78000})  # a thin margin, so the 8% floor is close
     # ₹1,349 is inside the 10% band. It clears the 8% floor on Meesho (no commission) but not on Amazon (14.5%).
     ok = seller.post("/api/products/EAR-001/price", json={"newPrice": 134900, "reason": "Meesho deal", "channel": "meesho"})
     assert ok.status_code == 200 and ok.json()["change"]["safeguards"]["worstChannel"] == "meesho"
@@ -137,6 +138,7 @@ def test_channel_price_validation(seller):
 
 
 def test_equal_margin_mode(seller):
+    seller.patch("/api/products/EAR-001", json={"cost": 78000})  # a thin margin, so the 8% floor is close
     with dbmod.SessionLocal() as db:
         db.query(Mandate).update({"max_price_change_pct": 60, "max_discount_pct": 60})
         db.commit()
@@ -165,6 +167,7 @@ def test_equal_margin_mode(seller):
 
 
 def test_equal_margin_channels_are_checked_one_by_one(seller):
+    seller.patch("/api/products/EAR-001", json={"cost": 78000})  # a thin margin, so the 8% floor is close
     r = seller.put("/api/products/EAR-001/channel-prices", json={"mode": "equal_margin", "targetNetMarginPct": 12}).json()
     by = {x["channel"]: x["status"] for x in r["results"]}
     assert "applied" in by.values() and "queued" in by.values(), by  # inside and outside the 10% band

@@ -11,7 +11,7 @@ import {
 import { useApp } from '@/store/AppContext'
 import { useApiQuery } from '@/store/DataStore'
 import type { ApiEvent, ApiProduct, Why } from '@/lib/api'
-import { formatNum, formatPaise, greeting, shortDate, signedDelta } from '@/lib/format'
+import { cx, formatNum, formatPaise, greeting, shortDate, signedDelta } from '@/lib/format'
 import { coverText, needsAttention } from '@/lib/stock'
 import { RangeTabs } from '@/components/charts'
 import { CHART_ANIMATE, tooltipStyle, type DailyPoint, type Summary } from '@/lib/chartTheme'
@@ -284,7 +284,7 @@ export default function Overview() {
                   </div>
                   <h3 className="text-sm font-semibold">{r.title}</h3>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{r.reason}</p>
-                  <p className="mt-2 text-xs font-medium text-success">{r.impactValue ? `Protects ~${formatPaise(r.impactValue)} of sales. ` : ''}{r.impact}</p>
+                  <p className={cx('mt-2 text-xs font-medium', r.impactValue ? 'text-warning' : 'text-success')}>{r.impactValue ? `~${formatPaise(r.impactValue)} ` : ''}{r.impact}</p>
                   <WhyPanel why={r.why} className="mt-3" />
                   <div className="mt-3 flex items-center justify-between gap-2">
                     <span className="line-clamp-1 text-[11px] text-muted-foreground">{r.action}</span>

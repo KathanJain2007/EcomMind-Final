@@ -138,15 +138,16 @@ def channel_name(channel: Optional[str]) -> Optional[str]:
 
 
 def _monthly_impact(db: Session, p: Product, change: int, channel: Optional[str]) -> int:
-    """Revenue change per month at current sales, for the units sold at the price that is changing."""
-    from . import metrics
+    """Revenue change over the next 30 days at the forecast sales, for the units sold at the price that is changing."""
+    from . import forecasting, metrics
     own = {l.channel for l in db.scalars(select(MarketplaceListing).where(
         MarketplaceListing.business_id == p.business_id, MarketplaceListing.sku == p.sku, MarketplaceListing.price.is_not(None))).all()}
     sold = {c["channel"]: c["units"] for c in metrics.by_channel(db, p.business_id, metrics.window(30), skus=[p.sku])}
     total = sum(sold.values())
     affected = sold.get(channel, 0) if channel else sum(u for c, u in sold.items() if c not in own)
     share = affected / total if total else 1.0
-    return round(change * p.avg_daily_sales * share * 30)
+    expected = forecasting.forecast(forecasting.context(db, p.business_id), p, test=False)["demand30"]
+    return round(change * expected * share)
 
 
 def _validate_price(new_price: int, p: Product) -> None:

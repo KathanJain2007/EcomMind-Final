@@ -1,5 +1,20 @@
 # Changelog
 
+## The same figure on every page (2026-12-27)
+
+Seven places showed one measure with two values, or gave it the wrong name.
+
+### Changed
+- **Festival stock, price-change estimates and restock results use the forecast**, not the daily sales typed in for the product. Festival stock uses the forecast for a day with no festival (`normalDaily`), so an event isn't counted twice.
+- **Sales on each marketplace listing** cover the last 30 full days and come from the same records as the channel cards, so the rows add up to them. They used to count only orders recorded one by one in EcomMind.
+- **The demo's Wireless Earbuds cost ₹210**, not ₹780, because the demo's suppliers quote ₹189 to ₹198. The demo's profit is higher as a result. Sellers' own products aren't affected.
+
+### Fixed
+- **Reorder plan button and panel** show the same count: products to order now, leaving out restocks already under way.
+- **"Recommended stock" on AI Insights** is the reorder plan's order-up-to amount. It had a formula of its own.
+- **Revenue in Business reports** and its sales export cover full days, like the Overview. They used to include today.
+- **The Overview's restock advice** says gross margin at risk. It called the same amount sales.
+
 ## One answer for stock cover, and honest price reasons (2026-12-27)
 
 Inventory said the demo's LED Desk Lamp was Critical with 4 days of stock while the reorder plan said it was fine, because each worked out demand and cover its own way.

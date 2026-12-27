@@ -307,7 +307,7 @@ def plan_product(db: Session, p: Product, m: Optional[Mandate] = None, book: Opt
     return {
         "sku": p.sku, "name": p.name, "category": p.category, "icon": p.icon, "status": stock_status(p, urgency, on_hand),
         "stock": p.stock, "inbound": inbound, "inboundOrders": inbound_rows, "position": inp.position,
-        "forecastDaily": round(level, 1), "demand30": demand30, "coverDays": cover, "onHandCoverDays": on_hand, "stockoutDate": stockout,
+        "forecastDaily": round(level, 1), "normalDaily": f["normalDaily"], "ownDemand30": f["demand30"], "demand30": demand30, "coverDays": cover, "onHandCoverDays": on_hand, "stockoutDate": stockout,
         "leadTimeDays": lead, "safetyStock": basis["safetyStock"], "reorderPoint": rop, "orderUpTo": basis["orderUpTo"],
         "serviceLevelPct": inp.service_level_pct, "reorderQty": qty, "urgency": urgency, "paused": p.paused,
         "daysToReorderPoint": days_to_rop, "plannedQty": chosen["quantity"] if chosen else basis["need"],
@@ -339,7 +339,8 @@ def plan(db: Session, business_id: int, *, include_paused: bool = False) -> list
     return items
 
 
-VIEW = ("forecastDaily", "inbound", "onHandCoverDays", "coverDays", "stockoutDate", "status")
+# normalDaily = a day with no festival; ownDemand30 = the next 30 days, without units sold inside bundles.
+VIEW = ("forecastDaily", "normalDaily", "ownDemand30", "inbound", "onHandCoverDays", "coverDays", "stockoutDate", "status")
 
 
 def stock_views(db: Session, business_id: int, only: Optional[list[Product]] = None) -> dict[str, dict]:
@@ -357,8 +358,9 @@ def stock_views(db: Session, business_id: int, only: Optional[list[Product]] = N
         parts = [view(c) for c in book.components(p.sku) if c.kind != "bundle"]
         shortest = lambda k: min((v[k] for v in parts if v[k] is not None), default=None)  # noqa: E731
         worst = next((s for s in ("Critical", "Low Stock") if any(v["status"] in (s, "Out of Stock") for v in parts)), "In Stock")
-        predicted = book.forecast(p)["predictedDaily"]
-        return {"forecastDaily": round(sum(predicted[:7]) / 7, 1) if predicted else 0.0, "inbound": 0, "onHandCoverDays": shortest("onHandCoverDays"),
+        f = book.forecast(p)
+        predicted = f["predictedDaily"]
+        return {"forecastDaily": round(sum(predicted[:7]) / 7, 1) if predicted else 0.0, "normalDaily": f["normalDaily"], "ownDemand30": f["demand30"], "inbound": 0, "onHandCoverDays": shortest("onHandCoverDays"),
                 "coverDays": shortest("coverDays"), "stockoutDate": shortest("stockoutDate"),
                 "status": "Paused" if p.paused else "Out of Stock" if p.stock == 0 else worst}
 

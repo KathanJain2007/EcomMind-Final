@@ -65,7 +65,7 @@ export function ReorderPlanSheet({ open, onOpenChange }: { open: boolean; onOpen
             <>
               <div className="grid grid-cols-3 gap-3">
                 {[
-                  { l: 'Products to reorder', v: formatNum(t?.products ?? 0) },
+                  { l: 'Products to order now', v: formatNum(t?.products ?? 0) },
                   { l: 'Units, best quotes', v: formatNum(t?.units ?? 0) },
                   { l: 'Estimated spend', v: formatPaise(t?.cost ?? 0) },
                 ].map((s) => (

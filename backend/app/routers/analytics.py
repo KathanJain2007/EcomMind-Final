@@ -150,7 +150,7 @@ def recommendations(biz: Business = Depends(current_business), db: Session = Dep
             "sku": item["sku"], "title": f"Restock {item['name']}",
             "reason": item["why"]["decision"],
             "impactValue": lost or None,
-            "impact": "Margin at risk from selling out before the delivery arrives." if lost else "Keeps stock above the safety level until the next delivery.",
+            "impact": "gross margin at risk from selling out before the delivery arrives." if lost else "Keeps stock above the safety level until the next delivery.",
             "action": (f"{'Plan' if soon else 'Order'} {(item['plannedQty'] if soon else item['reorderQty']):,} units from {q['supplierName'].split('—')[0].strip()} at {_inr(q['unitPrice'])}/unit"
                        if q else f"Request quotes for {item['reorderQty']:,} units") + (f" · already in progress ({busy})" if busy else ""),
             "why": item["why"], "unverifiedSupplier": item["unverifiedSupplier"],
@@ -194,7 +194,7 @@ def reorder_plan(biz: Business = Depends(current_business), db: Session = Depend
     db.commit()
     return {
         "items": items,
-        "totals": {"products": len([i for i in items if i["reorderQty"] > 0]), "units": sum(i["quote"]["quantity"] for i in planned),
+        "totals": {"products": len([i for i in items if i["urgency"] == "now" and not i["inProgress"]]), "units": sum(i["quote"]["quantity"] for i in planned),
                    "cost": sum(i["quote"]["total"] for i in planned), "dailyBudget": m.daily_budget,
                    "maxOrderValue": m.max_order_value},
         "serviceLevelPct": m.service_level_pct,

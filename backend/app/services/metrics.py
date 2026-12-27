@@ -190,6 +190,17 @@ def by_channel(db: Session, business_id: int, w: Window, *, category: Optional[s
     return [{"channel": ch, **_finish(v)} for ch, v in acc.items()]
 
 
+def by_listing(db: Session, business_id: int, w: Window) -> dict[tuple[str, str], dict]:
+    """The same sales as ``by_channel``, split by (channel, SKU)."""
+    acc: dict[tuple[str, str], dict] = defaultdict(_empty)
+    for _, p, ch, u, o, r in attributed(db, business_id, w):
+        b = acc[(ch, p.sku)]
+        b["units"] += u
+        b["orders"] += o
+        b["revenue"] += r
+    return acc
+
+
 def delta_pct(cur: float, prev: float) -> Optional[float]:
     return round((cur - prev) / abs(prev) * 100, 1) if prev else None  # abs: a smaller loss is an improvement
 

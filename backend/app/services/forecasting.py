@@ -293,10 +293,13 @@ def forecast(ctx: Context, p: Product, chart_days: int = 14, *, test: bool = Tru
               for d, m, up in list(zip(days, means, ups))[:14]]
     boosted = [(d, m, up) for d, m, up in list(zip(days, means, ups))[:30] if up != 1.0]
     extra = sum(m - m / (1 + f.response * (up - 1)) for _, m, up in boosted)
+    normal = [f.expect(d, 1.0) for d in days[:30]]
     return {
         "sku": p.sku, "productName": p.name, "series": shown,
         "demand7": seven["p50"], "demand30": thirty["p50"], "range7": seven, "range30": thirty,
         "confidencePct": tested["accuracyPct"] if tested else None, "backtest": tested, "basis": basis, "basisNote": note,
         "festival": {"days": len(boosted), "extraUnits": round(extra), "responsePct": round(f.response * 100)} if boosted else None,
+        # A day with no festival. Use it, not demand30, when applying an event's own multiplier.
+        "normalDaily": round(mean(normal), 2),
         "predictedDaily": [round(m, 3) for m in means], "historyDaily": [u for _, u in series], "sigma": f.sigma, "method": METHOD,
     }

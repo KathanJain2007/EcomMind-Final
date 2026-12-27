@@ -41,7 +41,7 @@ interface ApiListing {
   /** The price this channel sells at; ownPrice = it doesn't follow the catalogue price. */
   price: number; ownPrice: boolean; cataloguePrice: number; mrp: number | null; /** stock = what this channel can sell; totalStock = every location */ stock: number; totalStock: number; status: 'active' | 'paused' | 'out_of_stock'; listingStatus: 'active' | 'paused'
   ordersCount: number; unitsSold: number; revenue: number
-  /** The commission at this price; ownCommissionPct = the seller set one for this listing. */
+  /** ordersCount, unitsSold and revenue cover the same 30 full days as the channel cards. The commission at this price; ownCommissionPct = the seller set one for this listing. */
   commissionPct: number; ownCommissionPct: number | null
 }
 interface ApiOrder {
@@ -134,6 +134,11 @@ export default function Selling() {
       return true
     })
   }, [marketplaceListings, channelFilter, search])
+
+  // Channel sales the rows can't show, because the product isn't listed on that channel.
+  const inView = <T extends { revenue: number }>(rows: T[], ch: (r: T) => ChannelId) =>
+    rows.filter((r) => channelFilter === 'All' || ch(r) === channelFilter).reduce((sum, r) => sum + r.revenue, 0)
+  const notListed = inView(marketplaces, (m) => m.id) - inView(marketplaceListings, (l) => l.channel)
 
   const refreshCommerce = () => store.invalidate('orders', 'products', 'analytics', 'activity')
 
@@ -392,7 +397,7 @@ export default function Selling() {
             <Table>
               <TableHeader>
                 <TableRow className="border-border hover:bg-transparent">
-                  {['Channel', 'Product & SKU', 'Selling Price', 'Commission', 'Stock It Can Sell', 'Units Sold', 'Revenue', 'Status'].map((h) => (
+                  {['Channel', 'Product & SKU', 'Selling Price', 'Commission', 'Stock It Can Sell', 'Units Sold · 30d', 'Revenue · 30d', 'Status'].map((h) => (
                     <TableHead key={h} className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{h}</TableHead>
                   ))}
                   <TableHead className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground text-right">Actions</TableHead>
@@ -462,6 +467,12 @@ export default function Selling() {
               </TableBody>
             </Table>
           </div>
+          {listingsQ.data && marketsQ.data && (
+            <p className="text-[11px] text-muted-foreground">
+              Units and revenue cover the last 30 full days, like the channel cards above. Today’s orders count from tomorrow.
+              {notListed > 0 && ` Another ${money(notListed)} came from products with no listing here.`}
+            </p>
+          )}
         </TabsContent>
 
         {/* TAB 2: Sales & Orders Tracking */}

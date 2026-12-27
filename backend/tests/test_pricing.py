@@ -30,6 +30,7 @@ def test_seller_change_within_mandate_updates_db_and_history(seller):
 
 
 def test_margin_floor_and_change_band_need_approval(seller):
+    seller.patch("/api/products/EAR-001", json={"cost": 78000})  # a thin margin, so the 8% floor is close
     r = reprice(seller, price=89900)  # -40%, margin 13.2% < 15%
     assert r.status_code == 202
     a = r.json()["approval"]

@@ -142,6 +142,7 @@ def test_net_margin_matches_profit_calculator_model():
 
 
 def test_price_below_net_floor_needs_approval(seller):
+    seller.patch("/api/products/EAR-001", json={"cost": 78000})  # a thin margin, so the 8% floor is close
     # ₹1,299 earbuds: gross margin 40%, but Amazon's net margin is under the 8% floor.
     r = seller.post("/api/products/EAR-001/price", json={"newPrice": 129900, "reason": "test"})
     assert r.status_code == 202

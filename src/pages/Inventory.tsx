@@ -71,7 +71,7 @@ export default function Inventory() {
   const [locationsOpen, setLocationsOpen] = useState(false)
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' } | null>(null)
   const plan = useReorderPlan()
-  const toReorder = (plan.data?.items ?? []).filter((i) => i.urgency !== 'ok').length
+  const toReorder = plan.data?.totals.products ?? 0 // the panel's own count
   const [draft, setDraft] = useState(NEW_PRODUCT)
   const navigate = useNavigate()
 

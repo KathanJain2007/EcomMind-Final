@@ -147,12 +147,20 @@ def suggested_discount(e: FestivalEvent, max_discount_pct: float) -> int:
     return int(min(base, max_discount_pct))
 
 
-def event_out(e: FestivalEvent, products: list[Product], today: date, max_discount_pct: float) -> dict:
+def normal_rates(db: Session, business_id: int, products: list[Product], today: Optional[date] = None) -> dict[str, float]:
+    """Forecast sales on a day with no festival, by SKU."""
+    from . import forecasting
+    ctx = forecasting.context(db, business_id, today)
+    return {p.sku: forecasting.forecast(ctx, p, test=False)["normalDaily"] for p in products}
+
+
+def event_out(e: FestivalEvent, products: list[Product], today: date, max_discount_pct: float, rates: dict[str, float]) -> dict:
+    """``rates``: from normal_rates."""
     cats = set(e.categories or [])
     skus = [p for p in products if not p.paused and (not cats or p.category in cats)]
     days = (e.end_date - e.start_date).days + 1
-    # Extra units the event needs beyond normal sales: daily rate × (multiplier − 1) × event days.
-    buffer = round(sum(p.avg_daily_sales for p in skus) * max(e.demand_multiplier - 1, 0) * days)
+    # Extra units the event needs beyond normal sales: forecast rate on a normal day × (multiplier − 1) × event days.
+    buffer = round(sum(rates[p.sku] for p in skus) * max(e.demand_multiplier - 1, 0) * days)
     until = (e.start_date - today).days
     st = status(e, today)
     lead = "Stock up now" if 0 <= until <= 21 else "Plan stock" if until > 21 else "Running now" if st == "Active" else "Ended"
@@ -181,7 +189,8 @@ def listing(db: Session, business_id: int, max_discount_pct: float, include_past
     products = db.scalars(select(Product).where(Product.business_id == business_id)).all()
     rows = db.scalars(select(FestivalEvent).where(FestivalEvent.business_id == business_id)
                       .order_by(FestivalEvent.start_date, FestivalEvent.id)).all()
-    return [event_out(e, products, today, max_discount_pct) for e in rows if include_past or e.end_date >= today]
+    rates = normal_rates(db, business_id, products, today)
+    return [event_out(e, products, today, max_discount_pct, rates) for e in rows if include_past or e.end_date >= today]
 
 
 def update(db: Session, e: FestivalEvent, *, start: Optional[date], end: Optional[date], multiplier: Optional[float],

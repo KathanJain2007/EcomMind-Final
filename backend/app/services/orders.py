@@ -17,7 +17,7 @@ from ..errors import ApiError
 from ..integrations import marketplaces as mk
 from ..models import MarketplaceListing, MarketplaceOrder, Product, ReturnStat, SalesChannelDaily, SalesDaily, StockMovement
 from ..security import new_id
-from . import cod, replenishment, stock, unit_economics as ue
+from . import cod, metrics, replenishment, stock, unit_economics as ue
 from .ledger import IST, log_activity
 
 
@@ -66,24 +66,16 @@ def price_on(l: MarketplaceListing, p: Product) -> int:
     return l.price or p.price
 
 
-def listing_stats(db: Session, business_id: int) -> dict[str, dict]:
-    rows = db.execute(select(MarketplaceOrder.listing_id, MarketplaceOrder.quantity, MarketplaceOrder.gross_amount, MarketplaceOrder.status)
-                      .where(MarketplaceOrder.business_id == business_id)).all()
-    out: dict[str, dict] = {}
-    for lid, q, gross, status in rows:
-        s = out.setdefault(lid, {"orders": 0, "units": 0, "revenue": 0})
-        if status != "cancelled":
-            s["orders"] += 1
-            s["units"] += q
-            s["revenue"] += gross
-    return out
+def listing_stats(db: Session, business_id: int, days: int = 30) -> dict[tuple[str, str], dict]:
+    """Sales by (channel, SKU) over the last full days, so the rows add up to the channel cards."""
+    return metrics.by_listing(db, business_id, metrics.window(days))
 
 
 def listing_out(l: MarketplaceListing, p: Optional[Product], stats: dict, available: stock.Availability,
                 channels: dict[str, mk.Channel]) -> dict:
     """``channels`` holds the seller's fee rates (unit_economics.channels)."""
     ch = channels.get(l.channel)
-    st = stats.get(l.id, {"orders": 0, "units": 0, "revenue": 0})
+    st = stats.get((l.channel, l.sku), {"orders": 0, "units": 0, "revenue": 0})
     units = available.on(p.sku, l.channel) if p else 0  # what this channel can sell
     status = l.status
     if status == "active" and (not p or units == 0):

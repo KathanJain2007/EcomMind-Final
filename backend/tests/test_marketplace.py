@@ -52,6 +52,9 @@ def test_demo_listings_read_product_price_and_stock(seller):
 
 
 def test_order_takes_stock_records_movement_and_feeds_sales(seller):
+    row = lambda c: next((l["unitsSold"], l["revenue"]) for l in c.get("/api/listings?channel=amazon").json()["listings"] if l["sku"] == "EAR-001")  # noqa: E731
+    card = lambda c: c.get("/api/marketplaces").json()["marketplaces"][0]["revenue"]  # noqa: E731
+    before_row, before_card = row(seller), card(seller)
     before_stock, before_sales = stock(seller), today_sales(seller)
     r = order(seller, quantity=3, customerCity="Jaipur", customerPincode="302001")
     assert r.status_code == 201, r.text
@@ -66,8 +69,8 @@ def test_order_takes_stock_records_movement_and_feeds_sales(seller):
     assert mv[-1]["kind"] == "opening"
     # stock history adds up
     assert sum(m["delta"] for m in mv) == stock(seller)
-    listing = next(l for l in seller.get("/api/listings?channel=amazon").json()["listings"] if l["sku"] == "EAR-001")
-    assert listing["unitsSold"] == 3 and listing["revenue"] == 3 * 149900
+    # The rows cover the same full days as the channel cards, so today's order isn't in either yet.
+    assert row(seller) == before_row and card(seller) == before_card
     assert seller.get("/api/marketplaces").json()["marketplaces"][0]["pendingOrders"] == 1
     summary = seller.get("/api/orders/summary").json()
     assert summary["orders"] == 1 and summary["grossRevenue"] == 3 * 149900
