@@ -35,7 +35,7 @@ from ..models import (
     WebhookEvent, utcnow,
 )
 from ..security import new_id
-from . import background, connections, imports, intake, push_queue, stock, token_box, unit_economics as ue, whatsapp
+from . import background, connections, imports, intake, push_queue, shipping, stock, token_box, unit_economics as ue, whatsapp
 from .ledger import log_activity
 
 log = logging.getLogger("ecommind.channels")
@@ -188,11 +188,11 @@ class Pass:
                 elif data["kind"] == "customer_request":
                     log_activity(db, c.business_id, agent=name, action="A customer asked what is stored about them", status="warning", ref=c.id,
                                  detail=f"For the orders {name} named, EcomMind keeps the products, amounts, payment type, city, state and pincode. "
-                                        f"{whatsapp.kept_numbers(db, c, data.get('orders') or [])} It has no name, email or street address. Orders: {', '.join(data.get('orders') or []) or 'none'}."[:1900])
+                                        f"{whatsapp.kept_numbers(db, c, data.get('orders') or [])} {shipping.kept_address(db, c.business_id, c.channel, data.get('orders') or [])} Orders: {', '.join(data.get('orders') or []) or 'none'}."[:1900])
                 elif data["kind"] == "customer_erase":
                     n = connections.erase_customer(db, c, data.get("orders") or [])
                     log_activity(db, c.business_id, agent=name, action="Removed a customer's details", status="info", ref=c.id,
-                                 detail=f"City, state, pincode and any phone number deleted from {n} orders, as {name} asked.")
+                                 detail=f"City, state, pincode and any phone number or address deleted from {n} orders, as {name} asked.")
                 elif data["kind"] == "shop_erase" and c.status == "disconnected":  # not if the store has come back since
                     connections.erase_shop(db, c)
                     db.commit()

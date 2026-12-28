@@ -13,6 +13,7 @@ from ..deps import current_business, current_user
 from ..errors import ApiError
 from ..models import Approval, Business, User
 from ..services import approvals as svc
+from ..services import shipping
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
 STATUSES = ("pending", "approved", "rejected")
@@ -51,6 +52,8 @@ def approve(approval_id: str, user: User = Depends(current_user), biz: Business 
         svc.record_failure(db, approval_id, e.message)
         db.commit()
         raise
+    if a.action_type == "book_courier":
+        shipping.wake()
     return svc.out(a)
 
 

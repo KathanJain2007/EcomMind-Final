@@ -21,6 +21,7 @@ Each CSV file is one kind of record and opens in Excel or Google Sheets.
 - Product photos and dispute evidence are listed in stored_files.csv, but the files themselves aren't included.
 - Customers' phone numbers are kept encrypted and aren't included. customer_asks.csv has their last four digits,
   and where each customer agreed to be messaged.
+- A customer's address typed for a courier is kept encrypted until the courier is booked, and isn't included either.
 """
 
 

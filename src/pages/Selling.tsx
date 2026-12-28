@@ -4,7 +4,7 @@ import {
   AlertTriangle, Calculator, CheckCircle2,
   Layers, Loader2, Pause, Play, Plug, Plus, RefreshCw,
   Search, ShieldCheck, ShoppingBag,
-  Sparkles, Tag,
+  Sparkles, Tag, Truck,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApp } from '@/store/AppContext'
@@ -29,7 +29,9 @@ import { RiskBadge, RiskReasons } from '@/components/cod/Risk'
 import { ProfitCalculator } from '@/components/selling/ProfitCalculator'
 import { ListingCommissionDialog } from '@/components/selling/ListingCommissionDialog'
 import { Connections } from '@/components/selling/Connections'
+import { ShipDialog, Shipping } from '@/components/selling/Shipping'
 import type { ChannelConnection } from '@/lib/channels'
+import { canShip, statusOf, type ApiShipping } from '@/lib/shipping'
 import { commissionText } from '@/lib/finance'
 
 type ChannelId = 'amazon' | 'flipkart' | 'meesho' | 'shopify' | 'instagram'
@@ -48,7 +50,7 @@ interface ApiListing {
   commissionPct: number; ownCommissionPct: number | null; /** 'channel' = the marketplace's own estimate for this listing */ commissionSource: 'channel' | null
 }
 interface ApiOrder {
-  id: string; channel: ChannelId; channelName: string; sku: string; productName: string; quantity: number
+  id: string; /** rows of one store order are sent together */ parcelKey: string; channel: ChannelId; channelName: string; sku: string; productName: string; quantity: number
   unitPrice: number; grossAmount: number; commission: number; netProfit: number
   status: 'confirmed' | 'dispatched' | 'delivered' | 'cancelled' | 'returned' | 'rto'
   paymentMethod: 'cod' | 'prepaid' | null; riskScore: number | null; riskLevel: OrderRisk['level'] | null; confirmation: 'needed' | 'confirmed' | null; origin: string
@@ -93,9 +95,13 @@ export default function Selling() {
   const inventoryMovements = useMemo(() => movementsQ.data?.movements ?? [], [movementsQ.data])
   const loadError = marketsQ.error ?? listingsQ.error ?? ordersQ.error
 
+  const shipping = useApiQuery<ApiShipping>('/api/shipping', ['orders']).data
+  const parcelOf = useMemo(() => new Map((shipping?.shipments ?? []).filter((s) => s.state !== 'cancelled').flatMap((s) => s.orderIds.map((id) => [id, s] as const))), [shipping])
+  const [shippingOrder, setShippingOrder] = useState<string | null>(null)
+
   // Filters. ?tab=profit (command palette) opens a tab directly.
   const [params, setParams] = useSearchParams()
-  const TAB_IDS = ['listings', 'orders', 'connections', 'pricing', 'movements', 'profit']
+  const TAB_IDS = ['listings', 'orders', 'shipping', 'connections', 'pricing', 'movements', 'profit']
   const [activeTab, setActiveTabState] = useState(() => (TAB_IDS.includes(params.get('tab') ?? '') ? params.get('tab')! : 'listings'))
   const setActiveTab = (tab: string) => {
     setActiveTabState(tab)
@@ -378,6 +384,10 @@ export default function Selling() {
             <span>Sales & Orders</span>
             <Badge variant="secondary" className="text-[10px] px-1.5 py-0">{marketplaceOrders.length}</Badge>
           </TabsTrigger>
+          <TabsTrigger value="shipping" className="gap-2 text-xs">
+            <Truck className="h-3.5 w-3.5" />
+            <span>Shipping</span>
+          </TabsTrigger>
           <TabsTrigger value="connections" className="gap-2 text-xs">
             <Plug className="h-3.5 w-3.5" />
             <span>Connections</span>
@@ -516,7 +526,7 @@ export default function Selling() {
               </Card>
             ))}
           </div>
-          <p className="text-[11px] text-muted-foreground">Net margin is estimated after GST, each channel’s commission, fixed fee and shipping, and ₹15/unit packaging. Every order is added to Sales Analytics.</p>
+          <p className="text-[11px] text-muted-foreground">Net margin is estimated after GST, each channel’s commission, fixed fee and shipping, and ₹15/unit packaging. Once you book a courier, its real charge replaces the shipping estimate. Every order is added to Sales Analytics.</p>
 
           <div className="card-surface overflow-x-auto">
             <Table>
@@ -528,7 +538,10 @@ export default function Selling() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {marketplaceOrders.map((o) => (
+                {marketplaceOrders.map((o) => {
+                  const parcel = parcelOf.get(o.id)
+                  const booked = parcel && parcel.state !== 'draft' ? parcel : null
+                  return (
                   <TableRow key={o.id} className="border-border hover:bg-secondary/40">
                     <TableCell className="font-mono text-xs text-muted-foreground whitespace-nowrap">
                       {o.id}
@@ -555,8 +568,10 @@ export default function Selling() {
                       {o.fulfilledBy === 'channel' && <span className="mt-0.5 block text-[10px] text-muted-foreground">Shipped by {o.channelName}</span>}
                       {o.returnedUnits > 0 && o.returnedUnits < o.quantity && <span className="mt-0.5 block text-[10px] text-muted-foreground">{o.returnedUnits} of {o.quantity} came back</span>}
                       {o.confirmation === 'needed' && o.status === 'confirmed' && <Link to="/cod" className="mt-0.5 block text-[10px] font-medium text-warning hover:underline">Waiting for customer</Link>}
+                      {booked && <button type="button" onClick={() => setActiveTab('shipping')} className="mt-0.5 block text-[10px] font-medium text-brand-soft hover:underline">{statusOf(booked).text}</button>}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-right">
+                      {shipping?.account?.status === 'active' && !booked && canShip(o) && <Button variant="outline" size="sm" className="mr-1 h-7 text-[11px]" onClick={() => setShippingOrder(o.id)}>Ship</Button>}
                       {busyOrder === o.id ? <Loader2 className="ml-auto h-3.5 w-3.5 animate-spin" />
                         : o.issue === 'oversold' ? <Button variant="outline" size="sm" className="h-7 text-[11px]" onClick={() => takeStock(o)}>Take from stock</Button>
                         : o.managed ? <span className="text-[10px] text-muted-foreground">Follows {o.channelName}</span> : NEXT_ACTIONS[o.status].map((a) => (
@@ -564,7 +579,8 @@ export default function Selling() {
                       ))}
                     </TableCell>
                   </TableRow>
-                ))}
+                  )
+                })}
                 {ordersQ.data && marketplaceOrders.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={9} className="py-12 text-center text-xs text-muted-foreground">
@@ -575,6 +591,10 @@ export default function Selling() {
               </TableBody>
             </Table>
           </div>
+        </TabsContent>
+
+        <TabsContent value="shipping">
+          <Shipping orders={marketplaceOrders} />
         </TabsContent>
 
         <TabsContent value="connections">
@@ -879,6 +899,7 @@ export default function Selling() {
       </Dialog>
 
       {/* Record Order Dialog */}
+      {shippingOrder && <ShipDialog orderId={shippingOrder} onClose={() => setShippingOrder(null)} />}
       <Dialog open={orderOpen} onOpenChange={(o) => { if (!busyOrder) setOrderOpen(o) }}>
         <DialogContent className="border-border bg-popover sm:max-w-md">
           <DialogHeader>

@@ -27,7 +27,7 @@ from ..integrations import channels, marketplaces as mk
 from ..integrations.channels.base import Item, Line, Order, Return
 from ..models import ChannelConnection, ChannelItem, HeldOrder, MarketplaceListing, MarketplaceOrder, Product, utcnow
 from ..security import new_id
-from . import cod, import_orders, orders, stock, unit_economics as ue, whatsapp
+from . import cod, import_orders, orders, shipping, stock, unit_economics as ue, whatsapp
 from .ledger import IST, log_activity
 
 RANK = {"confirmed": 0, "dispatched": 1, "delivered": 2}
@@ -192,8 +192,7 @@ class Intake:
         p = stock.find(self.db, self.bid, row.sku)
         fees = ue.for_listing(self.fees, self.db.scalar(select(MarketplaceListing.commission_pct).where(MarketplaceListing.id == row.listing_id)))
         cost = row.unit_cost  # keep the cost from the day it was sold
-        for k, v in orders.order_money(p, fees, round(amount / units), units, gross=amount).items():
-            setattr(row, k, v)
+        orders.set_money(row, orders.order_money(p, fees, round(amount / units), units, gross=amount))
         row.net_profit += (row.unit_cost - cost) * units
         row.unit_cost = cost
 
@@ -265,6 +264,7 @@ class Intake:
         row.issue, row.status, row.cancelled_at = None, "cancelled", utcnow()
         cod.close_issues(self.db, row, "cancelled")
         whatsapp.settled(self.db, row)
+        shipping.settled(self.db, row)
         if row.customer_pincode:
             orders._return_stat(self.db, self.bid, row.customer_pincode, row.customer_city, row.sku, -1, 0)
         if row.origin == "live":

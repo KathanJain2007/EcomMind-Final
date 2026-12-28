@@ -106,6 +106,23 @@ Shopify orders also need Shopify's approval to read customers' phone numbers (pr
 free Vercel plan allows, and it also runs when a seller records an order or opens COD & Returns. For reminders after 12 hours to be on time,
 call it every 10 to 15 minutes with `Authorization: Bearer <CRON_SECRET>`, from Vercel Pro or another scheduler.
 
+### Booking couriers with Shiprocket
+
+Each seller uses their own Shiprocket account and wallet, in **Selling → Shipping**. EcomMind needs no Shiprocket keys of its own.
+
+1. In Vercel, `SECRET_KEY`, `CONNECTION_KEYS`, `PUBLIC_URL` and `CRON_SECRET` must be set. Leave `COURIER_OPEN` off for now.
+2. In Shiprocket, add a pickup address and some money, then create an API user under **Settings → Additional Settings →
+   API Users** with the modules Orders, Shipments, Courier and Settings.
+3. Sign in to EcomMind as `ADMIN_EMAIL`, connect that API user and book one prepaid and one cash parcel. Shiprocket has no
+   test mode, so **both cost real money** until you cancel them. In Shiprocket, check the address, weight and cash to collect.
+4. Set `COURIER_OPEN=true` and redeploy to open it to every seller.
+
+`GET /api/cron/courier` finishes bookings and follows parcels. `vercel.json` calls it once a day (13:00 IST), and it also runs when a
+seller books or opens the Shipping tab. For faster tracking, sellers can turn on **Live updates**, or call it every 15 to 30 minutes from Vercel Pro or another scheduler with
+`Authorization: Bearer <CRON_SECRET>`.
+
+Addresses are typed by the seller. Filling them in from Shopify orders needs Shopify's approval to read customer names and addresses first. EcomMind doesn't mark Shopify orders as shipped in Shopify yet.
+
 ## Tests
 
 ```bash

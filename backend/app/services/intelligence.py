@@ -56,8 +56,10 @@ def logistics_ranking(db: Session, business_id: int | None = None) -> dict:
     from sqlalchemy import or_
     quotes = db.scalars(select(LogisticsQuote).where(or_(LogisticsQuote.business_id.is_(None),
                                                          LogisticsQuote.business_id == business_id))).all()
+    if any(q.business_id for q in quotes):  # the seller's own rates replace the sample ones
+        quotes = [q for q in quotes if q.business_id]
     if not quotes:
-        return {"quotes": [], "recommended": None}
+        return {"quotes": [], "recommended": None, "sample": False}
     max_cost = max(q.cost_per_500g for q in quotes)
     max_eta = max(q.eta_days for q in quotes)
 
@@ -68,5 +70,5 @@ def logistics_ranking(db: Session, business_id: int | None = None) -> dict:
     ranked = sorted(quotes, key=score)
     rows = [{"id": q.id, "courier": q.courier, "service": q.service, "costPer500g": q.cost_per_500g,
              "etaDays": q.eta_days, "rating": q.rating, "cod": q.cod} for q in ranked]
-    return {"quotes": rows, "recommended": rows[0]["id"],
+    return {"quotes": rows, "recommended": rows[0]["id"], "sample": all(q.business_id is None for q in quotes),
             "method": "Ranked on cost and delivery time (45% each) and rating (10%); couriers without COD rank last."}

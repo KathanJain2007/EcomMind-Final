@@ -21,7 +21,7 @@ from ..models import Approval, Escrow, Negotiation, User
 from ..security import new_id
 from .ledger import log_activity
 
-ACTION_TYPES = ("price_change", "bulk_price_change", "purchase", "restock", "escrow_lock", "negotiation_strategy", "cancel_order")
+ACTION_TYPES = ("price_change", "bulk_price_change", "purchase", "restock", "escrow_lock", "negotiation_strategy", "cancel_order", "book_courier")
 AUTONOMY_LABELS = {1: "Level 1 · Advisory", 2: "Level 2 · Approval-based", 3: "Level 3 · Restricted autonomous"}
 
 
@@ -116,6 +116,9 @@ def _execute(db: Session, a: Approval, user: User) -> dict:
     if a.action_type == "cancel_order":
         from . import whatsapp
         return whatsapp.cancel_for_customer(db, a.business_id, p["askId"])
+    if a.action_type == "book_courier":
+        from . import shipping
+        return shipping.approved(db, a.business_id, p["shipmentIds"])  # the router starts the booking once this is saved
     raise ApiError(422, "unknown_action", "Unknown action type.")
 
 
@@ -168,6 +171,9 @@ def reject(db: Session, a: Approval, user: User, reason: str) -> Approval:
     if a.action_type == "cancel_order":
         from . import whatsapp
         whatsapp.cancel_declined(db, a.business_id, a.payload.get("askId"))
+    if a.action_type == "book_courier":
+        from . import shipping
+        shipping.declined(db, a.business_id, a.payload.get("shipmentIds") or [])
     log_activity(db, a.business_id, agent=f"Seller · {user.name}"[:80], action=f"Declined: {a.title}"[:200], status="info",
                  detail=reason[:2000], ref=a.id)
     return a

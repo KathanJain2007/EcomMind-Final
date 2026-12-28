@@ -13,7 +13,7 @@ from ..deps import current_business, idempotency_key
 from ..errors import ApiError
 from ..integrations import marketplaces as mk
 from ..models import Business, ChannelConnection, MarketplaceListing, MarketplaceOrder, Product, StockMovement
-from ..services import connections, intake, metrics, push_queue, stock, unit_economics as ue, whatsapp
+from ..services import connections, intake, metrics, push_queue, shipping, stock, unit_economics as ue, whatsapp
 from ..services import orders as svc
 from ..services.ledger import log_activity
 
@@ -187,6 +187,8 @@ def order_action(order_id: str, action: Literal["dispatch", "deliver", "cancel",
     if c and c.status != "disconnected":
         name = mk.CHANNELS[o.channel].name
         raise ApiError(409, "managed_on_channel", f"This order's status comes from {name}. Change it there and EcomMind follows.")
+    if action == "cancel":
+        shipping.before_cancel(db, o)
     svc.transition(db, o, action)
     db.commit()
     return {"order": svc.order_out(o)}

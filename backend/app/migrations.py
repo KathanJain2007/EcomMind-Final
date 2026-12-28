@@ -212,6 +212,13 @@ def _m17_gst_records(conn: Connection) -> None:
         _add_column(conn, "businesses", column, ddl)
 
 
+def _m18_shipping(conn: Connection) -> None:
+    """courier_accounts and shipments are new tables, which create_all makes."""
+    for column in ("weight_g", "length_cm", "width_cm", "height_cm"):
+        _add_column(conn, "products", column, "INTEGER")
+    _add_column(conn, "marketplace_orders", "shipping_estimate", "BIGINT")
+
+
 # From this version on, migrations also run on Postgres: the live database
 # already exists there, so create_all alone can't add columns to it.
 ALL_DIALECTS_FROM = 9
@@ -234,6 +241,7 @@ MIGRATIONS: list[tuple[int, Callable[[Connection], None]]] = [
     (15, _m15_channel_connections),
     (16, _m16_whatsapp),
     (17, _m17_gst_records),
+    (18, _m18_shipping),
 ]
 
 

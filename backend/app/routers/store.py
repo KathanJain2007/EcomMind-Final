@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from ..db import SessionLocal, get_db
 from ..deps import current_business, current_user, idempotency_key
 from ..errors import ApiError
-from ..models import AgentCall, Business, ChannelConnection, Mandate, Product, ServiceAgent, User, WalletTxn
+from ..models import AgentCall, Business, ChannelConnection, CourierAccount, Mandate, Product, ServiceAgent, User, WalletTxn
 from ..security import new_id, sign
 from ..seed import load_demo_business
 from ..services import agent_calls, catalogue, intelligence, push_queue, replenishment, stock
@@ -30,7 +30,8 @@ def product_out(p: Product, view: dict) -> dict:
             **view,
             "marginPct": round((p.price - p.cost) / p.price * 100, 1) if p.price else None,
             "kind": p.kind, "variantGroup": p.variant_group, "variantOptions": p.variant_options, "hsnCode": p.hsn_code,
-            "gstRate": p.gst_rate, "imageUrl": f"/api/files/{p.image_id}" if p.image_id else None}
+            "gstRate": p.gst_rate, "imageUrl": f"/api/files/{p.image_id}" if p.image_id else None,
+            "weightG": p.weight_g, "lengthCm": p.length_cm, "widthCm": p.width_cm, "heightCm": p.height_cm}
 
 
 class ProductIn(BaseModel):
@@ -85,6 +86,9 @@ def add_product(body: ProductIn, biz: Business = Depends(current_business), db: 
     return product_out(p, replenishment.stock_view(db, p))
 
 
+_PACKED = {"weightG": "weight_g", "lengthCm": "length_cm", "widthCm": "width_cm", "heightCm": "height_cm"}
+
+
 class ProductPatch(BaseModel):
     """Catalogue details. Price changes go through /products/{sku}/price (margin
     and repricing safeguards) and stock through /stock-adjustments (ledgered)."""
@@ -97,6 +101,10 @@ class ProductPatch(BaseModel):
     gstRate: Optional[float] = None
     variantGroup: Optional[str] = Field(default=None, max_length=80, description="empty text takes it out of its group")
     variantOptions: Optional[dict[str, str]] = None
+    weightG: Optional[int] = Field(default=None, ge=0, le=100_000, description="one unit, packed; 0 clears it")
+    lengthCm: Optional[int] = Field(default=None, ge=0, le=300)
+    widthCm: Optional[int] = Field(default=None, ge=0, le=300)
+    heightCm: Optional[int] = Field(default=None, ge=0, le=300)
 
 
 @router.patch("/products/{sku}")
@@ -134,6 +142,12 @@ def edit_product(sku: str, body: ProductPatch, biz: Business = Depends(current_b
     if body.avgDailySales is not None and body.avgDailySales != p.avg_daily_sales:
         changes.append(f"avg daily sales {p.avg_daily_sales:g} → {body.avgDailySales:g}")
         p.avg_daily_sales = body.avgDailySales
+    packed = {col: getattr(body, name) or None for name, col in _PACKED.items() if getattr(body, name) is not None and (getattr(body, name) or None) != getattr(p, col)}
+    if packed:
+        for col, v in packed.items():
+            setattr(p, col, v)
+        size = " × ".join(str(v or "?") for v in (p.length_cm, p.width_cm, p.height_cm))
+        changes.append(f"packed: {p.weight_g or '?'} g, {size} cm")
     if body.paused is not None and body.paused != p.paused:
         changes.append("paused: no longer sold on any channel" if body.paused else "resumed selling")
         p.paused = body.paused
@@ -149,6 +163,8 @@ def edit_product(sku: str, body: ProductPatch, biz: Business = Depends(current_b
 def demo_load(user: User = Depends(current_user), biz: Business = Depends(current_business), db: Session = Depends(get_db)):
     if db.scalar(select(ChannelConnection.id).where(ChannelConnection.business_id == biz.id, ChannelConnection.status != "disconnected").limit(1)):
         raise ApiError(409, "store_connected", "Disconnect your stores first. Sample products must never reach a real store.")
+    if db.scalar(select(CourierAccount.business_id).where(CourierAccount.business_id == biz.id, CourierAccount.status != "disconnected")):
+        raise ApiError(409, "courier_connected", "Disconnect Shiprocket first. A real courier must never be booked for a sample order.")
     load_demo_business(db, biz, user, with_deals=user.is_demo)
     return {"loaded": True}
 

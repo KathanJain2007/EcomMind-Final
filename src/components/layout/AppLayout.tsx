@@ -27,7 +27,7 @@ export default function AppLayout() {
             </div>
           </main>
           <footer className="px-6 py-4 text-center text-xs text-muted-foreground">
-            EcomMind – Your Business. Your Agents. Your Autonomous Economy. · All payments on this demo are simulated.
+            EcomMind – Your Business. Your Agents. Your Autonomous Economy. · Wallet and escrow payments are simulated.
           </footer>
         </div>
         <CommandPalette />
