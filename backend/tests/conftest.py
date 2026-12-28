@@ -14,10 +14,32 @@ os.environ["ADMIN_EMAIL"] = ""
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from cryptography.fernet import Fernet  # noqa: E402
+
+for name in ("SHOPIFY_CLIENT_ID", "SHOPIFY_CLIENT_SECRET", "AMAZON_APP_ID", "AMAZON_CLIENT_ID", "AMAZON_CLIENT_SECRET", "FLIPKART_APP_ID",
+             "FLIPKART_APP_SECRET", "CRON_SECRET", "PUBLIC_URL"):
+    os.environ[name] = ""
+os.environ["CONNECTION_KEYS"] = Fernet.generate_key().decode()
+
+import httpx  # noqa: E402
+
 from app import db as dbmod  # noqa: E402
+from app.integrations.channels import base as channel_base  # noqa: E402
 from app.main import create_app  # noqa: E402
 
 VALID_GSTIN = "27AAPFU0939F1ZV"
+
+
+def _no_network(request: httpx.Request) -> httpx.Response:
+    raise AssertionError(f"a test tried to reach {request.url.host}")
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    """No test reaches a real channel, and nothing syncs behind a test's back. A test that wants either sets it up."""
+    from app.services import channel_sync
+    monkeypatch.setattr(channel_base, "transport", httpx.MockTransport(_no_network))
+    monkeypatch.setattr(channel_sync, "wake", lambda ids: None)
 
 
 @pytest.fixture()

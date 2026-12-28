@@ -12,10 +12,10 @@ from sqlalchemy.orm import Session
 from ..db import SessionLocal, get_db
 from ..deps import current_business, current_user, idempotency_key
 from ..errors import ApiError
-from ..models import AgentCall, Business, Mandate, Product, ServiceAgent, User, WalletTxn
+from ..models import AgentCall, Business, ChannelConnection, Mandate, Product, ServiceAgent, User, WalletTxn
 from ..security import new_id, sign
 from ..seed import load_demo_business
-from ..services import agent_calls, catalogue, intelligence, replenishment, stock
+from ..services import agent_calls, catalogue, intelligence, push_queue, replenishment, stock
 from ..services.ledger import budget_consumed_today, escrow_held, get_mandate, log_activity, wallet_balance, wallet_spent_today
 
 router = APIRouter(prefix="/api", tags=["store"])
@@ -137,6 +137,7 @@ def edit_product(sku: str, body: ProductPatch, biz: Business = Depends(current_b
     if body.paused is not None and body.paused != p.paused:
         changes.append("paused: no longer sold on any channel" if body.paused else "resumed selling")
         p.paused = body.paused
+        push_queue.changed(db, biz.id, p.sku, "stock")  # a connected store shows 0 while it is paused
     if changes:
         log_activity(db, biz.id, agent="Seller", action=f"Product updated: {p.name}", product=p.name,
                      status="warning" if body.paused else "info", detail="; ".join(changes)[:500])
@@ -146,6 +147,8 @@ def edit_product(sku: str, body: ProductPatch, biz: Business = Depends(current_b
 
 @router.post("/demo/load")
 def demo_load(user: User = Depends(current_user), biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    if db.scalar(select(ChannelConnection.id).where(ChannelConnection.business_id == biz.id, ChannelConnection.status != "disconnected").limit(1)):
+        raise ApiError(409, "store_connected", "Disconnect your stores first. Sample products must never reach a real store.")
     load_demo_business(db, biz, user, with_deals=user.is_demo)
     return {"loaded": True}
 

@@ -25,12 +25,11 @@ def today_sales(c, sku="EAR-001"):
         return (row.units, row.orders, row.revenue) if row else (0, 0, 0)
 
 
-def test_channels_never_claim_api_connection(seller):
+def test_no_channel_claims_a_connection_the_seller_has_not_made(seller):
     ms = seller.get("/api/marketplaces").json()["marketplaces"]
     assert {m["id"] for m in ms} == {"amazon", "flipkart", "meesho", "shopify", "instagram"}
-    assert all(m["connection"] == "not_connected" for m in ms)
-    amazon = next(m for m in ms if m["id"] == "amazon")
-    assert amazon["listings"] == 5 and amazon["credentialsRequired"]
+    assert all(m["connection"]["status"] == "none" and not m["connection"]["canConnect"] for m in ms)
+    assert next(m for m in ms if m["id"] == "amazon")["listings"] == 5
 
 
 def test_channel_cards_match_sales_analytics(seller):

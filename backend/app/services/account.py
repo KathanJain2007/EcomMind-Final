@@ -69,7 +69,8 @@ def export_zip(db: Session, user: User, cell) -> bytes:
                 where = table.c.business_id == biz_id
             else:
                 continue
-            cols = [c for c in table.c if c.name not in ("business_id", "user_id", "owner_id") and not isinstance(c.type, LargeBinary)]
+            cols = [c for c in table.c if c.name not in ("business_id", "user_id", "owner_id") and not isinstance(c.type, LargeBinary)
+                    and not c.name.endswith(("_enc", "_hash"))]  # sealed access to a store, and one-time values
             rows = db.execute(select(*cols).where(where)).all()
             if rows:
                 add(table.name, [c.name for c in cols], rows)

@@ -5,6 +5,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse, Response
 
@@ -12,10 +13,13 @@ from . import db as dbmod
 from . import errors
 from .config import settings
 from .migrations import migrate
-from .routers import account, activity, admin, agent, analytics, approvals, auth, business, catalogue, cod, desktop, escrow, festivals, finance, imports, marketplace, places, pricing, reports, rfq, store
+from .routers import account, activity, admin, agent, analytics, approvals, auth, business, catalogue, channels, cod, desktop, escrow, festivals, finance, imports, marketplace, places, pricing, reports, rfq, store
 from .seed import seed_network
+from .services import channel_sync, push_queue
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+# httpx logs every address it calls at INFO, and some channels take a one-time code in the address.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 # Request bodies and cookies are never logged; uvicorn's access log only prints method, path and status.
 
 
@@ -31,7 +35,7 @@ def _add_security_headers(request: Request, response: Response) -> Response:
     h.setdefault("X-Frame-Options", "DENY")
     h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
-    if request.url.path.startswith(("/api/auth", "/api/admin")):
+    if request.url.path.startswith(("/api/auth", "/api/admin", "/api/channels")):
         h["Cache-Control"] = "no-store"  # session and account data must never sit in a shared cache
     if settings.cookie_secure:
         h.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
@@ -54,6 +58,19 @@ def create_app() -> FastAPI:
     async def security_headers(request, call_next):
         return _add_security_headers(request, await call_next(request))
 
+    @app.middleware("http")
+    async def send_updates(request, call_next):
+        """Stock or a price changed in this request: update connected stores now, not at the next scheduled sync."""
+        box: set = set()
+        mark = push_queue.wanted.set(box)
+        try:
+            response = await call_next(request)
+        finally:
+            push_queue.wanted.reset(mark)
+        if box:
+            await run_in_threadpool(channel_sync.wake, box)
+        return response
+
     # Unexpected crashes are answered by Starlette's outermost error layer, which sits outside
     # the middleware above. This handler builds that 500 so it carries the same headers.
     # Starlette still re-raises the error afterwards, so it is logged as before.
@@ -61,7 +78,7 @@ def create_app() -> FastAPI:
     async def unexpected_error(request: Request, _exc: Exception):
         return _add_security_headers(request, PlainTextResponse("Internal Server Error", status_code=500))
 
-    for r in (auth.router, account.router, desktop.router, business.router, places.router, store.router, rfq.router, escrow.router, pricing.router, marketplace.router, approvals.router, imports.router, analytics.router, activity.router, agent.router, festivals.router, finance.router, reports.router, catalogue.router, cod.router, admin.router):
+    for r in (auth.router, account.router, desktop.router, business.router, places.router, store.router, rfq.router, escrow.router, pricing.router, marketplace.router, channels.router, approvals.router, imports.router, analytics.router, activity.router, agent.router, festivals.router, finance.router, reports.router, catalogue.router, cod.router, admin.router):
         app.include_router(r)
 
     @app.get("/api/health")
