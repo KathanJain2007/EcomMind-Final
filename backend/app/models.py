@@ -121,10 +121,16 @@ class Business(Base):
     location_country: Mapped[Optional[str]] = mapped_column(String(120))
     location_verified: Mapped[bool] = mapped_column(Boolean, default=False)
 
-    # GSTIN — format-validated only (no official GST portal check is integrated).
+    # GSTIN. services/gst_check.py lists the statuses and fills the gst_ columns from GST records.
     gstin: Mapped[Optional[str]] = mapped_column(String(15), unique=True)
-    gstin_status: Mapped[Optional[str]] = mapped_column(String(32))  # "format_validated"
+    gstin_status: Mapped[Optional[str]] = mapped_column(String(32))  # format_validated | active | inactive | not_found
     gstin_updated_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    gst_record_status: Mapped[Optional[str]] = mapped_column(String(40))  # as GST records word it
+    gst_legal_name: Mapped[Optional[str]] = mapped_column(String(200))
+    gst_trade_name: Mapped[Optional[str]] = mapped_column(String(200))
+    gst_taxpayer_type: Mapped[Optional[str]] = mapped_column(String(60))
+    gst_checked_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    gst_confirmed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())  # the seller said this registration is theirs
 
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 

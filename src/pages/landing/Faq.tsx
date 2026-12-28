@@ -39,7 +39,7 @@ const QUESTIONS = [
   },
   {
     q: 'What do I need to sign up?',
-    a: 'Any email address you can verify, or your Google account, plus your business details. GSTIN is optional: you can add it later in Settings. EcomMind checks its format, not its registration with the GST portal.',
+    a: 'Any email address you can verify, or your Google account, plus your business details. GSTIN is optional: you can add it later in Settings. Sign-up checks its format, not whether it is registered.',
   },
 ]
 

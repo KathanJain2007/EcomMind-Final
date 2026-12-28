@@ -10,8 +10,8 @@ A regular GSTIN has 15 characters:
 
 Kept rule-for-rule identical to src/lib/validation/gstin.ts. A valid result
 only means the number is well formed. It does NOT mean the GSTIN is registered
-or active; that needs the GST portal or an authorised GSP, which is not
-integrated, so callers must label the result "format validated".
+or active: services/gst_check.py looks that up. Until it has, callers must
+label the result "format validated".
 """
 from __future__ import annotations
 

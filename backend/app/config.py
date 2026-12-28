@@ -105,6 +105,9 @@ class Settings:
     # Yes only after Shopify has approved EcomMind to read phone numbers (protected customer data, level 2).
     whatsapp_shopify_phones: bool = field(default_factory=lambda: _bool("WHATSAPP_SHOPIFY_PHONES", False))
 
+    # Looking a seller's GSTIN up on GST records (integrations/gst_records.py). Empty = format checks only.
+    gst_check_key: str = field(default_factory=lambda: os.environ.get("GST_CHECK_KEY", "").strip())
+
     agent_timeout_seconds: float = field(default_factory=lambda: float(os.environ.get("AGENT_TIMEOUT_SECONDS", "10")))
 
     @property

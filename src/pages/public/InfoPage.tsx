@@ -124,7 +124,7 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
         <Section title="What we collect, and why">
           <ul>
             <li><strong>Account:</strong> your name, email address and a password hash (never the password itself), or your Google account’s name and verified email if you sign in with Google. Used to sign you in, to send verification codes and to manage accounts: the owner of EcomMind can see each account’s name, email address, business name, sign-in method and joining date.</li>
-            <li><strong>Business details:</strong> business name, type, GSTIN (optional) and address. Used to set up your workspace; the GSTIN is checked for format only.</li>
+            <li><strong>Business details:</strong> business name, type, GSTIN (optional) and address. Used to set up your workspace; the GSTIN is checked for format when you enter it. If checks on GST records are available and you ask for one in Settings, we send only the GSTIN to a lookup service (gstinapi.in) and keep the registered names, status and taxpayer type it returns.</li>
             <li><strong>Business records you add:</strong> products, stock, sales, suppliers, costs and settings. Used only to run EcomMind for you.</li>
             <li><strong>Store data, only if you connect a store:</strong> your listings, stock, prices, orders, cancellations and returns, plus settlement reports and fee estimates from Amazon. From Shopify orders we also keep the city, state, pincode and payment type, to score cash-on-delivery risk. We don’t keep buyers’ names, emails or street addresses from any connected store, and keep a phone number only as described next.</li>
             <li><strong>Customers’ phone numbers, only if you turn on WhatsApp confirmation:</strong> when a cash-on-delivery order looks risky and the customer agreed to be messaged, we keep their number encrypted, where they agreed, and their answer. We use it only to ask whether they still want the order and to respect a request to stop. You see only the last four digits. We never do this for Amazon, Flipkart or Meesho orders.</li>
@@ -239,7 +239,7 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
         <Section title="Written with the DPDP Act in mind">
           <ul>
             <li><strong>Purpose limitation:</strong> we collect what EcomMind needs to run for you, and use it for nothing else: no advertising, no selling of data, no third-party trackers.</li>
-            <li><strong>Data minimisation:</strong> GSTIN is optional and checked for format only; the demo needs no personal data at all.</li>
+            <li><strong>Data minimisation:</strong> GSTIN is optional, and looked up on GST records only when you ask; the demo needs no personal data at all.</li>
             <li><strong>Retention:</strong> demo workspaces are erased after 24 hours, and your account data is erased when you delete your account in Settings or ask us to.</li>
             <li><strong>Your rights:</strong> access, correction, erasure, nomination and grievance redressal, as set out in the <Link className="font-medium text-foreground underline underline-offset-4" to="/privacy">Privacy Policy</Link>.</li>
             <li><strong>Breach notice:</strong> if a breach affects your personal data, we’ll tell you and the Data Protection Board of India.</li>

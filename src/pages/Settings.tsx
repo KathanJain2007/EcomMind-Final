@@ -19,6 +19,7 @@ import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import { AutoReleaseCard } from '@/components/settings/AutoReleaseCard'
 import { DeleteAccountCard } from '@/components/settings/DeleteAccountCard'
+import { GstCheck, GstinBadge, type GstCheckInfo } from '@/components/settings/GstCheck'
 import { ThemeSegmentedControl } from '@/components/ThemeToggle'
 import type { AutonomyLevel } from '@/data/models'
 
@@ -38,7 +39,7 @@ const LABELS: Record<string, string> = {
 const toDraft = (m: ApiMandate): Draft => ({ ...m, dailyBudget: String(m.dailyBudget / 100), maxOrderValue: String(m.maxOrderValue / 100), maxPerCallCost: String(m.maxPerCallCost / 100), walletDailyLimit: String(m.walletDailyLimit / 100) })
 
 interface Profile {
-  name: string; gstin: string | null; gstinMasked: string | null; gstinStatus: string | null; gstinNote: string | null; gstinUpdatedAt: string | null
+  name: string; gstin: string | null; gstinMasked: string | null; gstinStatus: string | null; gstinNote: string | null; gstinUpdatedAt: string | null; gstCheck: GstCheckInfo
   location: { text: string; placeId: string | null; city: string | null; state: string | null; country: string | null; verified: boolean } | null
 }
 
@@ -263,7 +264,7 @@ export default function Settings() {
 }
 
 function BusinessProfileCard() {
-  const { refreshMe } = useApp()
+  const { auth, refreshMe } = useApp()
   const store = useDataStore()
   const q = useApiQuery<Profile>('/api/business/profile', ['profile'])
   const [editing, setEditing] = useState<null | 'gstin' | 'location'>(null)
@@ -345,9 +346,13 @@ function BusinessProfileCard() {
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
-                  {p.gstin && <StatusBadge label="Format validated" tone="info" />}
+                  {p.gstin && <GstinBadge status={p.gstinStatus} check={p.gstCheck} />}
                   <Button variant="outline" size="sm" onClick={() => { setGstin(p.gstin ?? ''); setGstinError(undefined); setEditing('gstin') }}>{p.gstin ? 'Edit' : 'Add GSTIN'}</Button>
                 </div>
+              )}
+              {p.gstin && editing !== 'gstin' && (
+                <GstCheck gstin={p.gstin} status={p.gstinStatus} business={p.name} check={p.gstCheck} canCheck={!auth.isDemo}
+                  onChange={() => { store.invalidate('profile'); void refreshMe() }} />
               )}
             </div>
 

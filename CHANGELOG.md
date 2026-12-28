@@ -1,5 +1,19 @@
 # Changelog
 
+## GSTIN checks on GST records (2026-12-28)
+
+First part of Phase 6. Tested against a pretend lookup service: no real GSTIN has been looked up yet, because that needs an account and key at gstinapi.in.
+
+### Added
+- **"Check GST records" in Settings** looks up the seller's GSTIN and shows whether it is active, the registered names and the taxpayer type. The seller then confirms that the registration is theirs. Off until `GST_CHECK_KEY` is set.
+- **A cancelled, suspended or unknown number is said plainly** and can't be confirmed. Changing the GSTIN clears the old result. If the service doesn't answer, nothing changes.
+- **Limits, because each check is paid for:** 5 a day for each business and 200 a day for the site. Demo workspaces can't check.
+- **Migration 17** adds the result to the business. Account deletion and export cover it.
+- **`docs/gst-invoice-rules.md`**: the GST invoice rules EcomMind will follow, with official sources, and 16 questions for an accountant. No invoice is built until they are answered.
+
+### Changed
+- Sign-up, FAQ and Privacy wording: entering a GSTIN checks its format only, and a lookup happens only when the seller asks. Only the GSTIN is sent.
+
 ## Cash orders confirmed on WhatsApp (2026-12-28)
 
 Built and tested against a pretend WhatsApp. No real message has been sent yet: that needs a verified business, a number and an approved template at Meta.
