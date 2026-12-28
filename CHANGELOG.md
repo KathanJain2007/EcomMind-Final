@@ -1,5 +1,28 @@
 # Changelog
 
+## Live connections to Shopify, Amazon and Flipkart (2026-12-28)
+
+Built and tested against copies of each channel. No real store has been connected yet: that needs EcomMind to be registered with each channel.
+
+### Added
+- **Connections tab** on the Selling page: connect a store, see its last sync and any error in plain words, sync now, link items, settle differences and disconnect. Each seller approves access on the channel's own page.
+- **Orders arrive by themselves** with cancellations, returns and refunds. An order that arrives twice, or was already imported from a file, is recorded once. Orders placed before connecting never change stock.
+- **"Update my store"**, off until the seller turns it on. Stock is sent after every change. Prices follow the mandate, autonomy level and approvals.
+- **Items are matched by SKU.** Anything unmatched waits for the seller to link it; products are never created or merged silently.
+- **Oversold orders are flagged** when the last unit sells in several places at once, with a "Take from stock" button for after a restock.
+- **Amazon:** settlement reports arrive in Payouts without uploads and never count twice, stock in Amazon's warehouse is kept apart from the seller's own, and Amazon's fee estimates replace the default rate and say so.
+- **A daily scheduled sync** at `/api/cron/channel-sync`, and Shopify's privacy webhooks.
+- **Migrations** add the connection tables. Account deletion and export cover them; exports never include access tokens.
+
+### Changed
+- **Each channel says "Live sync" or "File import"** on the homepage, FAQ, Data & Security and Selling page, from what the server has switched on (`OPEN_CHANNELS`). Until a channel approves EcomMind, only the site's owner can connect it, to test.
+- **Privacy and Data & Security** say what is read from a connected store and how access is protected.
+- **COD risk isn't scored** for channels that don't give a pincode (Amazon and Flipkart).
+- **A partial refund in a settlement** lowers the expected payout, so it no longer looks like money owed.
+- Environment variables hold only EcomMind's own app keys. The old `AMAZON_SP_API_*`, `FLIPKART_APP_*` and similar names were never used and are gone.
+
+Flipkart's settlement reports still have to be uploaded: Flipkart offers them only through a paid partner service.
+
 ## Homepage that leads with payout checks, and a Help page (2026-12-28)
 
 ### Added

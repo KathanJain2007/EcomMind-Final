@@ -1,5 +1,6 @@
 import { Link } from 'react-router'
 import BrandMark from '@/components/BrandMark'
+import { CHANNELS, nameList, useLiveChannels, type LiveChannel } from '@/lib/channels'
 
 const LINKS = [
   { to: '/pricing', label: 'Pricing' },
@@ -14,6 +15,7 @@ const LINKS = [
 
 /** The public site footer: page links and the plain statement of what is simulated. */
 export default function SiteFooter({ onDark = false }: { onDark?: boolean }) {
+  const live = useLiveChannels()
   const muted = onDark ? 'text-white/75' : 'text-muted-foreground'
   const link = onDark ? 'text-white/85 hover:text-white' : 'text-foreground/80 hover:text-foreground'
   return (
@@ -36,8 +38,10 @@ export default function SiteFooter({ onDark = false }: { onDark?: boolean }) {
       </div>
       <p className={`mt-6 max-w-3xl text-xs leading-relaxed ${muted}`}>
         <strong className="font-semibold">What is simulated:</strong> the wallet, escrow, agent payments and supplier payouts move
-        simulated money only; no real funds are held or charged. Marketplace connections are not live, and the demo workspace and
-        the figures on this page are sample data.
+        simulated money only; no real funds are held or charged. The demo workspace and the figures on this page are sample data.
+        {live.length
+          ? ` Live sync works with ${nameList(CHANNELS.filter((c) => live.includes(c.id as LiveChannel)).map((c) => c.name))}; other channels use the files you import.`
+          : ' Live sync with marketplaces isn’t open yet, so sales come from the files you import.'}
       </p>
       <p className={`mt-2 text-xs ${muted}`}>© {new Date().getFullYear()} EcomMind</p>
     </footer>

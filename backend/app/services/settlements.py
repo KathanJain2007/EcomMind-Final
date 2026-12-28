@@ -7,7 +7,7 @@ Expected payout for a delivered order, from the amounts stored on it when it was
 
 A returned or undelivered order is refunded, so only the fixed fee, shipping both ways and their GST
 are expected as a deduction. After a partial refund, the percentage fees and tax are expected on what the customer kept.
-Payout reports come from uploaded files (services/imports.py) and, on a connected Amazon account, from Amazon itself. A figure the report leaves out is not checked.
+Payout reports come from uploaded files (services/imports.py), or from Amazon itself while an account is connected. A figure the report leaves out is not checked.
 
 TCS and TDS are tax credits, not fees: a difference there is shown, but it is never part
 of the amount to claim from the marketplace.

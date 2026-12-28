@@ -13,6 +13,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..deps import is_admin
 from ..errors import ApiError
 from ..integrations import channels, marketplaces as mk
 from ..integrations.channels.base import AccessLost, Adapter, ChannelError, Grant, Item, Link
@@ -44,10 +45,19 @@ def events_url(channel: str) -> str:
     return f"{settings.public_url}/api/channels/{channel}/events"
 
 
-def available(channel: str) -> bool:
+def ready(channel: str) -> bool:
     """Whether this site can start a connection to the channel: EcomMind's own keys and the encryption key are set."""
     a = channels.get(channel)
     return bool(a and a.configured() and token_box.ready())
+
+
+def open_to_all(channel: str) -> bool:
+    return channel in settings.open_channels and ready(channel)
+
+
+def available(channel: str, user: Optional[User]) -> bool:
+    """Whether this person can connect it. The site's owner can before it is open to all, to test it."""
+    return ready(channel) and (channel in settings.open_channels or bool(user and is_admin(user)))
 
 
 def of(db: Session, business_id: int, channel: str) -> Optional[ChannelConnection]:
@@ -68,7 +78,7 @@ def start(db: Session, biz: Business, user: User, channel: str, shop: str, want_
     if user.is_demo:
         raise ApiError(403, "demo_account", "This is a demo. Create a free account to connect a real store.")
     a = adapter_for(channel)
-    if not a.configured() or not token_box.ready():
+    if not available(channel, user):
         raise ApiError(503, "connections_not_configured", f"Connecting {a.name} isn't switched on yet on this site.")
     shop = a.clean_shop(shop) if a.needs_shop else ""
     db.execute(delete(ChannelAuthState).where((ChannelAuthState.expires_at < utcnow()) | (
@@ -357,7 +367,10 @@ def view(db: Session, business_id: int, channel: str) -> dict:
     """One channel's connection, for the Selling page. Holds no token and no scope."""
     a, c = channels.get(channel), of(db, business_id, channel)
     iso = lambda d: d.isoformat() if d else None  # noqa: E731
-    out = {"mode": "live" if a else "file", "label": "Live sync" if a else "File import", "canConnect": available(channel),
+    owner = db.get(User, db.scalar(select(Business.owner_id).where(Business.id == business_id)))
+    can = available(channel, owner)
+    live = can or bool(c and c.status != "disconnected")
+    out = {"mode": "live" if live else "file", "label": "Live sync" if live else "File import", "canConnect": can,
            "needsShop": bool(a and a.needs_shop), "status": c.status if c else "none"}
     if not c or c.status == "disconnected":
         return {**out, "status": "none"}

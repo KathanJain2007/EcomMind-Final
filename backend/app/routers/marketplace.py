@@ -12,7 +12,7 @@ from ..db import get_db
 from ..deps import current_business, idempotency_key
 from ..errors import ApiError
 from ..integrations import marketplaces as mk
-from ..models import Business, MarketplaceListing, MarketplaceOrder, Product, StockMovement
+from ..models import Business, ChannelConnection, MarketplaceListing, MarketplaceOrder, Product, StockMovement
 from ..services import connections, intake, metrics, push_queue, stock, unit_economics as ue
 from ..services import orders as svc
 from ..services.ledger import log_activity
@@ -149,7 +149,10 @@ def list_orders(channel: Optional[ChannelId] = None, status: Optional[str] = Non
     if sku:
         stmt = stmt.where(MarketplaceOrder.sku == sku.upper())
     rows = db.scalars(stmt.order_by(MarketplaceOrder.created_at.desc()).limit(limit)).all()
-    return {"orders": [svc.order_out(o) for o in rows]}
+    connected = {c.channel for c in db.scalars(select(ChannelConnection).where(ChannelConnection.business_id == biz.id,
+                                                                               ChannelConnection.status != "disconnected"))}
+    # "managed": the channel decides this order's status, so it can't be changed here.
+    return {"orders": [{**svc.order_out(o), "managed": o.origin == "live" and o.channel in connected} for o in rows]}
 
 
 @router.get("/orders/summary")

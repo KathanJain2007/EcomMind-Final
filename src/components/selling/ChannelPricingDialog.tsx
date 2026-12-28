@@ -173,7 +173,7 @@ export function ChannelPricingDialog({ sku, name, onClose }: { sku: string; name
                 </table>
               </div>
             )}
-            <p className="text-[11px] text-muted-foreground">Your mandate is checked for each channel on its own. Changes outside it wait in the approval queue; the others go through. No marketplace is connected, so update the price in your seller account too.</p>
+            <p className="text-[11px] text-muted-foreground">Your mandate is checked for each channel on its own. Changes outside it wait in the approval queue; the others go through. A connected store gets the new price only if price updates are on in Connections. Everywhere else, change it in your seller account too.</p>
             {error && <p role="alert" className="text-xs text-danger">{error}</p>}
           </div>
         )}
