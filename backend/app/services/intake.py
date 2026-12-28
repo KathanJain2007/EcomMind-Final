@@ -27,7 +27,7 @@ from ..integrations import channels, marketplaces as mk
 from ..integrations.channels.base import Item, Line, Order, Return
 from ..models import ChannelConnection, ChannelItem, HeldOrder, MarketplaceListing, MarketplaceOrder, Product, utcnow
 from ..security import new_id
-from . import cod, import_orders, orders, stock, unit_economics as ue
+from . import cod, import_orders, orders, stock, unit_economics as ue, whatsapp
 from .ledger import IST, log_activity
 
 RANK = {"confirmed": 0, "dispatched": 1, "delivered": 2}
@@ -245,6 +245,7 @@ class Intake:
         row.risk_score, row.risk_reasons = risk["score"], risk["reasons"]
         if risk["confirm"] or risk["blocked"]:
             row.confirmation = "needed"
+            whatsapp.expect(self.db, row)
             log_activity(self.db, self.bid, agent="EcomMind", action=f"Confirm COD order {row.external_order_id} before dispatch", product=p.name,
                          status="warning", ref=row.id, detail=risk["confirmReason"] or
                          f"Your rule for pincodes starting {risk['rule']['prefix']} allows prepaid orders only, but {self.name} has already accepted "
@@ -254,6 +255,7 @@ class Intake:
         if status in RANK and row.status in RANK and RANK[status] > RANK[row.status]:
             row.status = status
             setattr(row, STAMP[status], at)
+            whatsapp.settled(self.db, row)
             if status == "delivered":
                 cod.close_issues(self.db, row, "delivered")
 
@@ -262,6 +264,7 @@ class Intake:
             return
         row.issue, row.status, row.cancelled_at = None, "cancelled", utcnow()
         cod.close_issues(self.db, row, "cancelled")
+        whatsapp.settled(self.db, row)
         if row.customer_pincode:
             orders._return_stat(self.db, self.bid, row.customer_pincode, row.customer_city, row.sku, -1, 0)
         if row.origin == "live":

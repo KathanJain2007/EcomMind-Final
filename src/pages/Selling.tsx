@@ -9,11 +9,12 @@ import {
 import { toast } from 'sonner'
 import { useApp } from '@/store/AppContext'
 import { useApiQuery, useDataStore } from '@/store/DataStore'
-import { api, ApiError, newIdempotencyKey, type MetricWindow, type OrderRisk } from '@/lib/api'
+import { api, ApiError, newIdempotencyKey, type ApiWhatsApp, type MetricWindow, type OrderRisk } from '@/lib/api'
 import { cx, formatINR, formatDate, formatDateTime, formatNum, formatPaise } from '@/lib/format'
 import { EmptyState, PageHeader, PanelError } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -112,7 +113,10 @@ export default function Selling() {
 
   // Record Order Dialog State
   const [orderOpen, setOrderOpen] = useState(false)
-  const [orderDraft, setOrderDraft] = useState({ channel: 'amazon' as ChannelId, sku: '', quantity: '1', city: '', state: '', pincode: '', externalId: '', payment: 'prepaid' as 'prepaid' | 'cod', key: '' })
+  const [orderDraft, setOrderDraft] = useState({ channel: 'amazon' as ChannelId, sku: '', quantity: '1', city: '', state: '', pincode: '', externalId: '', payment: 'prepaid' as 'prepaid' | 'cod', phone: '', agreed: false, agreedHow: '', key: '' })
+  const wa = useApiQuery<ApiWhatsApp>(orderOpen ? '/api/cod/whatsapp' : null, ['orders']).data
+  /** Customers of these channels may be asked on WhatsApp; the marketplaces don't allow it. */
+  const canAsk = !!wa?.enabled && orderDraft.payment === 'cod' && !['amazon', 'flipkart', 'meesho'].includes(orderDraft.channel)
   const checkQty = Number(orderDraft.quantity)
   const riskQ = useApiQuery<OrderRisk>(orderOpen && orderDraft.sku && Number.isInteger(checkQty) && checkQty > 0 && checkQty <= 10_000
     ? `/api/cod/check?${new URLSearchParams({ sku: orderDraft.sku, channel: orderDraft.channel, quantity: String(checkQty), payment: orderDraft.payment, ...(/^[1-9]\d{5}$/.test(orderDraft.pincode) ? { pincode: orderDraft.pincode } : {}) })}` : null, ['orders'])
@@ -176,7 +180,7 @@ export default function Selling() {
 
   const openOrderDialog = () => {
     const firstActive = marketplaceListings.find((l) => l.status === 'active')
-    setOrderDraft({ channel: firstActive?.channel ?? 'amazon', sku: firstActive?.sku ?? '', quantity: '1', city: '', state: '', pincode: '', externalId: '', payment: 'prepaid', key: newIdempotencyKey('order') })
+    setOrderDraft({ channel: firstActive?.channel ?? 'amazon', sku: firstActive?.sku ?? '', quantity: '1', city: '', state: '', pincode: '', externalId: '', payment: 'prepaid', phone: '', agreed: false, agreedHow: '', key: newIdempotencyKey('order') })
     setOrderError(null)
     setOrderOpen(true)
   }
@@ -195,6 +199,7 @@ export default function Selling() {
           channel: orderDraft.channel, sku: orderDraft.sku, quantity: qty, paymentMethod: orderDraft.payment,
           customerCity: orderDraft.city.trim() || undefined, customerState: orderDraft.state.trim() || undefined,
           customerPincode: orderDraft.pincode.trim() || undefined, externalOrderId: orderDraft.externalId.trim() || undefined,
+          ...(canAsk && risk?.confirm && { customerPhone: orderDraft.phone.trim() || undefined, whatsappAgreed: orderDraft.agreed, agreedHow: orderDraft.agreed ? orderDraft.agreedHow || undefined : undefined }),
         },
         idempotencyKey: orderDraft.key,
       })
@@ -937,6 +942,23 @@ export default function Selling() {
                 <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{risk.blocked ? 'This pincode takes prepaid orders only' : risk.confirm ? 'The customer must confirm before you ship' : 'Worth a second look'}</span><RiskBadge level={risk.level} score={risk.score} /></div>
                 <RiskReasons reasons={risk.reasons} />
               </div>
+            )}
+            {canAsk && risk?.confirm && !risk.blocked && (
+              <fieldset className="space-y-3 rounded-lg border border-border p-3">
+                <legend className="px-1 font-medium">Ask the customer on WhatsApp</legend>
+                <label className="flex items-start gap-2"><Checkbox checked={orderDraft.agreed} onCheckedChange={(v) => setOrderDraft({ ...orderDraft, agreed: v === true })} /><span>The customer agreed to get WhatsApp messages from your shop. Without this, no message is sent and the number isn’t kept.</span></label>
+                {orderDraft.agreed && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1"><Label htmlFor="order-phone">Mobile number</Label><Input id="order-phone" type="tel" autoComplete="off" maxLength={20} value={orderDraft.phone} onChange={(e) => setOrderDraft({ ...orderDraft, phone: e.target.value })} className="h-9 text-xs" /></div>
+                    <div className="space-y-1"><Label htmlFor="order-agreed">Where they agreed</Label>
+                      <Select value={orderDraft.agreedHow} onValueChange={(v) => setOrderDraft({ ...orderDraft, agreedHow: v })}>
+                        <SelectTrigger id="order-agreed" className="h-9 w-full text-xs"><SelectValue placeholder="Choose" /></SelectTrigger>
+                        <SelectContent>{Object.entries(wa!.how).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                )}
+              </fieldset>
             )}
             <div className="space-y-1">
               <Label htmlFor="order-ext">Channel order number (optional)</Label>

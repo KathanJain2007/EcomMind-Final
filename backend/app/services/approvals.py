@@ -21,7 +21,7 @@ from ..models import Approval, Escrow, Negotiation, User
 from ..security import new_id
 from .ledger import log_activity
 
-ACTION_TYPES = ("price_change", "bulk_price_change", "purchase", "restock", "escrow_lock", "negotiation_strategy")
+ACTION_TYPES = ("price_change", "bulk_price_change", "purchase", "restock", "escrow_lock", "negotiation_strategy", "cancel_order")
 AUTONOMY_LABELS = {1: "Level 1 · Advisory", 2: "Level 2 · Approval-based", 3: "Level 3 · Restricted autonomous"}
 
 
@@ -113,6 +113,9 @@ def _execute(db: Session, a: Approval, user: User) -> dict:
             raise ApiError(404, "escrow_not_found", "The escrow for this approval no longer exists.")
         escrow.lock(db, e, approved=True)
         return {"escrowId": e.id, "escrowStatus": e.status}
+    if a.action_type == "cancel_order":
+        from . import whatsapp
+        return whatsapp.cancel_for_customer(db, a.business_id, p["askId"])
     raise ApiError(422, "unknown_action", "Unknown action type.")
 
 
@@ -162,6 +165,9 @@ def reject(db: Session, a: Approval, user: User, reason: str) -> Approval:
         neg = db.get(Negotiation, a.payload.get("negotiationId"))
         if neg and neg.strategy_status == "pending_approval":
             neg.strategy_status = "rejected"
+    if a.action_type == "cancel_order":
+        from . import whatsapp
+        whatsapp.cancel_declined(db, a.business_id, a.payload.get("askId"))
     log_activity(db, a.business_id, agent=f"Seller · {user.name}"[:80], action=f"Declined: {a.title}"[:200], status="info",
                  detail=reason[:2000], ref=a.id)
     return a

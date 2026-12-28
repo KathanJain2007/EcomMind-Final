@@ -28,7 +28,7 @@ const money = (p: number | null) => (p == null ? '—' : formatPaise(p, { decima
 const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.')
 
 const READS: Record<LiveChannel, string> = {
-  shopify: 'Your products, stock at each location, and orders from the last 60 days with the city, state and pincode. No names, phone numbers, emails or street addresses.',
+  shopify: 'Your products, stock at each location, and orders from the last 60 days with the city, state and pincode. No names, emails or street addresses. A phone number is read only if you turn on WhatsApp confirmation and the customer agreed to it at checkout.',
   amazon: 'Your listings, stock, orders, returns, settlement reports and Amazon’s fee estimates. No customer details at all.',
   flipkart: 'Your listings, stock, orders, cancellations and returns. EcomMind keeps no customer details.',
 }

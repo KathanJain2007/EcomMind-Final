@@ -4,6 +4,9 @@ Scopes: read_products (listings), write_inventory (read and set stock, and see t
 (orders of the last 60 days with their refunds, and events about them). write_products is asked for only when the
 seller wants EcomMind to update prices.
 
+A customer's phone number is read only for a cash order that must be confirmed on WhatsApp, and only after Shopify has
+approved EcomMind for phone numbers (WHATSAPP_SHOPIFY_PHONES).
+
 A query costs one point per object it could return and may cost at most 1,000, which is what sets the page sizes here.
 """
 from __future__ import annotations
@@ -22,7 +25,7 @@ from urllib.parse import parse_qsl, urlencode
 
 from ...config import settings
 from .base import (
-    AccessLost, Adapter, ChannelError, Event, Grant, Item, Line, Link, Order, Page, Push, Pushed, Refused, TryLater, answer, call, paise, rupees, soon,
+    AccessLost, Adapter, ChannelError, Contact, Event, Grant, Item, Line, Link, Order, Page, Push, Pushed, Refused, TryLater, answer, call, paise, rupees, soon,
     when,
 )
 
@@ -49,6 +52,9 @@ ORDERS = """query($after: String, $query: String!) { orders(first: 10, after: $a
   pageInfo { hasNextPage endCursor } nodes { %s lineItems(first: 10) { pageInfo { hasNextPage } nodes { %s } } } } }""" % (ORDER, LINE)
 ONE_ORDER = """query($id: ID!, $after: String) { order(id: $id) { %s lineItems(first: 50, after: $after) {
   pageInfo { hasNextPage endCursor } nodes { %s } } } }""" % (ORDER, LINE)
+CONTACT = """query($id: ID!) { order(id: $id) { phone shippingAddress { phone } customAttributes { key value }
+  totalOutstandingSet { shopMoney { amount } } lineItems(first: 20) { nodes { name currentQuantity } } } }"""
+AGREED = "whatsapp order updates"  # the box a shop adds to its cart page saves its answer on the order under this name
 REFUND_LINE = "quantity restockType lineItem { id } subtotalSet { shopMoney { amount } } totalTaxSet { shopMoney { amount } }"
 REFUNDS = """query($id: ID!) { order(id: $id) { refunds(first: 20) { id refundLineItems(first: 5) {
   pageInfo { hasNextPage } nodes { %s } } } } }""" % REFUND_LINE
@@ -275,6 +281,18 @@ class Shopify(Adapter):
             if not o["lineItems"]["pageInfo"]["hasNextPage"]:
                 return self._order(link, order)
             after = o["lineItems"]["pageInfo"]["endCursor"]
+
+    def pull_contact(self, link: Link, outside_id: str) -> Optional[Contact]:
+        o = self._gql(link, CONTACT, {"id": f"gid://shopify/Order/{outside_id}"}).get("order")
+        if not o:
+            return None
+        notes = {str(a.get("key")).strip().lower(): str(a.get("value")).strip().lower() for a in o.get("customAttributes") or []}
+        lines = [l for l in (o.get("lineItems") or {}).get("nodes") or [] if l["currentQuantity"]]
+        item = f"{lines[0]['currentQuantity']} × {lines[0]['name']}" if lines else ""
+        if len(lines) > 1:
+            item = f"{item[:120]} + {len(lines) - 1}"
+        return Contact(o.get("phone") or (o.get("shippingAddress") or {}).get("phone"), notes.get(AGREED) in ("yes", "true", "1", "on"), item,
+                       paise(((o.get("totalOutstandingSet") or {}).get("shopMoney") or {}).get("amount")))
 
     def _refunds(self, link: Link, gid: str) -> list[dict]:
         lines = []

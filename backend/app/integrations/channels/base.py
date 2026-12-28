@@ -116,6 +116,15 @@ class Order:
 
 
 @dataclass
+class Contact:
+    """Whom to ask about one cash order, and what they ordered. Read only when an order must be confirmed."""
+    phone: Optional[str] = field(repr=False)
+    agreed: bool  # the customer ticked the shop's box about order messages
+    item: str
+    amount: Optional[int]  # paise still to be paid for the whole order
+
+
+@dataclass
 class Return:
     """Units of an order coming back, on channels that report returns apart from orders. ``units`` is the total so far."""
     outside_id: str  # the order's
@@ -228,6 +237,10 @@ class Adapter:
 
     def pull_order(self, link: Link, outside_id: str) -> Optional[Order]:
         raise NotImplementedError
+
+    def pull_contact(self, link: Link, outside_id: str) -> Optional[Contact]:
+        """Only for channels whose customers the seller may message."""
+        return None
 
     def pull_known(self, link: Link, outside_ids: list[str]) -> list[Order]:
         """These orders as they stand now. For adapters with the step "follow", which can't list what changed."""

@@ -126,7 +126,8 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
             <li><strong>Account:</strong> your name, email address and a password hash (never the password itself), or your Google account’s name and verified email if you sign in with Google. Used to sign you in, to send verification codes and to manage accounts: the owner of EcomMind can see each account’s name, email address, business name, sign-in method and joining date.</li>
             <li><strong>Business details:</strong> business name, type, GSTIN (optional) and address. Used to set up your workspace; the GSTIN is checked for format only.</li>
             <li><strong>Business records you add:</strong> products, stock, sales, suppliers, costs and settings. Used only to run EcomMind for you.</li>
-            <li><strong>Store data, only if you connect a store:</strong> your listings, stock, prices, orders, cancellations and returns, plus settlement reports and fee estimates from Amazon. From Shopify orders we also keep the city, state, pincode and payment type, to score cash-on-delivery risk. We don’t keep buyers’ names, phone numbers, emails or street addresses from any connected store.</li>
+            <li><strong>Store data, only if you connect a store:</strong> your listings, stock, prices, orders, cancellations and returns, plus settlement reports and fee estimates from Amazon. From Shopify orders we also keep the city, state, pincode and payment type, to score cash-on-delivery risk. We don’t keep buyers’ names, emails or street addresses from any connected store, and keep a phone number only as described next.</li>
+            <li><strong>Customers’ phone numbers, only if you turn on WhatsApp confirmation:</strong> when a cash-on-delivery order looks risky and the customer agreed to be messaged, we keep their number encrypted, where they agreed, and their answer. We use it only to ask whether they still want the order and to respect a request to stop. You see only the last four digits. We never do this for Amazon, Flipkart or Meesho orders.</li>
             <li><strong>Session data:</strong> a sign-in cookie, plus a few preferences kept in your browser (theme, read notifications, whether you were signed in).</li>
           </ul>
           <p>We don’t sell personal data, don’t use it for advertising and don’t run third-party tracking or analytics scripts.</p>
@@ -140,6 +141,7 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
             <li>Neon stores the database.</li>
             <li>Google handles “Continue with Google” sign-in and, where enabled, address suggestions.</li>
             <li>An email provider delivers verification codes.</li>
+            <li>Meta delivers WhatsApp messages, if you turn on WhatsApp confirmation. It receives the customer’s number, your shop’s name, the item and the amount.</li>
           </ul>
           <p>Some of these providers may store data outside India. We use them only as processors on our instructions.</p>
         </Section>
@@ -147,6 +149,7 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
           <ul>
             <li>Account and business records: for as long as your account is open. Deleting it in Settings, or asking us to, erases them from our live database straight away.</li>
             <li>Recovery history: our database provider keeps a short history so we can recover from a fault. Erased data can stay in it for a limited time, never more than 30 days, and is then gone.</li>
+            <li>Customers’ phone numbers for WhatsApp: deleted 30 days after the order closes, and never kept longer than about six months. If someone replies STOP, we keep a scrambled code of their number, which can’t be read back, so that no shop messages them again through EcomMind.</li>
             <li>Access to a connected store: until you disconnect it or delete your account.</li>
             <li>Sign-in sessions: up to 14 days with “remember me”, otherwise 12 hours.</li>
             <li>Demo workspaces: deleted automatically after 24 hours.</li>

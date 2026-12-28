@@ -224,6 +224,24 @@ export interface ApiCodOrder {
   customerCity: string | null; customerPincode: string | null; externalOrderId: string | null; createdAt: string
   paymentMethod: 'cod' | 'prepaid' | null; riskScore: number | null; riskLevel: OrderRisk['level'] | null; riskReasons: OrderRisk['reasons']
   confirmation: 'needed' | 'confirmed' | null
+  /** The question sent to the customer on WhatsApp, if there is one. */
+  ask: ApiAsk | null
+}
+export interface ApiAsk {
+  state: 'looking' | 'waiting' | 'asked' | 'reminded' | 'confirmed' | 'cancel_asked' | 'cancelled' | 'back' | 'closed'
+  why: string | null; answer: 'confirm' | 'cancel' | null; agreed: boolean; agreedHow: string | null; last4: string | null
+  askedAt: string | null; nextAt: string | null; answeredAt: string | null
+}
+export interface ApiWhatsApp {
+  available: boolean; openToAll: boolean; enabled: boolean; language: 'en' | 'hi'; autoCancel: boolean
+  sendFrom: number; sendTo: number; dailyLimit: number; monthlyLimit: number
+  paused: boolean; bounds: { from: number; to: number; daily: number; monthly: number }
+  shopifyConnected: boolean; shopifyReady: boolean; notOurs: string[]
+  rate: number; ratesChecked: string; used: { today: number; month: number; monthCost: number }; how: Record<string, string>
+  preview: Record<'en' | 'hi', { body: string; footer: string; confirm: string; cancel: string }>
+  test: { status: string; answer: 'confirm' | 'cancel' | null; at: string } | null
+  results: { asked: number; messages: number; cost: number; confirmed: number; cancelled: number; unanswered: number; waiting: number; notAsked: number }
+  compare: { needed: number; confirmed: number; unconfirmed: number; confirmedPct: number | null; unconfirmedPct: number | null }
 }
 export interface ApiDeliveryIssue {
   id: number; attempt: number; maxAttempts: number; reason: string; reasonLabel: string; note: string | null
@@ -323,7 +341,7 @@ export interface ApiPriceApprovalNeeded {
 
 export interface ApiApproval {
   id: string
-  actionType: 'price_change' | 'bulk_price_change' | 'purchase' | 'restock' | 'escrow_lock'
+  actionType: 'price_change' | 'bulk_price_change' | 'purchase' | 'restock' | 'escrow_lock' | 'cancel_order'
   title: string
   description: string
   agentName: string

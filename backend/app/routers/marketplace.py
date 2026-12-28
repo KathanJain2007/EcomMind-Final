@@ -13,7 +13,7 @@ from ..deps import current_business, idempotency_key
 from ..errors import ApiError
 from ..integrations import marketplaces as mk
 from ..models import Business, ChannelConnection, MarketplaceListing, MarketplaceOrder, Product, StockMovement
-from ..services import connections, intake, metrics, push_queue, stock, unit_economics as ue
+from ..services import connections, intake, metrics, push_queue, stock, unit_economics as ue, whatsapp
 from ..services import orders as svc
 from ..services.ledger import log_activity
 
@@ -121,17 +121,26 @@ class OrderIn(BaseModel):
     customerPincode: Optional[str] = Field(default=None, pattern=r"^[1-9][0-9]{5}$")
     externalOrderId: Optional[str] = Field(default=None, max_length=80)
     paymentMethod: Optional[Literal["prepaid", "cod"]] = None
+    customerPhone: Optional[str] = Field(default=None, max_length=20, description="kept only if the order must be confirmed on WhatsApp")
+    whatsappAgreed: bool = False
+    agreedHow: Optional[Literal["checkout", "message", "phone", "in_person"]] = None
 
 
 @router.post("/orders", status_code=201)
 def place_order(body: OrderIn, key: str = Depends(idempotency_key), biz: Business = Depends(current_business),
                 db: Session = Depends(get_db)):
+    phone = whatsapp.check_contact(body.channel, body.customerPhone)
+    if body.whatsappAgreed and not body.agreedHow:
+        raise ApiError(422, "agreement_place_missing", "Say where the customer agreed to be messaged.", field="agreedHow")
     o, replayed = svc.place_order(db, biz.id, channel=body.channel, sku=body.sku, quantity=body.quantity, idempotency_key=key,
                                   customer_city=(body.customerCity or "").strip() or None,
                                   customer_state=(body.customerState or "").strip() or None,
                                   customer_pincode=body.customerPincode, external_order_id=body.externalOrderId,
                                   payment_method=body.paymentMethod)
+    ask = not replayed and whatsapp.recorded(db, o, phone, body.whatsappAgreed, body.agreedHow)
     db.commit()
+    if ask:
+        whatsapp.wake()
     p = db.scalar(select(Product).where(Product.business_id == biz.id, Product.sku == o.sku))
     return {"order": svc.order_out(o), "stock": p.stock if p else None, "replayed": replayed}
 

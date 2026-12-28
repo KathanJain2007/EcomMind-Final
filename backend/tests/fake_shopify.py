@@ -25,6 +25,7 @@ class FakeShopify:
         # variant -> sku, title, price, {location: units}
         self.variants = {"11": ["EAR-001", "Earbuds", "1499.00", {"1": 60, "2": 40}], "12": ["PHN-003", "Phone stand", "349.00", {"1": 5}],
                          "13": ["", "Gift wrap", "20.00", None]}
+        self.contacts = {}
         self.orders, self.refunds, self.seen, self.subs, self.queue = {}, {}, [], [], []
         self.shop = {"name": "Asha Crafts", "myshopifyDomain": SHOP, "currencyCode": "INR", "taxesIncluded": True}
         self.scope = "write_inventory,read_orders,read_products"
@@ -41,7 +42,7 @@ class FakeShopify:
             return self.queue.pop(0)
         body = json.loads(r.content)
         name = next(k for k in ("productVariantsBulkUpdate", "productVariants", "inventorySetQuantities", "webhookSubscriptionCreate", "appUninstall",
-                                "refund(id", "refunds(first: 20)", "nodes(ids", "orders(first", "order(id", "shop {") if k in body["query"])
+                                "customAttributes", "refund(id", "refunds(first: 20)", "nodes(ids", "orders(first", "order(id", "shop {") if k in body["query"])
         self.seen.append(name)
         d = getattr(self, "_" + "".join(c for c in name.split("(")[0] if c.isalpha()))(body["variables"])
         return httpx.Response(200, json={"data": d, "extensions": {"cost": {"requestedQueryCost": 50, "throttleStatus": {
@@ -107,6 +108,12 @@ class FakeShopify:
         since = v["query"].split("'")[1]
         rows = sorted((o for o in self.orders.values() if o["updatedAt"] >= since), key=lambda o: o["updatedAt"])
         return {"orders": self._page(rows, v["after"])}
+
+    def _customAttributes(self, v):
+        o = self.orders[v["id"].rsplit("/", 1)[-1]]
+        due = sum(float(l["discountedUnitPriceAfterAllDiscountsSet"]["shopMoney"]["amount"]) * l["quantity"] for l in o["lineItems"]["nodes"]) + 50
+        return {"order": {"phone": None, "shippingAddress": {"phone": None}, "customAttributes": [], "totalOutstandingSet": money(due),
+                          "lineItems": o["lineItems"], **self.contacts.get(v["id"].rsplit("/", 1)[-1], {})}}
 
     def _order(self, v): return {"order": self.orders.get(v["id"].rsplit("/", 1)[-1])}
 

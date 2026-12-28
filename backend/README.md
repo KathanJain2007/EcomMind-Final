@@ -52,6 +52,7 @@ python3.12 -m venv .venv-live && .venv-live/bin/pip install -r ../api/requiremen
 | `PUBLIC_URL` | This site's address, used for the channels' approval and event addresses. |
 | `OPEN_CHANNELS` | Channels every seller can connect, e.g. `shopify,amazon`. Others can be connected by `ADMIN_EMAIL` only, for testing, and the site calls them "File import". |
 | `SHOPIFY_*`, `AMAZON_*`, `FLIPKART_*` | EcomMind's own app keys (see `.env.example`). Sellers never enter keys. |
+| `WHATSAPP_*` | EcomMind's own WhatsApp number, for confirming risky cash orders (see `.env.example`). |
 | `CRON_SECRET` | Bearer token for `/api/cron/*`. |
 
 ## Design notes

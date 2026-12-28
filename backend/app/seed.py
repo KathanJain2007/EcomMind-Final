@@ -20,7 +20,7 @@ from .models import (
     RFQ, ActivityEvent, AgentCall, AgentOutcome, Approval, ChannelFee, SettlementLine, ImportBatch, Business, CompetitorPrice, Escrow, LogisticsQuote, Mandate, Negotiation,
     MarketplaceListing, MarketplaceOrder, NegotiationMessage, PriceChange, Product, ReturnStat, SalesChannelDaily, SalesDaily, ServiceAgent,
     StockMovement, Supplier, SupplierQuote, User, WalletTxn, FestivalEvent,
-    BundleItem, ChannelAuthState, ChannelConnection, ChannelItem, ChannelPush, DeliveryIssue, EscrowDispute, HeldOrder, SyncRun, WebhookEvent, ImportMapping, PincodeRule, StockLevel, StockLocation, StoredFile,
+    CustomerAsk, WhatsAppMessage, BundleItem, ChannelAuthState, ChannelConnection, ChannelItem, ChannelPush, DeliveryIssue, EscrowDispute, HeldOrder, SyncRun, WebhookEvent, ImportMapping, PincodeRule, StockLevel, StockLocation, StoredFile,
 )
 from .security import new_id, sign
 from .services import registry
@@ -207,7 +207,7 @@ def clear_store(db: Session, bid: int) -> None:
     # and escrow balances only make sense next to the ledger that funded them.
     neg_ids = select(Negotiation.id).where(Negotiation.business_id == bid)
     db.execute(delete(NegotiationMessage).where(NegotiationMessage.negotiation_id.in_(neg_ids)))
-    for model in (ChannelPush, HeldOrder, ChannelItem, WebhookEvent, SyncRun, ChannelAuthState, ChannelConnection, EscrowDispute, StoredFile, DeliveryIssue, PincodeRule, ImportMapping, BundleItem, StockLevel, StockLocation, AgentOutcome, SettlementLine, ChannelFee, ImportBatch, Approval, Escrow, StockMovement, PriceChange, MarketplaceOrder, MarketplaceListing, Negotiation, RFQ, SalesDaily, SalesChannelDaily, FestivalEvent, ReturnStat, CompetitorPrice, WalletTxn,
+    for model in (WhatsAppMessage, CustomerAsk, ChannelPush, HeldOrder, ChannelItem, WebhookEvent, SyncRun, ChannelAuthState, ChannelConnection, EscrowDispute, StoredFile, DeliveryIssue, PincodeRule, ImportMapping, BundleItem, StockLevel, StockLocation, AgentOutcome, SettlementLine, ChannelFee, ImportBatch, Approval, Escrow, StockMovement, PriceChange, MarketplaceOrder, MarketplaceListing, Negotiation, RFQ, SalesDaily, SalesChannelDaily, FestivalEvent, ReturnStat, CompetitorPrice, WalletTxn,
                   ActivityEvent, AgentCall, Product):
         db.execute(delete(model).where(model.business_id == bid))
     for model in (SupplierQuote, LogisticsQuote, Supplier):  # the seller's own imported network data

@@ -10,11 +10,11 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..deps import current_business
+from ..deps import current_business, current_user
 from ..errors import ApiError
-from ..models import Business, DeliveryIssue, MarketplaceListing, MarketplaceOrder, PincodeRule
+from ..models import Business, DeliveryIssue, MarketplaceListing, MarketplaceOrder, PincodeRule, User, utcnow
 from ..services import cod as svc
-from ..services import orders, stock
+from ..services import orders, stock, whatsapp
 from ..services.ledger import get_mandate, log_activity
 
 router = APIRouter(prefix="/api/cod", tags=["cod"])
@@ -28,7 +28,11 @@ def overview(biz: Business = Depends(current_business), db: Session = Depends(ge
         or_(MarketplaceOrder.confirmation == "needed", MarketplaceOrder.payment_method == "cod", MarketplaceOrder.risk_score >= svc.MEDIUM))
         .order_by(MarketplaceOrder.created_at.desc()).limit(200)).all()
     rows = sorted(rows, key=lambda o: (o.confirmation != "needed", -(o.risk_score or 0)))
-    return {"summary": svc.overview(db, biz.id), "orders": [orders.order_out(o) for o in rows], "issues": svc.queue(db, biz.id),
+    asks = whatsapp.asks_for(db, biz.id, rows)
+    if whatsapp.anything_due(db):  # a scheduler does this too, but the free hosting plan runs one only once a day
+        db.commit()
+        whatsapp.wake()
+    return {"summary": svc.overview(db, biz.id), "orders": [{**orders.order_out(o), "ask": asks.get(o.id)} for o in rows], "issues": svc.queue(db, biz.id),
             "rules": [svc.rule_out(r) for r in db.scalars(select(PincodeRule).where(PincodeRule.business_id == biz.id).order_by(PincodeRule.prefix)).all()],
             "suggestions": svc.suggestions(db, biz.id), "reasons": svc.REASONS}
 
@@ -85,6 +89,60 @@ def settings(body: SettingsIn, biz: Business = Depends(current_business), db: Se
     return {"confirmScore": body.confirmScore}
 
 
+# --------------------------------------------------------------------------- asking customers on WhatsApp
+
+@router.get("/whatsapp")
+def whatsapp_view(user: User = Depends(current_user), biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    out = whatsapp.view(db, biz, user)
+    db.commit()
+    return out
+
+
+class WhatsAppIn(BaseModel):
+    enabled: bool
+    language: Literal["en", "hi"]
+    autoCancel: bool
+    sendFrom: int = Field(ge=whatsapp.HOURS[0], le=whatsapp.HOURS[1] - 1)
+    sendTo: int = Field(ge=whatsapp.HOURS[0] + 1, le=whatsapp.HOURS[1])
+    dailyLimit: int = Field(ge=1, le=whatsapp.MOST_A_DAY)
+    monthlyLimit: int = Field(ge=1_00, le=whatsapp.MOST_A_MONTH, description="paise")
+
+
+def _allowed(user: User) -> None:
+    if not whatsapp.available(user):
+        raise ApiError(403, "whatsapp_not_open", "Asking customers on WhatsApp isn't open on this site yet.")
+
+
+@router.put("/whatsapp")
+def whatsapp_save(body: WhatsAppIn, user: User = Depends(current_user), biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    if body.enabled:
+        _allowed(user)
+    if body.sendTo <= body.sendFrom:
+        raise ApiError(422, "invalid_hours", "The end must be later than the start.", field="sendTo")
+    s = whatsapp.settings_of(db, biz.id)
+    was = (s.enabled, s.auto_cancel)
+    s.enabled, s.language, s.auto_cancel, s.send_from, s.send_to = body.enabled, body.language, body.autoCancel, body.sendFrom, body.sendTo
+    s.daily_messages, s.monthly_limit, s.updated_at = body.dailyLimit, body.monthlyLimit, utcnow()
+    if was != (s.enabled, s.auto_cancel):
+        log_activity(db, biz.id, agent="Seller", status="info", action=f"WhatsApp confirmation turned {'on' if s.enabled else 'off'}",
+                     detail=f"Automatic cancelling is {'on' if s.auto_cancel else 'off'}. Up to {s.daily_messages} messages a day and "
+                            f"{orders.inr(s.monthly_limit)} a month.")
+    out = whatsapp.view(db, biz, user)
+    db.commit()
+    return out
+
+
+class TestIn(BaseModel):
+    phone: str = Field(max_length=20)
+
+
+@router.post("/whatsapp/test")
+def whatsapp_test(body: TestIn, user: User = Depends(current_user), biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    """Send the message to the seller's own number."""
+    _allowed(user)
+    return whatsapp.send_test(db, biz, body.phone)
+
+
 def _order(db: Session, biz: Business, order_id: str) -> MarketplaceOrder:
     o = db.get(MarketplaceOrder, order_id)
     if not o or o.business_id != biz.id:
@@ -100,6 +158,7 @@ def confirm(order_id: str, biz: Business = Depends(current_business), db: Sessio
         raise ApiError(409, "not_waiting", "This order isn't waiting for confirmation.")
     if o.confirmation == "needed":
         o.confirmation = "confirmed"
+        whatsapp.settled(db, o)
         log_activity(db, biz.id, agent="Seller", action=f"Customer confirmed COD order {o.id}", product=o.product_name, status="success", ref=o.id)
     db.commit()
     return {"order": orders.order_out(o)}

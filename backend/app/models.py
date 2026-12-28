@@ -574,6 +574,79 @@ class MarketplaceOrder(Base):
     outside_returns: Mapped[Optional[dict]] = mapped_column(JSON)  # returns reported apart from the order, by their own id
 
 
+class WhatsAppSettings(Base):
+    """How one seller lets EcomMind ask customers about risky cash orders. Everything is off until they turn it on."""
+    __tablename__ = "whatsapp_settings"
+
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    language: Mapped[str] = mapped_column(String(4), default="en")  # en | hi
+    auto_cancel: Mapped[bool] = mapped_column(Boolean, default=False)  # a customer's "Cancel" cancels the order without asking the seller
+    send_from: Mapped[int] = mapped_column(Integer, default=9)  # India hours: messages leave from this hour ...
+    send_to: Mapped[int] = mapped_column(Integer, default=20)  # ... until this one
+    daily_messages: Mapped[int] = mapped_column(Integer, default=50)  # messages
+    monthly_limit: Mapped[int] = mapped_column(BigInteger, default=50_00)  # paise
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class CustomerAsk(Base):
+    """Asking one customer whether they want their cash order. ``order_id`` is the order, or the first of the rows of a
+    Shopify order with several products (they share ``outside_id``). The phone number is encrypted and is deleted,
+    with its hash and last digits, 30 days after the order closes."""
+    __tablename__ = "customer_asks"
+    __table_args__ = (UniqueConstraint("business_id", "order_id"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey("marketplace_orders.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    outside_id: Mapped[Optional[str]] = mapped_column(String(120))
+    # looking (for the number) | waiting (to be sent) | asked | reminded | confirmed | cancel_asked | cancelled | back (with the seller) | closed
+    state: Mapped[str] = mapped_column(String(12), index=True)
+    reason: Mapped[Optional[str]] = mapped_column(String(16))  # why it went back to the seller
+    item: Mapped[str] = mapped_column(String(160), default="")
+    amount: Mapped[int] = mapped_column(BigInteger, default=0)  # paise to pay on delivery
+    agreed: Mapped[bool] = mapped_column(Boolean, default=False)
+    agreed_how: Mapped[Optional[str]] = mapped_column(String(12))  # where the customer agreed to be messaged
+    phone_enc: Mapped[Optional[str]] = mapped_column(Text)
+    phone_hash: Mapped[Optional[str]] = mapped_column(String(64), index=True)
+    phone_last4: Mapped[Optional[str]] = mapped_column(String(4))
+    person_hash: Mapped[Optional[str]] = mapped_column(String(64), index=True)  # of WhatsApp's own id for them, which can come without a number
+    tries: Mapped[int] = mapped_column(Integer, default=0)
+    next_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), index=True)  # when the next step is due
+    asked_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    answer: Mapped[Optional[str]] = mapped_column(String(8))  # confirm | cancel
+    answered_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    late_answer: Mapped[bool] = mapped_column(Boolean, default=False)  # they answered again once it was too late
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class WhatsAppMessage(Base):
+    """One message sent. It never holds the number or the text."""
+    __tablename__ = "whatsapp_messages"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    ask_id: Mapped[Optional[str]] = mapped_column(ForeignKey("customer_asks.id", ondelete="CASCADE"), index=True)  # NULL = a test
+    kind: Mapped[str] = mapped_column(String(10))  # ask | reminder | test
+    language: Mapped[str] = mapped_column(String(4))
+    status: Mapped[str] = mapped_column(String(10), default="sending")  # sending (no answer from WhatsApp yet) | sent | delivered | read | failed
+    outside_id: Mapped[Optional[str]] = mapped_column(String(200), unique=True)  # WhatsApp's own id
+    cost: Mapped[int] = mapped_column(BigInteger, default=0)  # paise, estimated from WhatsApp's price list
+    error_code: Mapped[Optional[int]] = mapped_column(Integer)
+    answer: Mapped[Optional[str]] = mapped_column(String(8))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    delivered_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+
+
+class WhatsAppOptOut(Base):
+    """Someone who told EcomMind's number to stop. It applies to every shop, and holds no number, only a keyed hash."""
+    __tablename__ = "whatsapp_opt_outs"
+
+    person_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
 class ChannelConnection(Base):
     """One seller's own account on one sales channel. The tokens are encrypted (services/token_box.py), and
     columns ending in _enc or _hash are never exported."""
@@ -808,7 +881,7 @@ class Approval(Base):
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
-    action_type: Mapped[str] = mapped_column(String(24))  # price_change | bulk_price_change | purchase | restock | escrow_lock
+    action_type: Mapped[str] = mapped_column(String(24))  # price_change | bulk_price_change | purchase | restock | escrow_lock | negotiation_strategy | cancel_order
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(String(1000))
     agent_name: Mapped[str] = mapped_column(String(80))

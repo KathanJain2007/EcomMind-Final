@@ -13,7 +13,7 @@ from . import db as dbmod
 from . import errors
 from .config import settings
 from .migrations import migrate
-from .routers import account, activity, admin, agent, analytics, approvals, auth, business, catalogue, channels, cod, desktop, escrow, festivals, finance, imports, marketplace, places, pricing, reports, rfq, store
+from .routers import account, activity, admin, agent, analytics, approvals, auth, business, catalogue, channels, cod, desktop, escrow, festivals, finance, imports, marketplace, places, pricing, reports, rfq, store, whatsapp
 from .seed import seed_network
 from .services import channel_sync, push_queue
 
@@ -78,7 +78,7 @@ def create_app() -> FastAPI:
     async def unexpected_error(request: Request, _exc: Exception):
         return _add_security_headers(request, PlainTextResponse("Internal Server Error", status_code=500))
 
-    for r in (auth.router, account.router, desktop.router, business.router, places.router, store.router, rfq.router, escrow.router, pricing.router, marketplace.router, channels.router, approvals.router, imports.router, analytics.router, activity.router, agent.router, festivals.router, finance.router, reports.router, catalogue.router, cod.router, admin.router):
+    for r in (auth.router, account.router, desktop.router, business.router, places.router, store.router, rfq.router, escrow.router, pricing.router, marketplace.router, channels.router, approvals.router, imports.router, analytics.router, activity.router, agent.router, festivals.router, finance.router, reports.router, catalogue.router, cod.router, whatsapp.router, admin.router):
         app.include_router(r)
 
     @app.get("/api/health")
