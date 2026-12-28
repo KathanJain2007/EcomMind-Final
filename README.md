@@ -41,6 +41,16 @@ the local default; hosted data needs Postgres because a function keeps no files 
 Set these in the Vercel project: `DATABASE_URL` (Postgres, added by the Neon integration), `SECRET_KEY`
 (long and random) and `COOKIE_SECURE=true`.
 
+### Moving to your own domain
+
+1. Change `SITE_URL` in `src/lib/routeMeta.ts`. Every page, `sitemap.xml` and `robots.txt` use it.
+2. Change `siteUrl` in `desktop/package.json`, then build and publish a new desktop version. Installed
+   apps keep opening the old address until they're updated, so keep it working.
+3. Add the domain in Vercel, and set `FRONTEND_ORIGIN` if it's used there.
+4. Add the new address to the Google sign-in client's authorised JavaScript origins.
+5. Redirect the old address's pages to the new one. Leave its `/api` and `/desktop-login` alone while
+   older desktop apps are in use.
+
 ### Scheduled agent runs
 
 `vercel.json` has a cron entry that calls `GET /api/cron/agent-runs` every day at 03:30 UTC (09:00 IST).

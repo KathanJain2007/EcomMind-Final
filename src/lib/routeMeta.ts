@@ -3,7 +3,8 @@
  * time (the prerender step in vite.config.ts writes a static <head> per route for crawlers and
  * link previews), so both always agree. No imports: the build step loads this file directly.
  */
-/** The production address. Change it here when EcomMind moves to its own domain. */
+/** The production address. The pages, sitemap.xml and robots.txt all take it from here. The desktop app keeps its
+ *  own copy in desktop/package.json, because installed apps need a new version; a test checks the two match. */
 export const SITE_URL = 'https://ecommind-ten.vercel.app'
 export const SITE_NAME = 'EcomMind'
 export const OG_IMAGE = '/og-image.png'
@@ -21,8 +22,8 @@ export interface RouteMeta {
 export const PUBLIC_ROUTES: RouteMeta[] = [
   {
     path: '/', indexed: true, changefreq: 'weekly', priority: 1,
-    title: 'EcomMind: restock on time, price for profit, sell everywhere',
-    description: 'EcomMind is an AI operating system for Indian e-commerce sellers. It tells you what to reorder and from whom, prices for net margin on every marketplace and negotiates with suppliers, within limits you set.',
+    title: 'EcomMind: payout checks, restocking and real profit for sellers',
+    description: 'EcomMind checks your Amazon, Flipkart and Meesho settlement reports order by order, shows your profit after every fee and plans your restocks. Built for Indian online sellers.',
   },
   {
     path: '/pricing', indexed: true, changefreq: 'monthly', priority: 0.8,
@@ -32,7 +33,7 @@ export const PUBLIC_ROUTES: RouteMeta[] = [
   {
     path: '/about', indexed: true, changefreq: 'monthly', priority: 0.5,
     title: 'About · EcomMind',
-    description: 'Why EcomMind exists: an AI agent that handles restocking, pricing and supplier negotiation for Indian online sellers, always inside the seller’s mandate.',
+    description: 'Why EcomMind exists: one place for Indian online sellers to check payouts, see real profit and plan restocks, inside limits they set.',
   },
   {
     path: '/security', indexed: true, changefreq: 'monthly', priority: 0.5,
@@ -43,6 +44,11 @@ export const PUBLIC_ROUTES: RouteMeta[] = [
     path: '/download', indexed: true, changefreq: 'monthly', priority: 0.6,
     title: 'Desktop app for Mac and Windows · EcomMind',
     description: 'Use EcomMind in its own window on Mac or Windows, with the same account and data as the website.',
+  },
+  {
+    path: '/help', indexed: true, changefreq: 'monthly', priority: 0.7,
+    title: 'Help: settlement reports, imports and limits · EcomMind',
+    description: 'Short guides: download your settlement report from Amazon, Flipkart or Meesho, import products and orders, read the payout results, set limits and delete your data.',
   },
   {
     path: '/contact', indexed: true, changefreq: 'yearly', priority: 0.4,

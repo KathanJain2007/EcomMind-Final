@@ -91,7 +91,7 @@ function PublicOnly({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
-const INFO_PAGES = ['pricing', 'about', 'contact', 'privacy', 'terms', 'security', 'download'] as const
+const INFO_PAGES = ['pricing', 'about', 'contact', 'privacy', 'terms', 'security', 'download', 'help'] as const
 
 function AppRoutes() {
   const { auth } = useApp()

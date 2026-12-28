@@ -1,12 +1,12 @@
 import { useEffect, useRef, type CSSProperties } from 'react'
-import { Bot, Eye, SlidersHorizontal, Upload } from 'lucide-react'
+import { Eye, ListChecks, SlidersHorizontal, Upload } from 'lucide-react'
 import { SectionDecor, type SectionDecorItem } from './BackgroundDecor'
 import { observeReveal, Reveal, STAGGER_MS } from './Reveal'
 
 const STEPS = [
-  { icon: Upload, title: 'Add your business', text: 'Upload products, sales, returns and supplier quotations using CSV or Excel. Every row is validated and skipped rows are explained.' },
-  { icon: SlidersHorizontal, title: 'Set the rules', text: 'Choose budgets, margin floors and the level of freedom granted to AI.' },
-  { icon: Bot, title: 'Let the agents work', text: 'Specialist agents forecast demand, suggest prices, assess return risks and compare couriers.' },
+  { icon: Upload, title: 'Upload your files', text: 'Add your products, orders and settlement reports as CSV or Excel. Every row is checked, and skipped rows are explained.' },
+  { icon: SlidersHorizontal, title: 'Set the rules', text: 'Enter your fee rates, your minimum margin and how much freedom the AI gets.' },
+  { icon: ListChecks, title: 'See the answers', text: 'What to claim back, what each product really earns, what to reorder and which cash orders look risky.' },
   { icon: Eye, title: 'Stay in charge', text: 'Review recommendations, approve actions and inspect the complete activity log.' },
 ]
 

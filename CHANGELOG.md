@@ -1,5 +1,20 @@
 # Changelog
 
+## Homepage that leads with payout checks, and a Help page (2026-12-28)
+
+### Added
+- **Help page** at `/help`: download a settlement report from Amazon, Flipkart or Meesho, import products and orders, read the payout results, set limits and delete your data. Amazon's menu names were checked against its own help page. Flipkart's and Meesho's couldn't be, and say so.
+- **"In preview" section** on the homepage for the agent marketplace, supplier negotiation, wallet and escrow. It says these use simulated money and simulated supplier replies.
+- **Real screenshots** of Payouts, Profit & Loss and COD & Returns from the demo, marked as sample data.
+
+### Changed
+- **The homepage opens with finding money marketplaces owe the seller**, then restocking and profit. Payout checks, profit after every fee, the restock plan, COD risk and festival planning come first. The About and Pricing pages, the page titles and the share image follow.
+- **The site's address is set once**, in `src/lib/routeMeta.ts`. `index.html` and `robots.txt` are filled in from it when the site is built, and a test checks the desktop app's copy matches. The address itself hasn't changed.
+
+### Fixed
+- **Payout reports whose column title includes its sum**, such as "Bank Settlement Value (Rs.) = SUM(I:Q)", are now recognised.
+- **Data & Security describes password storage correctly**: scrypt, with PBKDF2-SHA256 only where a server doesn't have it.
+
 ## The same figure on every page (2026-12-27)
 
 Seven places showed one measure with two values, or gave it the wrong name.

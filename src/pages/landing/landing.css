@@ -512,7 +512,7 @@
   color: hsl(var(--muted-foreground));
 }
 
-/* The real Overview, in a light browser frame that flattens as the page scrolls. */
+/* The real Payouts page, in a light browser frame that flattens as the page scrolls. */
 .lp-shot-stage {
   width: 100%;
   max-width: 68.75rem;
@@ -759,12 +759,10 @@
 }
 /* Phones: small objects in the corners and beside the narrower chips. */
 @media (max-width: 639px) {
-  .lp-at-spark, .lp-at-profit, .lp-at-plus-a, .lp-at-donut { display: none; }
+  .lp-at-spark, .lp-at-profit, .lp-at-plus-a, .lp-at-donut, .lp-at-bars { display: none; }
   .lp-obj { --size: 6px; }
   .lp-at-coin { top: 1%; left: 0.4rem; }
   .lp-at-arrow { top: 1%; right: 0.4rem; bottom: auto; }
-  .lp-at-bars { top: 55%; bottom: auto; left: 0.4rem; }
-  .lp-at-percent { display: block; top: 69%; left: auto; right: 0.5rem; }
 }
 
 /* Click ripple */
@@ -1120,23 +1118,6 @@
 @keyframes lp-activity-in {
   from { opacity: 0; transform: translateY(-10px); }
 }
-.lp-escrow-rail {
-  height: 3px;
-  overflow: hidden;
-  border-radius: 3px;
-  background: rgb(var(--brand) / 0.14);
-}
-.lp-escrow-rail > span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #7b2fe0, #0b6fb8);
-  transform-origin: 0 50%;
-  transition: transform 0.8s cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-.lp-escrow-node {
-  transition: background-color 0.4s ease, color 0.4s ease, border-color 0.4s ease;
-}
 
 /* Features */
 .lp-feature {
@@ -1179,6 +1160,14 @@
 .lp-feature-visual {
   margin-top: auto;
   padding-top: 1.1rem;
+}
+.lp-feature-shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.9rem;
+  background: #fff;
 }
 .lp-mini-pill {
   display: inline-flex;

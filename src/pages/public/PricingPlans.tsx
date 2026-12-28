@@ -4,15 +4,16 @@ import { formatPaise } from '@/lib/format'
 
 /** What the Growth Plan includes: only features that exist in the product today. */
 const GROWTH_INCLUDES = [
-  `${CORE_AGENT.name} core agent: daily restock, pricing and supplier checks`,
-  'Inventory with one shared stock pool across channels',
-  'Sales analytics, net margin per channel and reports',
+  'Payout checks against your settlement reports',
+  'Profit after every fee, by channel, product and month',
   'Restock plan with the reason behind every number',
+  'COD risk scores and pincode rules',
   'Festival demand planning',
-  'Supplier marketplace, quotes and automated negotiation',
+  'Inventory with one shared stock across channels',
+  `${CORE_AGENT.name} core agent: daily restock, pricing and supplier checks`,
   'Approvals and limits you set: budgets, margins, per-call caps',
-  'Wallet and escrow ledger (simulated money)',
-  'CSV import for products, sales and suppliers',
+  'CSV and Excel import for products, orders, payouts and suppliers',
+  'In preview: supplier negotiation, wallet and escrow, all simulated',
 ]
 
 /**

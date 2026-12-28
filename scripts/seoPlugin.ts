@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Plugin } from 'vite'
-import { absoluteUrl, PUBLIC_ROUTES, type RouteMeta } from '../src/lib/routeMeta'
+import { absoluteUrl, PUBLIC_ROUTES, SITE_URL, type RouteMeta } from '../src/lib/routeMeta'
 import { HEADER_NAV, HERO } from '../src/pages/landing/heroCopy'
 
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -40,6 +40,17 @@ export function sitemapXml(): string {
     '  </url>',
   ].filter(Boolean).join('\n'))
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`
+}
+
+export function robotsTxt(): string {
+  return `User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${absoluteUrl('/sitemap.xml')}\n`
+}
+
+/** index.html names the site's address as %SITE_URL%, so it's set in one place (routeMeta.ts). */
+export const withSiteUrl = (html: string) => html.replaceAll('%SITE_URL%', SITE_URL.replace(/\/$/, ''))
+
+export function siteUrlPlugin(): Plugin {
+  return { name: 'ecommind-site-url', transformIndexHtml: { order: 'pre', handler: withSiteUrl } }
 }
 
 const SHOT_WIDTHS = [640, 1280, 1920] as const
@@ -88,7 +99,7 @@ export function deferAppStart(html: string): string {
 /**
  * After the build, gives every public route its own static index.html with the right title,
  * description, canonical and Open Graph tags (so crawlers and link previews see them without
- * running JavaScript), and writes sitemap.xml from the same route list.
+ * running JavaScript), and writes sitemap.xml and robots.txt from the same list and address.
  */
 export function seoPlugin(): Plugin {
   let outDir = 'dist'
@@ -108,7 +119,7 @@ export function seoPlugin(): Plugin {
         if (file.type !== 'asset') continue
         const names = [...(file.names ?? []), ...(file.originalFileNames ?? [])]
         for (const w of SHOT_WIDTHS) {
-          if (names.some((n) => n.endsWith(`overview-${w}.webp`))) shots[w] = `${base}${file.fileName}`
+          if (names.some((n) => n.endsWith(`payouts-${w}.webp`))) shots[w] = `${base}${file.fileName}`
         }
       }
     },
@@ -125,6 +136,7 @@ export function seoPlugin(): Plugin {
         writeFileSync(file, page)
       }
       writeFileSync(join(outDir, 'sitemap.xml'), sitemapXml())
+      writeFileSync(join(outDir, 'robots.txt'), robotsTxt())
     },
   }
 }

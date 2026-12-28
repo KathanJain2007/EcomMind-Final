@@ -2,20 +2,18 @@ import { memo, useEffect, useRef, useState, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion'
 import { Area, ComposedChart, Line, ResponsiveContainer, XAxis, YAxis } from 'recharts'
-import { Check } from 'lucide-react'
 import { CountUp } from '@/components/CountUp'
 import { formatCount } from '@/lib/countFormat'
 import { cx } from '@/lib/format'
 import { SectionDecor, type SectionDecorItem } from './BackgroundDecor'
 import { Reveal } from './Reveal'
 import {
-  createActivityStream, createStockStream, createTrafficStream, ESCROW_STAGES, initialStock, initialTraffic, isLowStock,
+  createActivityStream, createStockStream, createTrafficStream, initialStock, initialTraffic, isLowStock,
   LOW_STOCK_DAYS, ORDERS_RANGE, REVENUE_RANGE, sampleKpis, STREAM_INTERVAL_MS, VISIBLE_POINTS,
 } from './sampleData'
 
 const STOCK_INTERVAL_MS = 3200
 const ACTIVITY_INTERVAL_MS = 2800
-const ESCROW_INTERVAL_MS = 2400
 const ACTIVITY_ROWS = 5
 const STOCK_SCALE_MAX = 32
 
@@ -197,38 +195,6 @@ const ActivityFeed = memo(function ActivityFeed({ live, animated }: LiveProps & 
   )
 })
 
-const EscrowFlow = memo(function EscrowFlow({ live, animated }: LiveProps & { animated: boolean }) {
-  const last = ESCROW_STAGES.length - 1
-  const [stage, setStage] = useState(animated ? 0 : last)
-
-  useTicker(() => setStage((current) => (current >= last ? 0 : current + 1)), ESCROW_INTERVAL_MS, live && animated)
-
-  return (
-    <div className="lp-tile h-full p-4 sm:p-5">
-      <h3 className="text-sm font-semibold">Escrow workflow</h3>
-      <p className="mt-0.5 text-xs text-muted-foreground">Illustration only. Wallet and escrow funds are simulated.</p>
-      <div className="lp-escrow-rail mt-5 hidden sm:block" aria-hidden>
-        <span style={{ transform: `scaleX(${stage / last})` }} />
-      </div>
-      <ol className="mt-4 grid gap-2 sm:grid-cols-5 sm:gap-3">
-        {ESCROW_STAGES.map((label, i) => (
-          <li key={label} aria-current={i === stage ? 'step' : undefined} className="flex items-center gap-2.5 sm:flex-col sm:items-start sm:gap-2">
-            <span className={cx(
-              'lp-escrow-node flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold',
-              i < stage && 'border-brand/30 bg-brand/10 text-brand-soft',
-              i === stage && 'border-transparent bg-[#7b2fe0] text-white',
-              i > stage && 'border-border text-muted-foreground',
-            )}>
-              {i < stage ? <Check className="h-3.5 w-3.5" aria-hidden /> : i + 1}
-            </span>
-            <span className={cx('text-xs leading-snug', i === stage ? 'font-semibold' : 'text-muted-foreground')}>{label}</span>
-          </li>
-        ))}
-      </ol>
-    </div>
-  )
-})
-
 const KpiRow = memo(function KpiRow() {
   const [kpis] = useState(() => sampleKpis())
   const cards = [
@@ -295,10 +261,7 @@ export default function LivePreview() {
                 <div className="min-w-0 lg:col-span-8"><TrafficChart live={live} animated={animated} /></div>
                 <div className="min-w-0 lg:col-span-4"><StockCoverage live={live} animated={animated} /></div>
               </div>
-              <div className="grid gap-3 lg:grid-cols-12">
-                <div className="min-w-0 lg:col-span-5"><ActivityFeed live={live} animated={animated} /></div>
-                <div className="min-w-0 lg:col-span-7"><EscrowFlow live={live} animated={animated} /></div>
-              </div>
+              <ActivityFeed live={live} animated={animated} />
             </div>
           </div>
           </motion.div>
