@@ -202,17 +202,6 @@ class Shopify(Adapter):
                     link.scratch.setdefault("levels", {})[_number(v["id"])] = levels
         return out
 
-    @staticmethod
-    def spread(levels: dict[str, int], value: int) -> dict[str, int]:
-        """The locations to change so the total becomes ``value``: the store's oldest location first, and the others only
-        when that one can't give enough."""
-        new, order = dict(levels), sorted(levels, key=int)
-        new[order[0]] += value - sum(levels.values())
-        for a, b in zip(order, order[1:]):
-            if new[a] < 0:
-                new[a], new[b] = 0, new[b] + new[a]
-        return {k: v for k, v in new.items() if v != levels[k]}
-
     def push_stock(self, link: Link, items: list[Push]) -> list[Pushed]:
         failed: dict[str, Pushed] = {}
         for _ in range(3):  # Shopify applies all of a request or none, so what it objects to is left out and the rest sent again
@@ -222,6 +211,8 @@ class Shopify(Adapter):
                     continue
                 levels = link.scratch["levels"][i.item_id]
                 for place, units in self.spread(levels, i.value).items():
+                    if units == levels[place]:
+                        continue
                     quantities.append({"inventoryItemId": f"gid://shopify/InventoryItem/{i.data['stockRef']}", "locationId": f"gid://shopify/Location/{place}",
                                        "quantity": units, "changeFromQuantity": levels[place]})
                     owner.append(i.item_id)

@@ -198,6 +198,7 @@ def _m15_channel_connections(conn: Connection) -> None:
         _add_column(conn, "marketplace_orders", column, ddl)
     conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_marketplace_orders_outside_id ON marketplace_orders (outside_id)")
     _add_column(conn, "marketplace_listings", "commission_source", "VARCHAR(12)")
+    _add_column(conn, "settlement_lines", "refund_amount", "BIGINT")
 
 
 # From this version on, migrations also run on Postgres: the live database

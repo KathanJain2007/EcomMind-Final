@@ -34,7 +34,7 @@ from ..integrations import channels, marketplaces as mk
 from ..integrations.channels import base
 from ..integrations.channels.base import AccessLost, Adapter, ChannelError, Link, Push, Refused, TryLater
 from ..models import (
-    ChannelAuthState, ChannelConnection, ChannelItem, ChannelPush, HeldOrder, MarketplaceListing, StockLevel, StockLocation, SyncRun,
+    ChannelAuthState, ChannelConnection, ChannelItem, ChannelPush, HeldOrder, MarketplaceListing, MarketplaceOrder, StockLevel, StockLocation, SyncRun,
     WebhookEvent, utcnow,
 )
 from ..security import new_id
@@ -49,6 +49,7 @@ OVERLAP = timedelta(minutes=10)  # read a little again: a channel's list can lag
 DAILY = timedelta(hours=20)
 RETRY_MINUTES = (1, 5, 15, 60, 240, 720)
 KEEP = timedelta(days=30)
+GIVE_UP = timedelta(hours=6)  # on a report the channel never finishes
 
 PRIVATE = ("uninstalled", "customer_request", "customer_erase", "shop_erase")  # events that matter even without access
 
@@ -65,6 +66,7 @@ class Pass:
         self.deadline = time.monotonic() + budget
         self.counts: dict[str, int] = {}
         self.sent: list[str] = []
+        self.pause = 0.0  # seconds until something the channel is preparing can be ready
         self.quantities: dict[str, Optional[int]] = {}  # what the channel showed before this pass read its orders
         self.adapter: Adapter
         self.link: Link
@@ -123,8 +125,10 @@ class Pass:
             first = c.checked_at is None
             begin_daily = (first or self.trigger == "manual" or utcnow() - c.checked_at > DAILY) and not (c.progress or {}).get("daily")
             if begin_daily:
-                self.save(c, "daily", {"steps": ["products", *[s for s in ("warehouse", "settlements", "fees") if s in self.adapter.steps]],
+                self.save(c, "daily", {"steps": ["products", *[s for s in ("follow", "warehouse", "settlements", "fees") if s in self.adapter.steps]],
                                        "page": None, "began": utcnow().isoformat()})
+                if "returns_report" in self.adapter.steps and not (c.progress or {}).get("report"):
+                    self.save(c, "report", {"page": None, "began": utcnow().isoformat()})
         if first:
             self.daily(only="products")  # orders can only be matched to listings EcomMind knows
         self.read_before_sending()
@@ -132,6 +136,7 @@ class Pass:
         self.push("stock")
         self.push("price")
         self.daily()
+        self.returns_report()
         return "completed"
 
     def token(self) -> None:
@@ -235,8 +240,8 @@ class Pass:
         saved = self.progress("orders")
         with self.open() as (db, c):
             if not saved:
-                if c.orders_since and utcnow() - c.orders_since < self.adapter.orders_every:
-                    return  # read moments ago, and this channel allows few reads
+                if c.orders_since and utcnow() - c.orders_since < self.adapter.orders_every and not self.quantities:
+                    return  # read moments ago, and this channel allows few reads. Stock is never sent without reading them.
                 since = c.orders_since - OVERLAP if c.orders_since else c.connected_at - self.adapter.first_orders
                 saved = {"step": "orders", "page": None, "since": since.isoformat(), "began": utcnow().isoformat()}
                 self.save(c, "orders", saved)
@@ -374,6 +379,19 @@ class Pass:
                 saved = {**saved, "page": nxt} if nxt else {**saved, "page": None, "steps": saved["steps"][1:]}
                 self.save(c, "daily", saved if saved["steps"] else None)
 
+    def returns_report(self) -> None:
+        """Returns the channel prepares as a report: one pass asks for it, and a later one reads it."""
+        while saved := self.progress("report"):
+            self.check_time(10.0)
+            page = self.adapter.pull_returns(self.link, utcnow() - timedelta(days=59), saved["page"])
+            late = utcnow() - datetime.fromisoformat(saved["began"]) > GIVE_UP
+            with self.open() as (db, c):
+                self.add(intake.Intake(db, c).take_returns(page.rows))
+                self.save(c, "report", {**saved, "page": page.next} if page.next and not (page.wait and late) else None)
+            if page.wait and not late:
+                self.pause = page.wait
+                return
+
     def _products(self, saved: dict) -> Optional[str]:
         page = self.adapter.pull_products(self.link, saved["page"])
         with self.open() as (db, c):
@@ -387,6 +405,19 @@ class Pass:
                     db.execute(delete(ChannelItem).where(ChannelItem.id.in_(gone)))
                 c.checked_at = utcnow()
         return page.next
+
+    def _follow(self, saved: dict) -> Optional[str]:
+        """Ask how the orders still on their way are doing, on a channel that can't list what changed."""
+        after = saved["page"] or ""
+        with self.open() as (db, c):
+            ids = list(db.scalars(select(MarketplaceOrder.outside_id).where(
+                MarketplaceOrder.business_id == c.business_id, MarketplaceOrder.channel == c.channel, MarketplaceOrder.outside_id > after,
+                MarketplaceOrder.status.in_(("confirmed", "dispatched")), MarketplaceOrder.created_at > utcnow() - timedelta(days=60))
+                .distinct().order_by(MarketplaceOrder.outside_id).limit(60)))
+        orders = self.adapter.pull_known(self.link, ids) if ids else []
+        with self.open() as (db, c):
+            self.add(intake.Intake(db, c).take_in(orders))
+        return ids[-1] if len(ids) == 60 else None
 
     def _warehouse(self, saved: dict) -> Optional[str]:
         """Units in the marketplace's own warehouse, kept as their own stock location."""
@@ -496,6 +527,8 @@ def _run(factory: Factory, connection_id: str, trigger: str, budget: float) -> O
     status, message, wait, lost = "completed", None, connections.SYNC_EVERY, False
     try:
         status = p.run()
+        if p.pause:
+            wait = min(wait, timedelta(seconds=p.pause))
     except OutOfTime:
         status, wait = "partial", timedelta(0)
     except TryLater as e:

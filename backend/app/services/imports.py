@@ -734,7 +734,7 @@ def _settlements(ctx: Ctx, rows: list[dict], fail: Callable[[int, str], None]) -
             channel = _channel(row) or order_channel.get(ref.upper()) or ctx.channel
             if not channel:
                 raise RowError(f"can't tell which marketplace order {ref} is from; add a channel column or put the marketplace in the file name")
-            vals = {"net_payout": net, "sale_amount": value(row, "sale_amount")}
+            vals = {"net_payout": net, "sale_amount": value(row, "sale_amount"), "refund_amount": value(row, "refund_amount")}
             for col in settlements.DEDUCTIONS:
                 v = value(row, col)
                 vals[col] = None if v is None else v * sign

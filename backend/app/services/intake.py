@@ -23,7 +23,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..errors import ApiError
-from ..integrations import marketplaces as mk
+from ..integrations import channels, marketplaces as mk
 from ..integrations.channels.base import Item, Line, Order, Return
 from ..models import ChannelConnection, ChannelItem, HeldOrder, MarketplaceListing, MarketplaceOrder, Product, utcnow
 from ..security import new_id
@@ -43,6 +43,8 @@ class Intake:
     def __init__(self, db: Session, c: ChannelConnection):
         self.db, self.c, self.bid = db, c, c.business_id
         self.name = mk.CHANNELS[c.channel].name
+        adapter = channels.get(c.channel)
+        self.gives_place = adapter is None or adapter.gives_place
         self.fees = ue.channels(db, self.bid)[c.channel]
         self.counts: dict[str, int] = defaultdict(int)
         self.items = {i.item_id: i for i in db.scalars(select(ChannelItem).where(ChannelItem.connection_id == c.id))}
@@ -237,7 +239,7 @@ class Intake:
             detail = f"{orders.inr(row.gross_amount)} · est. net {orders.inr(row.net_profit)} after fees · stock now {p.stock}"
         log_activity(self.db, self.bid, agent=f"{self.name} order", action=what[:200], product=p.name, amount=row.gross_amount,
                      status="warning" if row.issue else "success", ref=row.id, detail=detail)
-        if o.status != "confirmed" or row.fulfilled_by:
+        if o.status != "confirmed" or row.fulfilled_by or not self.gives_place:
             return
         risk = cod.assess(self.db, p, pincode=row.customer_pincode, payment=row.payment_method, quantity=row.quantity, gross=row.gross_amount)
         row.risk_score, row.risk_reasons = risk["score"], risk["reasons"]

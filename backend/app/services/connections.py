@@ -90,6 +90,8 @@ def use_state(db: Session, business_id: int, channel: str, state: str) -> Channe
 
 def save(db: Session, business_id: int, channel: str, g: Grant) -> ChannelConnection:
     a, now = adapter_for(channel), utcnow().replace(microsecond=0)  # channels date their orders to the second
+    if not a.names_account:
+        g.shop_id = _recognise(db, business_id, channel, g.items)
     if not g.shop_id:
         raise ApiError(502, "connection_failed", f"{a.name} didn't say which account this is. Try again.")
     taken = db.scalar(select(ChannelConnection.id).where(ChannelConnection.channel == channel, ChannelConnection.shop_id == g.shop_id,
@@ -115,6 +117,19 @@ def save(db: Session, business_id: int, channel: str, g: Grant) -> ChannelConnec
     log_activity(db, business_id, agent="Seller", action=f"Connected {a.name}: {c.shop_name or c.shop_id}", status="success", ref=c.id,
                  detail="EcomMind reads your listings and orders. It changes nothing there until you turn on “Update my store”.")
     return c
+
+
+def _recognise(db: Session, business_id: int, channel: str, items: list[str]) -> str:
+    """Which account this is, for a channel that doesn't say: the one these listings were seen in before."""
+    owner = db.scalar(select(ChannelConnection).join(ChannelItem, ChannelItem.connection_id == ChannelConnection.id).where(
+        ChannelConnection.channel == channel, ChannelItem.item_id.in_(items[:500]))
+        .order_by(ChannelConnection.business_id != business_id, ChannelConnection.status == "disconnected").limit(1))
+    if owner:
+        return owner.shop_id
+    mine = of(db, business_id, channel)
+    if mine and not db.scalar(select(ChannelItem.id).where(ChannelItem.connection_id == mine.id).limit(1)):
+        return mine.shop_id  # nothing was listed there yet
+    return f"account-{secrets.token_hex(8)}"
 
 
 def keep_tokens(c: ChannelConnection, g: Grant) -> None:
