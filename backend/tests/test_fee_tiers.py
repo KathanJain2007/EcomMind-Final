@@ -219,7 +219,7 @@ def test_old_databases_gain_the_new_columns(tmp_path):
         conn.execute(text("ALTER TABLE channel_fees DROP COLUMN zero_commission_upto"))
         conn.execute(text("ALTER TABLE marketplace_listings DROP COLUMN commission_pct"))
         conn.execute(text("DELETE FROM schema_version WHERE version = 14"))
-    assert migrations.migrate(engine) == 14
+    assert migrations.migrate(engine) == migrations.MIGRATIONS[-1][0]
     assert "zero_commission_upto" in {c["name"] for c in inspect(engine).get_columns("channel_fees")}
     assert "commission_pct" in {c["name"] for c in inspect(engine).get_columns("marketplace_listings")}
     # A rate saved before limits existed keeps the channel's own limit.

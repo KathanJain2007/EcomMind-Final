@@ -27,6 +27,13 @@ def _bool(name: str, default: bool) -> bool:
     return os.environ.get(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _public_url() -> str:
+    url = os.environ.get("PUBLIC_URL", "").strip()
+    if not url and os.environ.get("VERCEL_PROJECT_PRODUCTION_URL"):  # set by Vercel, without https://
+        url = "https://" + os.environ["VERCEL_PROJECT_PRODUCTION_URL"].strip()
+    return (url or os.environ.get("FRONTEND_ORIGIN", "http://localhost:3000")).rstrip("/")
+
+
 @dataclass
 class Settings:
     secret_key: str = field(default_factory=lambda: os.environ.get("SECRET_KEY", "dev-insecure-secret-change-me"))
@@ -67,6 +74,20 @@ class Settings:
 
     # Vercel Cron sends "Authorization: Bearer <CRON_SECRET>". Without it the cron endpoint refuses every call.
     cron_secret: str = field(default_factory=lambda: os.environ.get("CRON_SECRET", "").strip())
+
+    # Connecting sellers' stores. These are EcomMind's own app keys. Each seller's access is stored encrypted, per seller.
+    # CONNECTION_KEYS: Fernet keys, newest first, separated by commas (see services/token_box.py).
+    connection_keys: str = field(default_factory=lambda: os.environ.get("CONNECTION_KEYS", "").strip())
+    # Where channels send people and events back to. Must match the address registered with each channel.
+    public_url: str = field(default_factory=lambda: _public_url())
+    shopify_client_id: str = field(default_factory=lambda: os.environ.get("SHOPIFY_CLIENT_ID", "").strip())
+    shopify_client_secret: str = field(default_factory=lambda: os.environ.get("SHOPIFY_CLIENT_SECRET", "").strip())
+    amazon_app_id: str = field(default_factory=lambda: os.environ.get("AMAZON_APP_ID", "").strip())
+    amazon_client_id: str = field(default_factory=lambda: os.environ.get("AMAZON_CLIENT_ID", "").strip())
+    amazon_client_secret: str = field(default_factory=lambda: os.environ.get("AMAZON_CLIENT_SECRET", "").strip())
+    amazon_app_draft: bool = field(default_factory=lambda: _bool("AMAZON_APP_DRAFT", False))  # until Amazon lists the app
+    flipkart_app_id: str = field(default_factory=lambda: os.environ.get("FLIPKART_APP_ID", "").strip())
+    flipkart_app_secret: str = field(default_factory=lambda: os.environ.get("FLIPKART_APP_SECRET", "").strip())
 
     agent_timeout_seconds: float = field(default_factory=lambda: float(os.environ.get("AGENT_TIMEOUT_SECONDS", "10")))
 

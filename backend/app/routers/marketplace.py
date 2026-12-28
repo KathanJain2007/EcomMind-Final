@@ -13,7 +13,7 @@ from ..deps import current_business, idempotency_key
 from ..errors import ApiError
 from ..integrations import marketplaces as mk
 from ..models import Business, MarketplaceListing, MarketplaceOrder, Product, StockMovement
-from ..services import metrics, stock, unit_economics as ue
+from ..services import connections, intake, metrics, push_queue, stock, unit_economics as ue
 from ..services import orders as svc
 from ..services.ledger import log_activity
 
@@ -38,12 +38,10 @@ def marketplaces(days: int = Query(default=30, ge=1, le=365), biz: Business = De
     sales = {c["channel"]: c for c in metrics.by_channel(db, biz.id, w)}
     out = []
     for ch in ue.channels(db, biz.id).values():
-        status, note = mk.connection_status(ch)
         c = sales.get(ch.id, {"revenue": 0, "orders": 0, "units": 0})
         out.append({"id": ch.id, "name": ch.name, "commissionPct": ch.commission_pct, "zeroCommissionUpTo": ch.zero_commission_upto, "fixedFee": ch.fixed_fee,
                     "shippingPerUnit": ch.shipping_per_unit,
-                    "connection": status, "connectionNote": note, "credentialsRequired": list(ch.credential_env),
-                    "apiDocs": ch.docs, "listings": int(lc.get(ch.id, 0)), "revenue": c["revenue"], "orders": c["orders"],
+                    "connection": connections.view(db, biz.id, ch.id), "listings": int(lc.get(ch.id, 0)), "revenue": c["revenue"], "orders": c["orders"],
                     "units": c["units"], "pendingOrders": int(pending.get(ch.id, 0))})
     u = sales.get(metrics.UNASSIGNED, {"revenue": 0, "orders": 0, "units": 0})
     return {"marketplaces": out, "window": w.out(),
@@ -95,11 +93,12 @@ def update_listing(listing_id: str, body: ListingPatch, biz: Business = Depends(
         raise ApiError(422, "invalid_mrp", "MRP can't be below the selling price.", field="mrp")
     if body.status and body.status != l.status:
         l.status = body.status
+        push_queue.changed(db, biz.id, l.sku, "stock", l.channel)
         ch = mk.get(l.channel)
         log_activity(db, biz.id, agent="Seller", action=f"{ch.name if ch else l.channel} listing {body.status}: {p.name if p else l.sku}",
                      product=p.name if p else None, status="info", ref=l.id)
     if "commissionPct" in body.model_fields_set and body.commissionPct != l.commission_pct:
-        l.commission_pct = body.commissionPct
+        l.commission_pct, l.commission_source = body.commissionPct, None
         name = p.name if p else l.sku
         log_activity(db, biz.id, agent="Seller", action=f"Commission updated: {name} on {mk.CHANNELS[l.channel].name}", product=p.name if p else None,
                      status="info", ref=l.id, detail="Uses the channel's rate" if l.commission_pct is None else f"{l.commission_pct:g}% at any price")
@@ -172,7 +171,22 @@ def order_action(order_id: str, action: Literal["dispatch", "deliver", "cancel",
     o = db.get(MarketplaceOrder, order_id)
     if not o or o.business_id != biz.id:
         raise ApiError(404, "order_not_found", "Order not found.")
+    c = connections.of(db, biz.id, o.channel) if o.origin == "live" else None
+    if c and c.status != "disconnected":
+        name = mk.CHANNELS[o.channel].name
+        raise ApiError(409, "managed_on_channel", f"This order's status comes from {name}. Change it there and EcomMind follows.")
     svc.transition(db, o, action)
+    db.commit()
+    return {"order": svc.order_out(o)}
+
+
+@router.post("/orders/{order_id}/stock/take")
+def take_stock(order_id: str, biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    """An oversold order: take its units now that there is stock again."""
+    o = db.get(MarketplaceOrder, order_id)
+    if not o or o.business_id != biz.id:
+        raise ApiError(404, "order_not_found", "Order not found.")
+    intake.take_now(db, o)
     db.commit()
     return {"order": svc.order_out(o)}
 

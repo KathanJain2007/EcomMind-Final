@@ -48,7 +48,7 @@ from ..models import (
     SupplierQuote,
 )
 from ..security import new_id
-from . import catalogue as catalogue_svc, import_formats, import_orders, pricing, settlements, stock as stock_svc
+from . import catalogue as catalogue_svc, import_formats, import_orders, pricing, push_queue, settlements, stock as stock_svc
 from .ledger import IST, get_mandate, log_activity
 
 MAX_BYTES = 10 * 1024 * 1024
@@ -437,6 +437,7 @@ def _products(ctx: Ctx, rows: list[dict], fail: Callable[[int, str], None]) -> N
                                    actor=f"Seller · {ctx.user_name}"[:80], user_id=None, seller_override=False,
                                    safeguards={"import": True}))
             p.price = price
+            push_queue.changed(ctx.db, ctx.business_id, sku, "price")
             changed = True
         costs_changed = costs_changed or p.cost != cost
         for attr, val in (("name", name), ("category", category), ("cost", cost), *([("gst_rate", gst)] if gst is not None else []),

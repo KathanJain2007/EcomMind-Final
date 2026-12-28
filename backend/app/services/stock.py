@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from ..errors import ApiError
 from ..models import BundleItem, Product, StockLevel, StockLocation, StockMovement
+from . import push_queue
 
 MAIN = {"id": None, "name": "Main warehouse", "kind": "main"}
 KINDS = {"own": "Own warehouse", "fba": "Amazon warehouse (FBA)", "flipkart": "Flipkart warehouse"}
@@ -108,6 +109,7 @@ def refresh_bundles(db: Session, business_id: int, component_sku: Optional[str] 
         parts = components(db, business_id, sku)
         if bundle and parts:
             bundle.stock = min(max(0, c.stock) // q for c, q in parts)
+            push_queue.changed(db, business_id, sku, "stock")  # also when only the place of the parts changed
             bundle.cost = sum(c.cost * q for c, q in parts)
     db.flush()
 
@@ -117,6 +119,7 @@ def record(db: Session, p: Product, delta: int, kind: str, reason: str, *, chann
     m = StockMovement(business_id=p.business_id, sku=p.sku, delta=delta, resulting_stock=p.stock, kind=kind, channel=channel,
                       reason=reason[:300], ref=ref, location_id=location_id)
     db.add(m)
+    push_queue.changed(db, p.business_id, p.sku, "stock")
     return m
 
 
@@ -177,14 +180,16 @@ def set_total(db: Session, p: Product, count: int, kind: str, reason: str) -> bo
     return True
 
 
-def take(db: Session, p: Product, quantity: int, channel: str, reason: str, ref: str) -> list[dict]:
-    """Take units for an order on a channel; returns where they came from so they can go back there."""
+def take(db: Session, p: Product, quantity: int, channel: str, reason: str, ref: str, *, own_only: bool = False) -> list[dict]:
+    """Take units for an order on a channel; returns where they came from so they can go back there.
+    ``own_only``: the seller ships it, so units in the marketplace's warehouse can't serve it."""
+    serves = None if own_only else channel
     locs = locations(db, p.business_id)
     parts = components(db, p.business_id, p.sku) if p.kind == "bundle" else [(p, 1)]
     taken = []
     for item, per in parts:
         left = quantity * per
-        for loc in _serving(locs, channel) if locs else [None]:
+        for loc in _serving(locs, serves) if locs else [None]:
             n = min(left, in_location(db, item, loc)) if locs else left
             if n > 0 and _add(db, item, loc, -n):
                 record(db, item, -n, "sale", reason if item is p else f"{reason} (in {p.name})", channel=channel, ref=ref, location_id=loc)
@@ -194,12 +199,29 @@ def take(db: Session, p: Product, quantity: int, channel: str, reason: str, ref:
                 break
         if left:
             db.refresh(item)
-            have = Availability(db, p.business_id).on(p.sku, channel) if locs or p.kind == "bundle" else item.stock
+            have = Availability(db, p.business_id).on(p.sku, serves) if locs or p.kind == "bundle" else item.stock
             held = " Units in another marketplace's warehouse can't be sold here." if item.stock >= quantity * per else ""
             raise ApiError(409, "insufficient_stock", f"Only {have} units of {p.name} are in stock.{held}" if p.kind != "bundle" or have
                            else f"{p.name} can't be made up: there isn't enough {item.name}.", details={"sku": p.sku, "available": have})
         refresh_bundles(db, p.business_id, item.sku)
     return taken
+
+
+def split(taken: list[dict], units: int, of: int) -> tuple[list[dict], list[dict]]:
+    """Divide what an order took: the share of ``units`` out of ``of`` sold, and what stays with the order."""
+    left: dict[str, int] = defaultdict(int)
+    for t in taken:
+        left[t["sku"]] += t["quantity"]
+    left = {sku: n * units // of for sku, n in left.items()}
+    share, rest = [], []
+    for t in reversed(taken):  # the last place used gets its units back first
+        n = min(t["quantity"], left[t["sku"]])
+        left[t["sku"]] -= n
+        if n:
+            share.append({**t, "quantity": n})
+        if t["quantity"] > n:
+            rest.insert(0, {**t, "quantity": t["quantity"] - n})
+    return share, rest
 
 
 def put_back(db: Session, business_id: int, taken: Iterable[dict], kind: str, reason: str, *, channel: str, ref: str) -> None:

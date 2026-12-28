@@ -87,7 +87,7 @@ def listing_out(l: MarketplaceListing, p: Optional[Product], stats: dict, availa
             "ownPrice": l.price is not None, "cataloguePrice": p.price if p else 0, "mrp": l.mrp,
             "stock": units, "totalStock": p.stock if p else 0, "status": status, "listingStatus": l.status, "externalListingId": l.external_listing_id,
             "commissionPct": ue.rate_on(ue.for_listing(ch, l.commission_pct), price_on(l, p)) if ch and p else 0,
-            "ownCommissionPct": l.commission_pct, "ordersCount": st["orders"], "unitsSold": st["units"],
+            "ownCommissionPct": l.commission_pct, "commissionSource": l.commission_source, "ordersCount": st["orders"], "unitsSold": st["units"],
             "revenue": st["revenue"], "createdAt": l.created_at.isoformat(), "updatedAt": l.updated_at.isoformat()}
 
 
@@ -124,7 +124,8 @@ def order_out(o: MarketplaceOrder) -> dict:
             "externalOrderId": o.external_order_id, "createdAt": iso(o.created_at), "dispatchedAt": iso(o.dispatched_at),
             "deliveredAt": iso(o.delivered_at), "cancelledAt": iso(o.cancelled_at), "returnedAt": iso(o.returned_at), "rtoAt": iso(o.rto_at),
             "paymentMethod": o.payment_method, "riskScore": o.risk_score, "riskLevel": cod.level(o.risk_score), "riskReasons": o.risk_reasons or [],
-            "confirmation": o.confirmation, "origin": o.origin}
+            "confirmation": o.confirmation, "origin": o.origin, "issue": o.issue, "fulfilledBy": o.fulfilled_by or "seller",
+            "returnedUnits": o.returned_units or 0, "refundedAmount": o.refunded_amount or 0}
 
 
 def order_money(p: Product, ch: mk.Channel, unit_price: int, quantity: int, gross: Optional[int] = None) -> dict:

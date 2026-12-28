@@ -515,6 +515,7 @@ class MarketplaceListing(Base):
     mrp: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise
     price: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise; NULL = sells at the catalogue price
     commission_pct: Mapped[Optional[float]] = mapped_column(Float)  # this listing's own rate at any price; NULL = the channel's rule
+    commission_source: Mapped[Optional[str]] = mapped_column(String(12))  # channel = the rate is the marketplace's own estimate; NULL = the seller's
     status: Mapped[str] = mapped_column(String(12), default="active")  # active | paused
     external_listing_id: Mapped[Optional[str]] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
@@ -561,7 +562,150 @@ class MarketplaceOrder(Base):
     confirmation: Mapped[Optional[str]] = mapped_column(String(12))  # needed | confirmed; NULL = not required
     # Where its units came from: [{sku, locationId, quantity}]. NULL on older orders (main warehouse) and imported ones.
     stock_taken: Mapped[Optional[list]] = mapped_column(JSON)
-    origin: Mapped[str] = mapped_column(String(12), default="recorded")  # recorded | import (never changes stock)
+    origin: Mapped[str] = mapped_column(String(12), default="recorded")  # recorded | import (never changes stock) | live (from a connected channel)
+    outside_id: Mapped[Optional[str]] = mapped_column(String(120), index=True)  # the connected channel's own id for the whole order
+    outside_items: Mapped[Optional[list]] = mapped_column(JSON)  # the channel's ids of the things sold, kept if one is linked elsewhere later
+    outside_updated_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())  # an older copy of the order never overwrites a newer one
+    fulfilled_by: Mapped[Optional[str]] = mapped_column(String(8))  # channel = shipped from the marketplace's warehouse; NULL = by the seller
+    issue: Mapped[Optional[str]] = mapped_column(String(20))  # oversold: sold on the channel with no unit left here
+    stock_units: Mapped[Optional[int]] = mapped_column(BigInteger)  # live orders: units of this product it holds from stock now
+    returned_units: Mapped[Optional[int]] = mapped_column(BigInteger)  # units back so far, on an order that isn't fully returned
+    refunded_amount: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise the channel says was refunded
+    outside_returns: Mapped[Optional[dict]] = mapped_column(JSON)  # returns reported apart from the order, by their own id
+
+
+class ChannelConnection(Base):
+    """One seller's own account on one sales channel. The tokens are encrypted (services/token_box.py), and
+    columns ending in _enc or _hash are never exported."""
+    __tablename__ = "channel_connections"
+    __table_args__ = (UniqueConstraint("business_id", "channel"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    shop_id: Mapped[str] = mapped_column(String(160), index=True)
+    shop_name: Mapped[str] = mapped_column(String(160), default="")
+    access_token_enc: Mapped[Optional[str]] = mapped_column(Text)
+    refresh_token_enc: Mapped[Optional[str]] = mapped_column(Text)
+    token_expires_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    refresh_expires_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    scopes: Mapped[Optional[str]] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(12), default="active", index=True)  # active | reconnect | disconnected
+    push_stock: Mapped[bool] = mapped_column(Boolean, default=False)  # "Update my store": off until the seller turns it on
+    push_price: Mapped[bool] = mapped_column(Boolean, default=False)
+    connected_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)  # orders placed before this never change stock
+    details: Mapped[Optional[dict]] = mapped_column(JSON)  # what the adapter needs to remember, such as a location id. Never secrets
+    orders_since: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())  # orders changed before this are already in
+    checked_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())  # when every listing was last compared
+    progress: Mapped[Optional[dict]] = mapped_column(JSON)  # where an unfinished sync picks up
+    last_sync_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    next_sync_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), index=True)
+    busy_until: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())  # one sync at a time per connection
+    last_error: Mapped[Optional[str]] = mapped_column(String(300))  # in plain words
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class ChannelAuthState(Base):
+    """A connection being authorised: the one-time value the channel must send back."""
+    __tablename__ = "channel_auth_states"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    shop_id: Mapped[str] = mapped_column(String(160), default="")
+    state_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    want_price: Mapped[bool] = mapped_column(Boolean, default=False)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class SyncRun(Base):
+    __tablename__ = "sync_runs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    connection_id: Mapped[str] = mapped_column(ForeignKey("channel_connections.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    trigger: Mapped[str] = mapped_column(String(12))  # manual | schedule | change (an event, or stock or a price that changed here)
+    status: Mapped[str] = mapped_column(String(12), default="running")  # running | completed | partial | failed
+    counts: Mapped[Optional[dict]] = mapped_column(JSON)
+    error: Mapped[Optional[str]] = mapped_column(String(300))
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+
+
+class WebhookEvent(Base):
+    """An event a channel sent. Its outside id is unique, so the same event sent twice does nothing.
+    Only the ids inside it are kept, never the customer details it may carry."""
+    __tablename__ = "webhook_events"
+    __table_args__ = (UniqueConstraint("channel", "event_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    connection_id: Mapped[str] = mapped_column(ForeignKey("channel_connections.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    event_id: Mapped[str] = mapped_column(String(120))
+    topic: Mapped[str] = mapped_column(String(60))
+    data: Mapped[Optional[dict]] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(12), default="waiting", index=True)  # waiting | done | failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    received_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    done_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+
+
+class ChannelItem(Base):
+    """One thing for sale on a connected channel, and the product here that the seller says it is."""
+    __tablename__ = "channel_items"
+    __table_args__ = (UniqueConstraint("connection_id", "item_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    connection_id: Mapped[str] = mapped_column(ForeignKey("channel_connections.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    item_id: Mapped[str] = mapped_column(String(120))  # the channel's id for it
+    outside_sku: Mapped[str] = mapped_column(String(120), default="")
+    title: Mapped[str] = mapped_column(String(200), default="")
+    sku: Mapped[Optional[str]] = mapped_column(String(40), index=True)  # our product; NULL = not linked yet
+    ignored: Mapped[bool] = mapped_column(Boolean, default=False)
+    fulfilled_by: Mapped[Optional[str]] = mapped_column(String(8))  # channel = its stock is in the marketplace's warehouse
+    price: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise, on the channel when last checked
+    quantity: Mapped[Optional[int]] = mapped_column(BigInteger)  # on the channel when last checked
+    our_price: Mapped[Optional[int]] = mapped_column(BigInteger)  # ours at that same moment, for the comparison
+    our_quantity: Mapped[Optional[int]] = mapped_column(BigInteger)
+    data: Mapped[Optional[dict]] = mapped_column(JSON)  # what the adapter needs to update it
+    checked_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class ChannelPush(Base):
+    """A product whose stock or price has to be sent to a channel. What is sent is worked out when it is sent."""
+    __tablename__ = "channel_pushes"
+    __table_args__ = (UniqueConstraint("connection_id", "kind", "sku"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    connection_id: Mapped[str] = mapped_column(ForeignKey("channel_connections.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(8))  # stock | price
+    sku: Mapped[str] = mapped_column(String(40))
+    revision: Mapped[int] = mapped_column(Integer, default=1)  # grows with every change, so one made mid-send isn't lost
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_try_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    last_error: Mapped[Optional[str]] = mapped_column(String(300))
+
+
+class HeldOrder(Base):
+    """An outside order line for something that isn't linked to a product yet. It is taken in once it is linked."""
+    __tablename__ = "held_orders"
+    __table_args__ = (UniqueConstraint("connection_id", "outside_id", "item_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    connection_id: Mapped[str] = mapped_column(ForeignKey("channel_connections.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    outside_id: Mapped[str] = mapped_column(String(120))
+    order_ref: Mapped[str] = mapped_column(String(80))
+    item_id: Mapped[str] = mapped_column(String(120))
+    title: Mapped[str] = mapped_column(String(200), default="")
+    data: Mapped[dict] = mapped_column(JSON)  # the order with only this item's lines
+    placed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class PincodeRule(Base):

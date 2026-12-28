@@ -190,6 +190,16 @@ def _m14_fee_tiers(conn: Connection) -> None:
     _add_column(conn, "marketplace_listings", "commission_pct", "FLOAT")
 
 
+def _m15_channel_connections(conn: Connection) -> None:
+    # The new tables come from create_all. origin gains the value "live", which fits its VARCHAR(12).
+    stamp = "TIMESTAMP" if conn.dialect.name == "postgresql" else "DATETIME"
+    for column, ddl in [("outside_id", "VARCHAR(120)"), ("outside_items", "JSON"), ("outside_updated_at", stamp), ("fulfilled_by", "VARCHAR(8)"), ("issue", "VARCHAR(20)"),
+                        ("stock_units", "BIGINT"), ("returned_units", "BIGINT"), ("refunded_amount", "BIGINT"), ("outside_returns", "JSON")]:
+        _add_column(conn, "marketplace_orders", column, ddl)
+    conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_marketplace_orders_outside_id ON marketplace_orders (outside_id)")
+    _add_column(conn, "marketplace_listings", "commission_source", "VARCHAR(12)")
+
+
 # From this version on, migrations also run on Postgres: the live database
 # already exists there, so create_all alone can't add columns to it.
 ALL_DIALECTS_FROM = 9
@@ -209,6 +219,7 @@ MIGRATIONS: list[tuple[int, Callable[[Connection], None]]] = [
     (12, _m12_profit_and_pricing),
     (13, _m13_operations),
     (14, _m14_fee_tiers),
+    (15, _m15_channel_connections),
 ]
 
 

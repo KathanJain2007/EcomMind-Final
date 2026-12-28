@@ -5,14 +5,15 @@ import logging
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import SESSION_COOKIE, current_user
 from ..errors import ApiError
-from ..models import User
+from ..models import ChannelConnection, User
 from ..security import verify_password
-from ..services import account, app_codes, google_auth, login_guard
+from ..services import account, app_codes, connections, google_auth, login_guard
 from ..validation.password import MAX_LENGTH as PASSWORD_MAX
 from .activity import _cell
 
@@ -65,6 +66,9 @@ def delete(body: DeleteIn, request: Request, user: User = Depends(own_account), 
     else:
         raise ApiError(422, "proof_required", "Enter your password or confirm with Google to delete your account.")
     user_id = user.id
+    if user.business:  # end EcomMind's access to connected stores too, while the tokens still exist
+        for c in db.scalars(select(ChannelConnection).where(ChannelConnection.business_id == user.business.id)).all():
+            connections.give_back(db, c)
     account.delete_account(db, user)
     db.commit()
     log.info("account deleted id=%s", user_id)

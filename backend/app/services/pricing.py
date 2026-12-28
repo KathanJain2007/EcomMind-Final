@@ -26,6 +26,7 @@ from ..errors import ApiError
 from ..integrations import marketplaces as mk
 from ..models import Mandate, MarketplaceListing, PriceChange, Product, utcnow
 from ..security import new_id
+from . import push_queue
 from .ledger import get_mandate, log_activity
 
 SOURCES = ("seller", "agent", "festival", "approval")
@@ -180,6 +181,7 @@ def apply(db: Session, p: Product, ev: Evaluation, m: Mandate, *, reason: str, s
                      source=source, actor=actor[:80], user_id=user_id, seller_override=override, safeguards=ev.safeguards(m), ref=ref,
                      channel=channel)
     db.add(pc)
+    push_queue.changed(db, p.business_id, p.sku, "price", channel)
     log_activity(db, p.business_id, agent=actor[:80],
                  action=f"Repriced {p.name}{where}: {inr(ev.old_price)} → {inr(ev.new_price)} ({ev.pct_change:+g}%)",
                  product=p.name, status="warning" if override else "success",
