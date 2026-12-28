@@ -55,8 +55,8 @@ const ACTIVITY_TEMPLATES = [
   { source: 'Demand Forecast Agent', message: 'Forecast ready' },
   { source: 'Market Price Agent', message: 'Suggested price updated' },
   { source: 'Return Risk Agent', message: 'Risk assessment completed' },
-  { source: 'Escrow', message: 'Deal locked' },
-  { source: 'Supplier', message: 'Counter-offer received' },
+  { source: 'Payout check', message: 'Report compared' },
+  { source: 'Restock plan', message: 'Quantities updated' },
   { source: 'Logistics Agent', message: 'Courier quote compared' },
 ]
 

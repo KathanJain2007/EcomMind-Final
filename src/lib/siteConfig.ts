@@ -10,5 +10,7 @@
  */
 export const CONTACT_EMAIL: string = (import.meta.env.VITE_CONTACT_EMAIL as string | undefined) || 'kathan2007jain@gmail.com'
 
-/** Shown as "Last updated" on Privacy, Terms and Data & Security. */
+/** Shown as "Last updated" on Privacy and Terms. */
 export const POLICIES_UPDATED = '25 December 2026'
+/** Shown as "Last updated" on Data & Security. */
+export const SECURITY_UPDATED = '28 December 2026'

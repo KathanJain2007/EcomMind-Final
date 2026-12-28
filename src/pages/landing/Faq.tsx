@@ -9,6 +9,14 @@ const PRICE_RANGE = `${formatPaise(Math.min(...callPrices))} to ${formatPaise(Ma
 
 const QUESTIONS = [
   {
+    q: 'What do I need for a payout check?',
+    a: 'Two files: your order report and your settlement report, as you download them from Amazon, Flipkart or Meesho. The Help page shows where to find the settlement report.',
+  },
+  {
+    q: 'How sure is the amount to claim?',
+    a: 'It’s an estimate. EcomMind compares your report with the fee rates you set, so check them against your rate card first. You raise the claim with the marketplace yourself.',
+  },
+  {
     q: 'Do I need to connect my marketplace accounts?',
     a: "No. You can upload CSV or Excel files. Direct marketplace connections aren't available yet, so orders are recorded inside EcomMind.",
   },
@@ -22,7 +30,7 @@ const QUESTIONS = [
   },
   {
     q: 'Is real money involved?',
-    a: 'Not at the moment. Wallet funds are simulated, though the ledger, escrow and limit checks all run within the application.',
+    a: 'No. The wallet, escrow, agent costs and supplier payments use simulated money. Your payout and profit figures come from your own files, or from sample data in the demo.',
   },
   {
     q: 'How much does it cost?',

@@ -6,6 +6,7 @@ import Faq from './Faq'
 import Features from './Features'
 import FinalCta from './FinalCta'
 import HowItWorks from './HowItWorks'
+import InPreview from './InPreview'
 import { Reveal } from './Reveal'
 import PricingPlans from '@/pages/public/PricingPlans'
 import { Link } from 'react-router'
@@ -35,7 +36,7 @@ function DeferredLivePreview() {
 const AUDIENCES = [
   { icon: TrendingUp, title: 'Growing Sellers', text: 'For sellers who have outgrown spreadsheets and need better visibility into stock, sales and margins.' },
   { icon: Network, title: 'Multi-Channel Brands', text: 'For businesses selling across multiple marketplaces that need a centralised catalogue and shared stock pool.' },
-  { icon: Rocket, title: 'Resellers and D2C Founders', text: 'For founders who want better supplier decisions, improved operations and less manual work.' },
+  { icon: Rocket, title: 'Resellers and D2C Founders', text: 'For founders who want to know what they really earn and what to order next, with less manual work.' },
 ]
 
 const AUDIENCE_DECOR: SectionDecorItem[] = [
@@ -46,8 +47,8 @@ const AUDIENCE_DECOR: SectionDecorItem[] = [
 
 /** A slow strip of what EcomMind does, between the hero and the sections. */
 const CAPABILITIES = [
-  'Demand forecasting', 'Suggests a price within your margin', 'Return-risk scoring', 'Courier comparison',
-  'Escrow-style flow with a full ledger', 'One shared stock pool across channels', 'Automated negotiation from your supplier quotes', 'GSTIN format validation',
+  'Payout checks, order by order', 'Profit after every fee', 'Restock plan with reasons', 'COD risk scores', 'Pincode rules',
+  'Festival stock planning', 'Suggests a price within your margin', 'One shared stock across channels', 'Courier comparison',
 ]
 
 function CapabilityStrip() {
@@ -96,7 +97,7 @@ function Pricing() {
         <Reveal>
           <p className="lp-eyebrow">Pricing</p>
           <h2 id="pricing-title" className="lp-heading">Free while we&apos;re in <span className="lp-accent">early access.</span></h2>
-          <p className="mt-4 max-w-2xl text-muted-foreground">One plan with everything in it. Specialist agents are pay-per-call, within limits you set. <Link to="/pricing" className="font-medium text-foreground underline underline-offset-4">See pricing details</Link>.</p>
+          <p className="mt-4 max-w-2xl text-muted-foreground">One plan with everything in it. Specialist agents are priced per call and paid from the simulated wallet, within limits you set. <Link to="/pricing" className="font-medium text-foreground underline underline-offset-4">See pricing details</Link>.</p>
         </Reveal>
         <Reveal className="mt-10"><PricingPlans headingLevel={3} /></Reveal>
       </div>
@@ -109,11 +110,12 @@ export default function Sections() {
   return (
     <>
       <CapabilityStrip />
+      <Features />
       <HowItWorks />
       <DeferredLivePreview />
-      <Features />
       <Autonomy />
       <Audience />
+      <InPreview />
       <Pricing />
       <Faq />
       <FinalCta />

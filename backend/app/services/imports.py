@@ -138,7 +138,8 @@ class RowError(Exception):
 # --------------------------------------------------------------------------- parsing
 
 def _norm_header(h: Any) -> str:
-    k = re.sub(r"[^a-z0-9]+", "_", str(h or "").strip().lower()).strip("_")
+    text = re.sub(r"\s*=\s*sum\s*\(.*$", "", str(h or "").strip().lower(), flags=re.DOTALL)  # "Settlement Value (Rs.) = SUM(I:Q)"
+    k = re.sub(r"[^a-z0-9]+", "_", text).strip("_")
     k = re.sub(r"_(inr|rs|rupees)$", "", k)  # "Price (INR)" -> "price"
     return ALIASES.get(k, k)
 

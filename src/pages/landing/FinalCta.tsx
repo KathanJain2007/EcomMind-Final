@@ -20,9 +20,9 @@ export default function FinalCta() {
       <div className="lp-container relative">
         <Reveal className="mx-auto max-w-3xl text-center">
           <h2 id="final-title" className="text-[clamp(2rem,5.4vw,3.75rem)] leading-[1.08] font-extrabold tracking-[-0.035em] text-white">
-            See what your business looks like with an AI agent on your team.
+            See what your payouts, stock and profit really look like.
           </h2>
-          <p className="mt-5 text-base text-white/85 sm:text-lg">Explore the full product with sample data. No setup needed.</p>
+          <p className="mt-5 text-base text-white/85 sm:text-lg">Explore the full product with sample data, then upload your own reports.</p>
           <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
             <button type="button" className="lp-final-btn lp-final-btn-primary w-full sm:w-auto" onClick={(e) => openAuth('demo', e.currentTarget)}>
               <Play className="h-4 w-4" aria-hidden /> Try the live demo

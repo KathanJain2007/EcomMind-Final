@@ -15,7 +15,7 @@ const LEVELS = [
   },
   {
     id: 'approval', level: 'Level 2', name: 'Approval-Based', summary: 'AI prepares actions and waits for approval.',
-    example: 'EcomMind prepares a supplier counter-offer and waits for your approval before proceeding.',
+    example: 'EcomMind prepares a price change and waits for your approval before anything changes.',
     status: 'Waiting for your approval',
     steps: [['Prepares', 'done'], ['You approve', 'waiting'], ['Executes', 'off']] as [string, StepState][],
   },

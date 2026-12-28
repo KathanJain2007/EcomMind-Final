@@ -287,6 +287,15 @@ def test_report_with_titles_above_the_header_and_sales_like_columns(seller):
     assert unknown["failed"] == 1 and "which marketplace" in unknown["errors"][0]["message"]
 
 
+def test_header_that_spells_out_its_own_sum(seller):
+    order(seller, channel="flipkart", ext="OD1")
+    text = ('Payment Details,,,Transaction Summary\nNEFT ID,Payment Date,Order ID,"Bank Settlement Value (Rs.) \n= SUM(I:Q)"\n'
+            "N1,2026-12-01,OD1,1200\n")
+    b = up(seller, "flipkart payments.csv", text).json()["batches"][0]
+    assert b["dataset"] == "settlements" and b["created"] == 1, b
+    assert seller.get("/api/settlements").json()["rows"][0]["actual"]["net"] == 120000
+
+
 def test_amazon_flat_file(seller):
     order(seller, ext="408-9")
     cols = "settlement-id\tdeposit-date\ttotal-amount\torder-id\tamount-type\tamount-description\tamount\n"

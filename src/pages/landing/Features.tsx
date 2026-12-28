@@ -1,12 +1,12 @@
 import type { PointerEvent, ReactNode } from 'react'
-import {
-  ArrowRight, Boxes, Bot, CalendarDays, FileSpreadsheet, Handshake, LayoutDashboard, Lightbulb, LineChart, ShieldCheck, Store, Truck, TrendingUp, Undo2, Wallet,
-} from 'lucide-react'
+import { Boxes, CalendarDays, Check, HandCoins, LineChart, PackageX, PiggyBank, Store, Tags, Truck } from 'lucide-react'
+import { Link } from 'react-router'
+import codShot from '@/assets/landing/cod-confirm.webp'
+import payoutShot from '@/assets/landing/payouts-order.webp'
+import profitShot from '@/assets/landing/profit-steps.webp'
 import { cx } from '@/lib/format'
 import { SectionDecor, type SectionDecorItem } from './BackgroundDecor'
 import { Reveal } from './Reveal'
-import { ESCROW_STAGES } from './sampleData'
-import { SPECIALIST_AGENTS } from '@/lib/agentRegistry'
 
 function Feature({ icon: Icon, title, children, visual, className, index }: {
   icon: typeof Boxes
@@ -30,19 +30,23 @@ function Feature({ icon: Icon, title, children, visual, className, index }: {
   )
 }
 
-const pills = (items: string[]) => (
-  <ul className="flex flex-wrap gap-1.5">
-    {items.map((item) => <li key={item} className="lp-mini-pill">{item}</li>)}
-  </ul>
-)
-
-/** Number-free chart shapes, so a feature card never reads as a claim about real results. */
-function Sparkline() {
+/** A real screenshot from the demo workspace. */
+function Shot({ src, width, height, alt }: { src: string; width: number; height: number; alt: string }) {
   return (
-    <svg viewBox="0 0 320 64" className="h-16 w-full" fill="none" aria-hidden preserveAspectRatio="none">
-      <path d="M0 52 C 40 46, 60 30, 96 34 S 150 54, 190 36 S 262 8, 320 14 V64 H0 Z" fill="rgb(var(--brand) / 0.1)" />
-      <path d="M0 52 C 40 46, 60 30, 96 34 S 150 54, 190 36 S 262 8, 320 14" stroke="rgb(var(--brand-soft))" strokeWidth="2" vectorEffect="non-scaling-stroke" />
-    </svg>
+    <figure>
+      <img src={src} width={width} height={height} alt={alt} loading="lazy" decoding="async" className="lp-feature-shot" />
+      <figcaption className="mt-2 text-xs text-muted-foreground">From the demo, with sample data.</figcaption>
+    </figure>
+  )
+}
+
+function Points({ items }: { items: string[] }) {
+  return (
+    <ul className="mt-4 space-y-2">
+      {items.map((item) => (
+        <li key={item} className="flex gap-2.5 text-foreground"><Check className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden /> <span>{item}</span></li>
+      ))}
+    </ul>
   )
 }
 
@@ -54,19 +58,6 @@ function FestivalCurve() {
     </svg>
   )
 }
-
-// From the shared agent registry, the same prices the wallet is charged.
-const AGENT_COSTS = SPECIALIST_AGENTS.map((a) => ({
-  agent: a.name.replace(/ Agent$/, ''),
-  cost: `₹${(a.pricePerCall / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })} ${a.unit}`,
-}))
-
-const INSIGHTS = [
-  { icon: TrendingUp, text: 'Demand forecasting' },
-  { icon: Lightbulb, text: 'Margin-aware price suggestions' },
-  { icon: Undo2, text: 'Product and pincode return-risk scoring' },
-  { icon: Truck, text: 'Courier comparison' },
-]
 
 const DECOR: SectionDecorItem[] = [
   { kind: 'donut', style: { top: '4.5rem', right: '6%' } },
@@ -84,125 +75,96 @@ function moveCardGlow(event: PointerEvent<HTMLElement>) {
   card.style.setProperty('--my', `${event.clientY - rect.top}px`)
 }
 
+/** What works today, from the seller's own files. Anything that uses simulated money is in InPreview.tsx. */
 export default function Features() {
   return (
     <section id="features" className="lp-section" aria-labelledby="features-title">
       <SectionDecor items={DECOR} />
       <div className="lp-container">
         <Reveal>
-          <p className="lp-eyebrow">Features</p>
-          <h2 id="features-title" className="lp-heading">Everything your online business needs. <span className="lp-accent">One intelligent workspace.</span></h2>
+          <p className="lp-eyebrow">What you can do today</p>
+          <h2 id="features-title" className="lp-heading">Know what you&apos;re owed, what you earn and <span className="lp-accent">what to order next.</span></h2>
+          <p className="mt-4 max-w-2xl text-muted-foreground">All of this works from the files you upload. No marketplace login needed.</p>
         </Reveal>
 
-        <div className="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-12" onPointerMove={moveCardGlow}>
-          <Feature index={0} icon={LayoutDashboard} title="Business Overview" className="lg:col-span-4" visual={pills(['Revenue', 'Orders', 'Products', 'Inventory value', 'Net profit', 'Active agents'])}>
-            Revenue, orders, products, inventory value, net profit and active agents at a glance.
-          </Feature>
+        <div className="mt-10 grid gap-4 lg:grid-cols-12" onPointerMove={moveCardGlow}>
+          <Reveal className="min-w-0 lg:col-span-12">
+            <article className="lp-surface lp-feature">
+              <div className="grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-center lg:gap-10">
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand-soft"><HandCoins className="h-[18px] w-[18px]" aria-hidden /></span>
+                    <h3 className="text-xl font-bold tracking-tight">Payout checks</h3>
+                  </div>
+                  <div className="mt-3 text-[15px] leading-relaxed text-muted-foreground">
+                    <p>Upload your order report and your settlement report. EcomMind compares what each order should have paid with what you received.</p>
+                    <Points items={['Finds overdue payouts, extra charges and commission above your rate', 'Checks the TCS and TDS deducted from each order', 'Lists what to claim, with the reason, in a file you can download']} />
+                    <p className="mt-4 text-sm">Expected amounts are estimates based on the fee rates you set. <Link to="/help#payout-reports" className="font-medium text-foreground underline underline-offset-4">How to get your reports</Link></p>
+                  </div>
+                </div>
+                <Shot src={payoutShot} width={1920} height={1120} alt="The Payouts page: one Amazon order opened to show each charge expected and in the report, with the extra charge to claim back." />
+              </div>
+            </article>
+          </Reveal>
+
+          <Reveal className="min-w-0 lg:col-span-7">
+            <article className="lp-surface lp-feature">
+              <div className="grid gap-6 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand-soft"><PiggyBank className="h-[18px] w-[18px]" aria-hidden /></span>
+                    <h3 className="text-base font-bold tracking-tight">Profit after every fee</h3>
+                  </div>
+                  <div className="mt-3 text-sm leading-relaxed text-muted-foreground">
+                    <p>See what&apos;s left after GST, commission, shipping, packaging, returns and product cost.</p>
+                    <Points items={['By marketplace, product and month', 'Commission that changes with the selling price', 'Fee rates you can edit']} />
+                  </div>
+                </div>
+                <Shot src={profitShot} width={944} height={1352} alt="The Profit & Loss page: 30-day revenue reduced step by step by GST, commission, fees, shipping, packaging, returns and product cost to net profit." />
+              </div>
+            </article>
+          </Reveal>
 
           <Feature
-            index={1} icon={Boxes} title="Inventory Management" className="lg:col-span-4"
+            index={1} icon={Truck} title="Restock plan with reasons" className="lg:col-span-5"
             visual={(
-              <div className="space-y-2" aria-hidden>
-                {[{ w: '82%' }, { w: '56%' }, { w: '18%', low: true }].map((bar) => (
-                  <div key={bar.w} className="h-1.5 overflow-hidden rounded-full bg-secondary">
-                    <div className={cx('h-full rounded-full', bar.low ? 'bg-danger' : 'bg-[#7b2fe0]')} style={{ width: bar.w }} />
+              <dl className="divide-y divide-border/70 rounded-xl border border-border bg-card px-4 text-sm">
+                {[
+                  ['Expected sales', 'Forecast from your sales history'],
+                  ['Stock you have', 'On hand, plus what’s on the way'],
+                  ['Delivery time', 'How long your supplier takes'],
+                  ['Safety stock', 'Extra for days that sell more'],
+                  ['Minimum order', 'What your supplier will accept'],
+                ].map(([name, why]) => (
+                  <div key={name} className="flex flex-wrap justify-between gap-x-4 py-2.5">
+                    <dt className="font-medium text-foreground">{name}</dt>
+                    <dd className="text-muted-foreground">{why}</dd>
                   </div>
                 ))}
-              </div>
+              </dl>
             )}
           >
-            Product catalogue, stock levels, days of cover, low-stock alerts and reorder signals.
+            See what to order, how much and by when, before you run out. Every quantity shows the figures behind it, so you can check it yourself.
           </Feature>
 
           <Feature
-            index={2} icon={Store} title="Multi-Marketplace Selling" className="md:col-span-2 lg:col-span-4"
-            visual={(
-              <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium" aria-hidden>
-                {['Amazon', 'Flipkart', 'Meesho', 'Shopify', 'Instagram'].map((m) => (
-                  <span key={m} className="rounded-md border border-border bg-card px-2 py-1">{m}</span>
-                ))}
-              </div>
-            )}
+            index={0} icon={PackageX} title="COD risk and pincode rules" className="lg:col-span-7"
+            visual={<Shot src={codShot} width={1184} height={564} alt="The COD & Returns page: a cash order scored high risk, with the points that make up the score and buttons to confirm or cancel it." />}
           >
-            Amazon, Flipkart, Meesho, Shopify and Instagram. <strong className="font-semibold text-foreground">One shared stock pool across channels.</strong>
+            Every cash order gets a risk score with its reasons. Hold risky ones until you&apos;ve spoken to the customer, and set a rule for a pincode or a whole area. You contact the customer yourself: EcomMind doesn&apos;t message them.
           </Feature>
 
-          <Feature
-            index={3} icon={LineChart} title="Sales Analytics" className="lg:col-span-7"
-            visual={(
-              <div>
-                <div className="mb-2 flex gap-1.5" aria-hidden>
-                  {['7 days', '30 days', '90 days'].map((r, i) => (
-                    <span key={r} className={cx('rounded-full px-2.5 py-0.5 text-xs font-semibold', i === 1 ? 'bg-[#7b2fe0] text-white' : 'bg-secondary text-muted-foreground')}>{r}</span>
-                  ))}
-                </div>
-                <Sparkline />
-              </div>
-            )}
-          >
-            Revenue, orders, margins, bestsellers, weak performers and category share across 7, 30 and 90 days.
+          <Feature index={1} icon={CalendarDays} title="Festival planning" className="lg:col-span-5" visual={<FestivalCurve />}>
+            Plan stock for Indian festivals and marketplace sales, including Diwali and Big Billion Days. See an estimate of the extra units you may need, and discounts checked against your minimum margin.
           </Feature>
+        </div>
 
-          <Feature index={4} icon={Lightbulb} title="AI Insights" className="lg:col-span-5">
-            <ul className="space-y-2.5">
-              {INSIGHTS.map((item) => (
-                <li key={item.text} className="flex items-center gap-2.5 text-foreground">
-                  <item.icon className="h-4 w-4 shrink-0 text-brand-soft" aria-hidden /> {item.text}
-                </li>
-              ))}
-            </ul>
-          </Feature>
-
-          <Feature index={5} icon={CalendarDays} title="Festival Intelligence" className="lg:col-span-4" visual={<FestivalCurve />}>
-            Indian festivals and marketplace sale events, including Diwali and Big Billion Days. See expected demand surges, stock suggestions and margin-safe discount campaigns.
-          </Feature>
-
-          <Feature index={6} icon={Bot} title="Agent Marketplace" className="lg:col-span-4">
-            <p>Four specialist agents, with pay-per-use pricing.</p>
-            <table className="mt-3 w-full text-left">
-              <thead className="sr-only"><tr><th scope="col">Agent</th><th scope="col">Cost</th></tr></thead>
-              <tbody className="divide-y divide-border/70">
-                {AGENT_COSTS.map((row) => (
-                  <tr key={row.agent}>
-                    <td className="py-2 font-medium text-foreground">{row.agent}</td>
-                    <td className="tabular py-2 text-right text-xs font-semibold text-brand-soft">{row.cost}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Feature>
-
-          <Feature index={7} icon={Handshake} title="Supplier Marketplace and Negotiation" className="md:col-span-2 lg:col-span-4" visual={pills(['Price', 'Delivery time', 'Minimum order', 'Rating'])}>
-            Compare supplier prices, delivery times, minimum orders and ratings. <strong className="font-semibold text-foreground">Automated negotiation from your supplier quotes.</strong>
-          </Feature>
-
-          <Feature
-            index={8} icon={ShieldCheck} title="Escrow-Protected Payments" className="lg:col-span-7"
-            visual={(
-              <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-2 text-xs font-medium">
-                {ESCROW_STAGES.map((stage, i) => (
-                  <li key={stage} className="flex items-center gap-1.5">
-                    <span className="rounded-md bg-brand/10 px-2 py-1 text-brand-soft">{stage}</span>
-                    {i < ESCROW_STAGES.length - 1 && <ArrowRight className="h-3 w-3 text-muted-foreground" aria-hidden />}
-                  </li>
-                ))}
-              </ol>
-            )}
-          >
-            An escrow-style simulated payment flow with a full ledger. Money moves only as each stage completes.
-          </Feature>
-
-          <Feature
-            index={9} icon={Wallet} title="Wallet and Reports" className="lg:col-span-5"
-            visual={(
-              <div className="flex items-center gap-2 text-xs font-semibold">
-                <FileSpreadsheet className="h-4 w-4 text-brand-soft" aria-hidden />
-                {pills(['CSV', 'Excel', 'PDF'])}
-              </div>
-            )}
-          >
-            Wallet top-ups, agent usage, payment history, spending by agent and a daily transaction ledger, plus six business reports with CSV, Excel and PDF exports.
-          </Feature>
+        <Reveal className="mt-12"><h3 className="text-lg font-bold tracking-tight">Also included</h3></Reveal>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4" onPointerMove={moveCardGlow}>
+          <Feature index={0} icon={Boxes} title="Inventory">Stock levels, days of cover and low-stock alerts for every product.</Feature>
+          <Feature index={1} icon={Store} title="One shared stock">Record an order from any channel and it comes off the same stock.</Feature>
+          <Feature index={2} icon={Tags} title="Price suggestions">Prices that protect the net margin you choose, with the reason.</Feature>
+          <Feature index={0} icon={LineChart} title="Sales reports">Bestsellers, margins and returns, with CSV, Excel and PDF exports.</Feature>
         </div>
       </div>
     </section>

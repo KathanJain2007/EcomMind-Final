@@ -3,14 +3,15 @@ import { Link } from 'react-router'
 import { Mail } from 'lucide-react'
 import SiteFooter from '@/components/SiteFooter'
 import { metaFor } from '@/lib/routeMeta'
-import { CONTACT_EMAIL, POLICIES_UPDATED } from '@/lib/siteConfig'
+import { CONTACT_EMAIL, POLICIES_UPDATED, SECURITY_UPDATED } from '@/lib/siteConfig'
 import { useDocumentMeta } from '@/lib/useDocumentMeta'
 import LandingHeader from '@/pages/landing/LandingHeader'
 import DownloadApp from './DownloadApp'
+import HelpGuides from './HelpGuides'
 import PricingPlans from './PricingPlans'
 import '@/pages/landing/landing.css'
 
-export type InfoPageId = 'pricing' | 'about' | 'contact' | 'privacy' | 'terms' | 'security' | 'download'
+export type InfoPageId = 'pricing' | 'about' | 'contact' | 'privacy' | 'terms' | 'security' | 'download' | 'help'
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -29,7 +30,7 @@ function ContactLine({ purpose }: { purpose: string }) {
   return <>Our contact address will be published on the <Link className="font-medium text-foreground underline underline-offset-4" to="/contact">Contact page</Link> shortly; until then, requests {purpose} can’t be sent by email.</>
 }
 
-const Updated = () => <p className="mt-3 text-sm text-muted-foreground">Last updated {POLICIES_UPDATED}</p>
+const Updated = ({ on = POLICIES_UPDATED }: { on?: string }) => <p className="mt-3 text-sm text-muted-foreground">Last updated {on}</p>
 
 const SIMULATED = (
   <ul>
@@ -61,14 +62,15 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
     ),
   },
   download: { eyebrow: 'Desktop app', title: 'EcomMind for Mac and Windows.', body: <DownloadApp /> },
+  help: { eyebrow: 'Help', title: 'Short guides to get started.', body: <HelpGuides /> },
   about: {
     eyebrow: 'About',
-    title: 'An agent that runs the busywork of selling online.',
+    title: 'The busywork of selling online, taken care of.',
     body: (
       <>
         <Section title="Why EcomMind">
-          <p>Indian sellers juggle stock across several marketplaces, reorder from suppliers on WhatsApp and price by gut feel, and the mistakes show up as stock-outs, dead stock and thin margins.</p>
-          <p>EcomMind keeps one record of your products, sales, suppliers and costs. Its core agent works from that record every day: it plans restocks, proposes prices that protect your net margin and negotiates with supplier agents. It always stays inside the limits you sign off on and asks before anything that needs your approval.</p>
+          <p>Indian sellers juggle several marketplaces, each with its own fees and payout reports. It’s hard to tell whether you were paid correctly, what you really earned and what to order next.</p>
+          <p>EcomMind keeps one record of your products, orders, payouts and costs. From it, EcomMind checks what you were paid, works out your profit after every fee, plans restocks and suggests prices that protect your margin. It stays inside the limits you set and asks before anything that needs your approval.</p>
         </Section>
         <Section title="How we build it">
           <ul>
@@ -204,14 +206,14 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
     title: 'How we look after your business data.',
     body: (
       <>
-        <Updated />
+        <Updated on={SECURITY_UPDATED} />
         <Section title="What is simulated today">
           {SIMULATED}
         </Section>
         <Section title="How your data is protected">
           <ul>
             <li>All traffic uses HTTPS, with strict transport security and a content security policy that only lets the app load its own scripts.</li>
-            <li>Passwords are stored as salted PBKDF2-SHA256 hashes; we never see or store the password itself.</li>
+            <li>Passwords are stored only as salted hashes, made with scrypt (or PBKDF2-SHA256 where a server doesn’t have scrypt). We never store the password itself.</li>
             <li>Sign-in uses an HTTP-only, secure cookie that page scripts can’t read. Repeated failed sign-ins lock sign-in for a while, and sign-ups, verification codes and demo workspaces are rate-limited.</li>
             <li>Every query is scoped to your business, so one seller’s records can’t be read from another seller’s account.</li>
             <li>Real payments, when they come, will run only through a licensed payment provider. EcomMind will never hold your funds.</li>
@@ -238,7 +240,7 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
 export default function InfoPage({ page }: { page: InfoPageId }) {
   const meta = metaFor(`/${page}`)!
   useDocumentMeta({ title: meta.title, description: meta.description, path: meta.path })
-  useEffect(() => { window.scrollTo(0, 0) }, [page])
+  useEffect(() => { if (!window.location.hash) window.scrollTo(0, 0) }, [page])
   const content = PAGES[page]
   return (
     <div className="lp-page min-h-dvh">

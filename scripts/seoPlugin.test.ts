@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { PUBLIC_ROUTES } from '../src/lib/routeMeta'
-import { headFor, landingShell, sitemapXml } from './seoPlugin'
+import { PUBLIC_ROUTES, SITE_URL } from '../src/lib/routeMeta'
+import { headFor, landingShell, robotsTxt, sitemapXml, withSiteUrl } from './seoPlugin'
 import { readFileSync } from 'node:fs'
 
 const html = readFileSync('index.html', 'utf8')
@@ -10,8 +10,8 @@ describe('build-time SEO', () => {
     const pricing = PUBLIC_ROUTES.find((r) => r.path === '/pricing')!
     const out = headFor(html, pricing)
     expect(out).toContain('<title>Pricing · EcomMind</title>')
-    expect(out).toContain('<link rel="canonical" href="https://ecommind-ten.vercel.app/pricing" />')
-    expect(out).toContain('<meta property="og:url" content="https://ecommind-ten.vercel.app/pricing" />')
+    expect(out).toContain(`<link rel="canonical" href="${SITE_URL}/pricing" />`)
+    expect(out).toContain(`<meta property="og:url" content="${SITE_URL}/pricing" />`)
     expect(out).not.toContain('application/ld+json')
   })
 
@@ -27,15 +27,37 @@ describe('build-time SEO', () => {
     expect(ld['@type']).toBe('SoftwareApplication')
     expect(ld.offers.price).toBe('0')
     const xml = sitemapXml()
-    expect(xml).toContain('<loc>https://ecommind-ten.vercel.app/privacy</loc>')
+    expect(xml).toContain(`<loc>${SITE_URL}/privacy</loc>`)
     expect(xml).not.toContain('/login')
   })
 
   it('writes the hero words into the static first screen', () => {
     const shell = landingShell('<svg></svg>', { 640: '/a.webp', 1280: '/b.webp', 1920: '/c.webp' })
-    expect(shell).toContain('Restock before you run out.')
+    expect(shell).toContain('Find the money marketplaces owe you.')
     expect(shell).toContain('srcset="/a.webp 640w, /b.webp 1280w, /c.webp 1920w"')
     expect(shell).toContain('id="lp-shell"')
+  })
+})
+
+describe('site address', () => {
+  it('comes from one setting', () => {
+    expect(html).not.toMatch(/https:\/\/[^"]*vercel\.app/)
+    expect(withSiteUrl(html)).toContain(`<meta property="og:image" content="${SITE_URL}/og-image.png" />`)
+    expect(withSiteUrl(html)).not.toContain('%SITE_URL%')
+    expect(robotsTxt()).toContain(`Sitemap: ${SITE_URL}/sitemap.xml`)
+    expect(JSON.parse(readFileSync('desktop/package.json', 'utf8')).siteUrl).toBe(SITE_URL)
+  })
+
+  it('serves every public page at its own address', () => {
+    const { rewrites } = JSON.parse(readFileSync('vercel.json', 'utf8'))
+    const pages = rewrites.find((r: { destination: string }) => r.destination === '/:page/index.html').source.match(/\(([^)]+)\)/)![1].split('|')
+    expect(PUBLIC_ROUTES.filter((r) => r.path !== '/').map((r) => r.path.slice(1)).sort()).toEqual([...pages].sort())
+  })
+
+  it('uses the same title and description in index.html as on the home page', () => {
+    const home = PUBLIC_ROUTES.find((r) => r.path === '/')!
+    expect(html.split(home.title)).toHaveLength(4)
+    expect(html.split(home.description)).toHaveLength(4)
   })
 })
 

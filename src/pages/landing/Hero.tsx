@@ -2,9 +2,9 @@ import { useRef, type PointerEvent } from 'react'
 import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion'
 import { ArrowRight, Download, Play } from 'lucide-react'
 import { Link } from 'react-router'
-import shot640 from '@/assets/landing/overview-640.webp'
-import shot1280 from '@/assets/landing/overview-1280.webp'
-import shot1920 from '@/assets/landing/overview-1920.webp'
+import shot640 from '@/assets/landing/payouts-640.webp'
+import shot1280 from '@/assets/landing/payouts-1280.webp'
+import shot1920 from '@/assets/landing/payouts-1920.webp'
 import { useAuthCta } from './authCta'
 import { HeroDecor } from './BackgroundDecor'
 import { HERO } from './heroCopy'
@@ -27,7 +27,7 @@ function spawnRipple(event: PointerEvent<HTMLElement>, layer: HTMLElement | null
 }
 
 /**
- * The first screen: what EcomMind gets a seller, the two ways in, and the real Overview from the
+ * The first screen: what EcomMind gets a seller, the two ways in, and the real Payouts page from the
  * demo workspace. The headline paints with the HTML (no entry fade), so it's never held back.
  */
 export default function Hero() {
@@ -77,7 +77,7 @@ export default function Hero() {
               fetchPriority="high"
               alt={HERO.shotAlt}
             />
-            <figcaption className="sr-only">The Overview page, from the live demo workspace.</figcaption>
+            <figcaption className="sr-only">The Payouts page, from the live demo workspace, with sample data.</figcaption>
           </motion.figure>
         </div>
       </div>

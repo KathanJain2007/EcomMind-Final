@@ -4,6 +4,7 @@ import BrandMark from '@/components/BrandMark'
 const LINKS = [
   { to: '/pricing', label: 'Pricing' },
   { to: '/download', label: 'Desktop app' },
+  { to: '/help', label: 'Help' },
   { to: '/about', label: 'About' },
   { to: '/contact', label: 'Contact' },
   { to: '/security', label: 'Data & Security' },
@@ -36,7 +37,7 @@ export default function SiteFooter({ onDark = false }: { onDark?: boolean }) {
       <p className={`mt-6 max-w-3xl text-xs leading-relaxed ${muted}`}>
         <strong className="font-semibold">What is simulated:</strong> the wallet, escrow, agent payments and supplier payouts move
         simulated money only; no real funds are held or charged. Marketplace connections are not live, and the demo workspace and
-        the figures on this page are generated sample data.
+        the figures on this page are sample data.
       </p>
       <p className={`mt-2 text-xs ${muted}`}>© {new Date().getFullYear()} EcomMind</p>
     </footer>
