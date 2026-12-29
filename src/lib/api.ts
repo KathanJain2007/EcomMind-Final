@@ -200,6 +200,8 @@ export interface ApiProduct {
   hsnCode: string | null
   gstRate: number
   imageUrl: string | null
+  /** One unit, packed for a courier. */
+  weightG: number | null; lengthCm: number | null; widthCm: number | null; heightCm: number | null
 }
 
 export interface ApiBundleItem { sku: string; name: string; icon: string; quantity: number; stock: number; cost: number; makes: number }
@@ -341,7 +343,7 @@ export interface ApiPriceApprovalNeeded {
 
 export interface ApiApproval {
   id: string
-  actionType: 'price_change' | 'bulk_price_change' | 'purchase' | 'restock' | 'escrow_lock' | 'cancel_order'
+  actionType: 'price_change' | 'bulk_price_change' | 'purchase' | 'restock' | 'escrow_lock' | 'cancel_order' | 'book_courier'
   title: string
   description: string
   agentName: string

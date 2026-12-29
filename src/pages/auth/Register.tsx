@@ -140,7 +140,7 @@ export default function Register() {
           />
           {errors.gstin
             ? <p id="gstin-help" className="text-xs text-danger">{errors.gstin}</p>
-            : <p id="gstin-help" className="text-xs text-muted-foreground">{form.gstin && validateGstin(form.gstin).ok ? 'Format looks valid. Not checked with the GST portal.' : 'Optional. You can add it later in Settings.'}</p>}
+            : <p id="gstin-help" className="text-xs text-muted-foreground">{form.gstin && validateGstin(form.gstin).ok ? 'Format looks valid. The registration isn’t checked here.' : 'Optional. You can add it later in Settings.'}</p>}
           {form.gstin.length >= 14 && !validateGstin(form.gstin).ok && getExpectedCheckDigit(form.gstin) && (
             <button
               type="button"

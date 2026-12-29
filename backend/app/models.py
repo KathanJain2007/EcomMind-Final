@@ -121,10 +121,16 @@ class Business(Base):
     location_country: Mapped[Optional[str]] = mapped_column(String(120))
     location_verified: Mapped[bool] = mapped_column(Boolean, default=False)
 
-    # GSTIN — format-validated only (no official GST portal check is integrated).
+    # GSTIN. services/gst_check.py lists the statuses and fills the gst_ columns from GST records.
     gstin: Mapped[Optional[str]] = mapped_column(String(15), unique=True)
-    gstin_status: Mapped[Optional[str]] = mapped_column(String(32))  # "format_validated"
+    gstin_status: Mapped[Optional[str]] = mapped_column(String(32))  # format_validated | active | inactive | not_found
     gstin_updated_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    gst_record_status: Mapped[Optional[str]] = mapped_column(String(40))  # as GST records word it
+    gst_legal_name: Mapped[Optional[str]] = mapped_column(String(200))
+    gst_trade_name: Mapped[Optional[str]] = mapped_column(String(200))
+    gst_taxpayer_type: Mapped[Optional[str]] = mapped_column(String(60))
+    gst_checked_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    gst_confirmed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())  # the seller said this registration is theirs
 
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
@@ -161,6 +167,11 @@ class Product(Base):
     hsn_code: Mapped[Optional[str]] = mapped_column(String(8))
     gst_rate: Mapped[float] = mapped_column(Float, default=18.0)  # percent, included in the selling price
     image_id: Mapped[Optional[str]] = mapped_column(String(40))  # stored_files.id
+    # One unit, packed: grams and whole centimetres. NULL = not entered, so a courier's price can't be worked out.
+    weight_g: Mapped[Optional[int]] = mapped_column(Integer)
+    length_cm: Mapped[Optional[int]] = mapped_column(Integer)
+    width_cm: Mapped[Optional[int]] = mapped_column(Integer)
+    height_cm: Mapped[Optional[int]] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
@@ -540,6 +551,8 @@ class MarketplaceOrder(Base):
     commission: Mapped[int] = mapped_column(BigInteger)  # includes the fixed fee
     fixed_fee: Mapped[Optional[int]] = mapped_column(BigInteger)  # NULL on orders recorded before it was kept apart
     shipping_cost: Mapped[int] = mapped_column(BigInteger)
+    # Set once a courier booked through EcomMind replaced the estimate: what shipping_cost was before. NULL = it is an estimate.
+    shipping_estimate: Mapped[Optional[int]] = mapped_column(BigInteger)
     packaging_cost: Mapped[int] = mapped_column(BigInteger)
     tax_amount: Mapped[int] = mapped_column(BigInteger)  # GST included in the price
     net_profit: Mapped[int] = mapped_column(BigInteger)
@@ -572,6 +585,81 @@ class MarketplaceOrder(Base):
     returned_units: Mapped[Optional[int]] = mapped_column(BigInteger)  # units back so far, on an order that isn't fully returned
     refunded_amount: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise the channel says was refunded
     outside_returns: Mapped[Optional[dict]] = mapped_column(JSON)  # returns reported apart from the order, by their own id
+
+
+class CourierAccount(Base):
+    """One seller's own Shiprocket account (services/shipping.py). The sign-in is encrypted: Shiprocket's access ends after
+    ten days and can only be renewed by signing in again. Courier charges are paid from the seller's wallet there."""
+    __tablename__ = "courier_accounts"
+
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), primary_key=True)
+    status: Mapped[str] = mapped_column(String(12), default="disconnected")  # active | reconnect | disconnected
+    login_enc: Mapped[Optional[str]] = mapped_column(Text)
+    token_enc: Mapped[Optional[str]] = mapped_column(Text)
+    token_expires_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    login_hint: Mapped[Optional[str]] = mapped_column(String(80))  # a***@shop.in
+    pickup_name: Mapped[Optional[str]] = mapped_column(String(80))  # what Shiprocket calls the pickup address
+    pickup_pincode: Mapped[Optional[str]] = mapped_column(String(6))
+    pickup_city: Mapped[Optional[str]] = mapped_column(String(80))
+    hook_hash: Mapped[Optional[str]] = mapped_column(String(64), index=True)  # of the token Shiprocket sends with its updates
+    tries: Mapped[int] = mapped_column(Integer, default=0)  # sign-ins since tried_at, so nobody can guess passwords through us
+    tried_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    connected_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    last_error: Mapped[Optional[str]] = mapped_column(String(300))
+
+
+class Shipment(Base):
+    """One parcel for one customer order, from the address being typed to delivery. ``open_key`` names the order while the
+    parcel stands and is unique, so an order can never have two bookings; cancelling clears it. The customer's name, address
+    and number are encrypted and are deleted as soon as the courier is booked, because Shiprocket has them from then on."""
+    __tablename__ = "shipments"
+    __table_args__ = (UniqueConstraint("business_id", "open_key"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    open_key: Mapped[Optional[str]] = mapped_column(String(150))
+    channel: Mapped[str] = mapped_column(String(20))
+    order_id: Mapped[str] = mapped_column(String(40), index=True)
+    order_ids: Mapped[list] = mapped_column(JSON)  # every row of the order in this parcel: a Shopify order can have several
+    # draft | approval | ready | booking (asked for, answer not known yet) | booked | cancelling | cancelled
+    state: Mapped[str] = mapped_column(String(12), default="draft", index=True)
+    # How far a booked parcel is: waiting | moving | out | attempt | coming_back | delivered | back | lost
+    stage: Mapped[Optional[str]] = mapped_column(String(12))
+    label: Mapped[Optional[str]] = mapped_column(String(60))  # the courier's latest status in its own words
+    address_enc: Mapped[Optional[str]] = mapped_column(Text)
+    phone_last4: Mapped[Optional[str]] = mapped_column(String(4))
+    city: Mapped[Optional[str]] = mapped_column(String(80))
+    pincode: Mapped[Optional[str]] = mapped_column(String(6))
+    weight_g: Mapped[Optional[int]] = mapped_column(Integer)
+    length_cm: Mapped[Optional[int]] = mapped_column(Integer)
+    width_cm: Mapped[Optional[int]] = mapped_column(Integer)
+    height_cm: Mapped[Optional[int]] = mapped_column(Integer)
+    payment: Mapped[Optional[str]] = mapped_column(String(8))  # prepaid | cod
+    parcel_value: Mapped[int] = mapped_column(BigInteger, default=0)  # paise; for a cash order, what the courier collects
+    eway_bill: Mapped[Optional[str]] = mapped_column(String(14))
+    unconfirmed: Mapped[bool] = mapped_column(Boolean, default=False)  # the seller chose to send a cash order nobody confirmed
+    courier_id: Mapped[Optional[int]] = mapped_column(Integer)
+    courier_name: Mapped[Optional[str]] = mapped_column(String(80))
+    quoted_price: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise: the price the seller agreed to, never exceeded
+    charge_amount: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise: what Shiprocket took
+    agreed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    attempt: Mapped[int] = mapped_column(Integer, default=0)  # each booking attempt is a new order at Shiprocket
+    outside_order: Mapped[Optional[str]] = mapped_column(String(40))
+    outside_shipment: Mapped[Optional[str]] = mapped_column(String(40))
+    awb: Mapped[Optional[str]] = mapped_column(String(40), index=True)
+    track_url: Mapped[Optional[str]] = mapped_column(String(300))
+    pickup: Mapped[Optional[str]] = mapped_column(String(8))  # wanted | asked | failed
+    pickup_on: Mapped[Optional[str]] = mapped_column(String(20))
+    error: Mapped[Optional[str]] = mapped_column(String(300))  # in plain words
+    tries: Mapped[int] = mapped_column(Integer, default=0)
+    next_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), index=True)  # when the next step is due
+    busy_until: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())  # one step at a time
+    last_event_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())  # an older courier update never overwrites a newer one
+    checked_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    booked_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    closed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class WhatsAppSettings(Base):
@@ -881,7 +969,7 @@ class Approval(Base):
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
-    action_type: Mapped[str] = mapped_column(String(24))  # price_change | bulk_price_change | purchase | restock | escrow_lock | negotiation_strategy | cancel_order
+    action_type: Mapped[str] = mapped_column(String(24))  # price_change | bulk_price_change | purchase | restock | escrow_lock | negotiation_strategy | cancel_order | book_courier
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(String(1000))
     agent_name: Mapped[str] = mapped_column(String(80))

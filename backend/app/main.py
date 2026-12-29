@@ -13,7 +13,7 @@ from . import db as dbmod
 from . import errors
 from .config import settings
 from .migrations import migrate
-from .routers import account, activity, admin, agent, analytics, approvals, auth, business, catalogue, channels, cod, desktop, escrow, festivals, finance, imports, marketplace, places, pricing, reports, rfq, store, whatsapp
+from .routers import account, activity, admin, agent, analytics, approvals, auth, business, catalogue, channels, cod, desktop, escrow, festivals, finance, imports, marketplace, places, pricing, reports, rfq, shipping, store, whatsapp
 from .seed import seed_network
 from .services import channel_sync, push_queue
 
@@ -35,7 +35,7 @@ def _add_security_headers(request: Request, response: Response) -> Response:
     h.setdefault("X-Frame-Options", "DENY")
     h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
-    if request.url.path.startswith(("/api/auth", "/api/admin", "/api/channels")):
+    if request.url.path.startswith(("/api/auth", "/api/admin", "/api/channels", "/api/shipping")):
         h["Cache-Control"] = "no-store"  # session and account data must never sit in a shared cache
     if settings.cookie_secure:
         h.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
@@ -78,7 +78,7 @@ def create_app() -> FastAPI:
     async def unexpected_error(request: Request, _exc: Exception):
         return _add_security_headers(request, PlainTextResponse("Internal Server Error", status_code=500))
 
-    for r in (auth.router, account.router, desktop.router, business.router, places.router, store.router, rfq.router, escrow.router, pricing.router, marketplace.router, channels.router, approvals.router, imports.router, analytics.router, activity.router, agent.router, festivals.router, finance.router, reports.router, catalogue.router, cod.router, whatsapp.router, admin.router):
+    for r in (auth.router, account.router, desktop.router, business.router, places.router, store.router, rfq.router, escrow.router, pricing.router, marketplace.router, channels.router, approvals.router, imports.router, analytics.router, activity.router, agent.router, festivals.router, finance.router, reports.router, catalogue.router, cod.router, whatsapp.router, shipping.router, admin.router):
         app.include_router(r)
 
     @app.get("/api/health")

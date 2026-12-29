@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from ..errors import ApiError
 from ..models import MarketplaceListing, MarketplaceOrder, Product, ReturnStat, SalesChannelDaily, SalesDaily
 from ..security import new_id
-from . import cod, orders, unit_economics as ue
+from . import cod, orders, shipping, unit_economics as ue
 from .ledger import IST
 
 STATUSES = [  # first match wins, so the endings come before the steps that lead to them
@@ -215,9 +215,9 @@ def write_orders(ctx, rows: list[dict], fail: Callable[[int, str], None], h) -> 
         if status and status != o.status and o.status not in DONE:  # an order file doesn't undo a return
             count(o, (status != "cancelled") - (o.status != "cancelled"), 1 if status in DONE else 0)
             o.status, changed = status, True
+            shipping.settled(db, o)
         if f["units"] and (f["units"] != o.quantity or (f["revenue"] is not None and f["revenue"] != o.gross_amount)):
-            for k, v in _money(p, ch, listing, f).items():
-                setattr(o, k, v)
+            orders.set_money(o, _money(p, ch, listing, f))
             changed = True
         if changed:
             ctx.updated += 1

@@ -460,6 +460,7 @@ function ProductDrawer({ product, products, onSelect, categories, onClose }: { p
               { l: 'Return rate', v: `${(product.returnRate * 100).toFixed(0)}%` },
               { l: 'GST rate', v: `${product.gstRate}%` },
               { l: 'HSN code', v: product.hsnCode ?? 'Not set' },
+              { l: 'Packed parcel', v: product.weightG ? `${formatNum(product.weightG)} g` : 'Not set', d: product.lengthCm && product.widthCm && product.heightCm ? `${product.lengthCm} × ${product.widthCm} × ${product.heightCm} cm` : undefined },
               { l: 'Type', v: product.kind === 'bundle' ? 'Bundle' : product.variantGroup ? 'Variant' : 'Product' },
             ].map((s) => (
               <div key={s.l} className="rounded-lg border border-border bg-card/70 p-3">
@@ -585,7 +586,7 @@ function ProductDrawer({ product, products, onSelect, categories, onClose }: { p
 
 function EditProductDialog({ product, categories, open, onOpenChange }: { product: Product; categories: string[]; open: boolean; onOpenChange: (o: boolean) => void }) {
   const store = useDataStore()
-  const [draft, setDraft] = useState({ name: product.name, category: product.category, cost: String(product.cost / 100), avgDaily: String(product.avgDailySales), hsn: product.hsnCode ?? '', gst: String(product.gstRate), group: product.variantGroup ?? '', options: formatOptions(product.variantOptions) })
+  const [draft, setDraft] = useState({ name: product.name, category: product.category, cost: String(product.cost / 100), avgDaily: String(product.avgDailySales), hsn: product.hsnCode ?? '', gst: String(product.gstRate), group: product.variantGroup ?? '', options: formatOptions(product.variantOptions), weight: String(product.weightG ?? ''), length: String(product.lengthCm ?? ''), width: String(product.widthCm ?? ''), height: String(product.heightCm ?? '') })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const cost = Number(draft.cost), avg = Number(draft.avgDaily)
@@ -597,6 +598,8 @@ function EditProductDialog({ product, categories, open, onOpenChange }: { produc
     : Math.round(cost * 100) >= product.price ? `Unit cost must be below the selling price (${formatINR(product.price)}).`
     : !(avg >= 0) || (avg === 0 && product.avgDailySales > 0) ? 'Average daily sales must be above 0.'
     : !HSN_OK.test(draft.hsn.trim()) ? 'An HSN code has 4, 6 or 8 digits.'
+    : !/^\d{0,5}$|^100000$/.test(draft.weight.trim()) ? 'Enter the packed weight in whole grams, up to 100 kg.'
+    : [draft.length, draft.width, draft.height].some((x) => !/^\d{0,3}$/.test(x.trim()) || Number(x) > 300) ? 'Enter the packed size in whole centimetres, up to 300.'
     : draft.group.trim() && (!options || !Object.keys(options).length) ? 'Write variant options like “Size: L, Colour: Black”.' : null
   const margin = product.price ? ((product.price - Math.round(cost * 100)) / product.price) * 100 : 0
 
@@ -608,6 +611,7 @@ function EditProductDialog({ product, categories, open, onOpenChange }: { produc
       await api(`/api/products/${encodeURIComponent(product.sku)}`, { method: 'PATCH', body: {
         name: draft.name.trim(), category: draft.category.trim(), cost: isBundle ? undefined : Math.round(cost * 100), avgDailySales: avg > 0 ? avg : undefined,
         hsnCode: draft.hsn.trim(), gstRate: Number(draft.gst),
+        weightG: Number(draft.weight), lengthCm: Number(draft.length), widthCm: Number(draft.width), heightCm: Number(draft.height),
         variantGroup: isBundle ? undefined : draft.group.trim(), variantOptions: draft.group.trim() && !isBundle ? options : undefined,
       } })
       store.invalidate('products', 'analytics', 'activity', 'orders')
@@ -645,6 +649,12 @@ function EditProductDialog({ product, categories, open, onOpenChange }: { produc
           </div>
           <div className="space-y-1.5"><Label htmlFor="ep-hsn">HSN code</Label><Input id="ep-hsn" inputMode="numeric" maxLength={8} value={draft.hsn} onChange={(e) => setDraft({ ...draft, hsn: e.target.value })} placeholder="4, 6 or 8 digits" /></div>
           <GstSelect id="ep-gst" value={draft.gst} onChange={(gst) => setDraft({ ...draft, gst })} />
+          <fieldset className="col-span-2 grid grid-cols-4 gap-2">
+            <legend className="mb-1.5 text-sm font-medium">Packed for a courier (optional)</legend>
+            {([['weight', 'Weight (g)'], ['length', 'Length (cm)'], ['width', 'Width (cm)'], ['height', 'Height (cm)']] as const).map(([k, label]) => (
+              <div key={k} className="space-y-1"><Label htmlFor={`ep-${k}`} className="text-[11px] font-normal text-muted-foreground">{label}</Label><Input id={`ep-${k}`} inputMode="numeric" maxLength={6} value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} /></div>
+            ))}
+          </fieldset>
           {!isBundle && (
             <>
               <div className="space-y-1.5"><Label htmlFor="ep-group">Variant group</Label><Input id="ep-group" value={draft.group} maxLength={80} onChange={(e) => setDraft({ ...draft, group: e.target.value })} placeholder="None" /></div>

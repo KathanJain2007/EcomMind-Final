@@ -226,7 +226,7 @@ export default function Onboarding() {
               })()}
               <p id="ob-gstin-help" className={cx('text-xs', errors.gstin ? 'text-danger' : gstinOk ? 'text-success' : 'text-muted-foreground')}>
                 {errors.gstin ?? (gstinOk
-                  ? `Format looks valid${INDIAN_STATE_CODES[form.gstin.slice(0, 2)] ? ` · registered state ${INDIAN_STATE_CODES[form.gstin.slice(0, 2)]}` : ''}. EcomMind checks the format only, not registration with the GST portal.`
+                  ? `Format looks valid${INDIAN_STATE_CODES[form.gstin.slice(0, 2)] ? ` · registered state ${INDIAN_STATE_CODES[form.gstin.slice(0, 2)]}` : ''}. This checks the format only, not the registration.`
                   : 'The GST identification number registered for your business. Not registered yet? Choose “I’ll add it later”.')}
               </p>
               {showSampleGstins(auth.isDemo) && <div className="pt-1.5 space-y-1">

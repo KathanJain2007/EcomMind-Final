@@ -205,7 +205,8 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
       const a = await api<ApiApproval>(`/api/approvals/${id}/approve`, { method: 'POST' })
       store.invalidate('approvals', 'products', 'analytics', 'activity', 'orders', 'negotiations', 'escrow', 'wallet')
       if (a.actionType === 'bulk_price_change') store.invalidate('festivals')
-      toast.success('Approved and executed', { description: a.title })
+      if (a.actionType === 'book_courier') toast.success('Approved', { description: 'The booking has started. See the result under Selling → Shipping.' })
+      else toast.success('Approved and executed', { description: a.title })
     } catch (e) {
       store.invalidate('approvals')
       toast.error('Approval couldn’t be executed', { description: e instanceof ApiError ? `${e.message} The request is still pending.` : undefined })

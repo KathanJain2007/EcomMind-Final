@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 
 from ..errors import ApiError
 from ..integrations import marketplaces as mk
-from ..models import Product, SalesDaily
+from ..models import MarketplaceOrder, Product, SalesDaily
 from . import metrics, unit_economics as ue
 
 COSTS = ("gst", "commission", "fixedFees", "shipping", "packaging", "returns", "cogs")
@@ -65,26 +65,37 @@ def unit_price(units: int, revenue: int) -> float:
     return revenue / units if units else revenue
 
 
-def line(p: Product, c: mk.Channel, units: int, orders: int, revenue: int) -> dict:
-    """P&L lines for some units of one product sold on one channel. Commission goes by their average price."""
+def real_shipping(db: Session, business_id: int, w: metrics.Window) -> dict[tuple[date, str, str], tuple[int, int]]:
+    """(units, paise) by (day, SKU, channel) for orders whose courier was booked here, so the charge is known."""
+    rows = db.execute(select(MarketplaceOrder.sale_day, MarketplaceOrder.sku, MarketplaceOrder.channel, func.sum(MarketplaceOrder.quantity),
+                             func.sum(MarketplaceOrder.shipping_cost)).where(
+        MarketplaceOrder.business_id == business_id, MarketplaceOrder.shipping_estimate.is_not(None), MarketplaceOrder.status != "cancelled",
+        MarketplaceOrder.sale_day >= w.start, MarketplaceOrder.sale_day <= w.end)
+        .group_by(MarketplaceOrder.sale_day, MarketplaceOrder.sku, MarketplaceOrder.channel)).all()
+    return {(d, sku, ch): (int(u), int(a)) for d, sku, ch, u, a in rows}
+
+
+def line(p: Product, c: mk.Channel, units: int, orders: int, revenue: int, real: tuple[int, int] = (0, 0)) -> dict:
+    """P&L lines for some units of one product sold on one channel. Commission goes by their average price. ``real``: the
+    units among them whose courier charge is known, and that charge. The cost of returns still expects the usual rate."""
     gst = revenue * p.gst_rate / (100 + p.gst_rate)
     commission = revenue * ue.rate_on(c, unit_price(units, revenue)) / 100
     cogs, shipping = units * p.cost, units * c.shipping_per_unit
     returns = ue.return_cost(revenue - gst - commission - cogs, p.return_rate or 0.0, shipping)
     return {"units": units, "orders": orders, "revenue": revenue, "gst": round(gst), "commission": round(commission),
-            "fixedFees": c.fixed_fee * orders, "shipping": shipping, "packaging": mk.PACKAGING_PER_UNIT * units,
+            "fixedFees": c.fixed_fee * orders, "shipping": max(0, units - real[0]) * c.shipping_per_unit + real[1], "packaging": mk.PACKAGING_PER_UNIT * units,
             "returns": round(returns), "cogs": cogs}
 
 
 def lines(db: Session, business_id: int, w: metrics.Window, *, category: Optional[str] = None,
           skus: Optional[Iterable[str]] = None, channel: Optional[str] = None) -> Iterator[tuple[date, Product, str, dict]]:
     """(day, product, channel, P&L lines) for every stored sale in the window."""
-    channels, rates = ue.channels(db, business_id), ue.listing_rates(db, business_id)
+    channels, rates, real = ue.channels(db, business_id), ue.listing_rates(db, business_id), real_shipping(db, business_id, w)
     for day, p, ch, units, orders, revenue in metrics.attributed(db, business_id, w, category=category, skus=skus):
         if channel and ch != channel:
             continue
         c = ue.for_listing(channels[ch], rates.get((ch, p.sku))) if ch in channels else average_channel(channels, unit_price(units, revenue))
-        yield day, p, ch, line(p, c, units, orders, revenue)
+        yield day, p, ch, line(p, c, units, orders, revenue, real.get((day, p.sku, ch), (0, 0)))
 
 
 def totals(db: Session, business_id: int, w: metrics.Window, *, category: Optional[str] = None,
@@ -155,7 +166,7 @@ def fee_rates(db: Session, business_id: int) -> list[dict]:
 
 METHOD = ("Revenue comes from your sales records. GST is inside the selling price, at each product's own rate. Commission, fixed fees and shipping use "
           "your channel fee rates; commission goes by the average price of each day's sales, because some channels charge none at lower "
-          "prices. Sales with no channel use the average of your channels. Packaging is ₹15 per unit. Returns are "
+          "prices. Where you booked a courier through EcomMind, its real charge replaces the shipping rate. Sales with no channel use the average of your channels. Packaging is ₹15 per unit. Returns are "
           "expected from each product's return rate: the refunded margin plus shipping back. Product cost, GST rates, return rates and fee "
           "rates are today's, applied to the whole period. Agent spend, ads and overheads are not included.")
 

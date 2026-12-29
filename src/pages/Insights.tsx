@@ -24,7 +24,7 @@ interface Returns {
   byProduct: { sku: string; name: string; returnRate: number }[]
   highRisk: { pincode: string; city: string; sku: string; productName?: string; orders: number; returns: number; returnRate: number }[]
 }
-interface Logistics { quotes: { id: string; courier: string; service: string; costPer500g: number; etaDays: number; rating: number; cod: boolean }[]; recommended: string | null; method: string }
+interface Logistics { quotes: { id: string; courier: string; service: string; costPer500g: number; etaDays: number; rating: number; cod: boolean }[]; recommended: string | null; method: string; sample: boolean }
 
 export default function Insights() {
   const { demoLoaded, loadDemoBusiness } = useApp()
@@ -183,7 +183,7 @@ export default function Insights() {
           </ChartCard>
         </div>
 
-        <ChartCard title="Logistics intelligence" subtitle="Courier comparison for a 0.5 kg shipment" action={<Truck className="h-4 w-4 text-muted-foreground" aria-hidden />}>
+        <ChartCard title="Logistics intelligence" subtitle={logistics.data?.sample ? 'Sample rates for a 0.5 kg shipment, not live prices' : 'Your rates for a 0.5 kg shipment'} action={<Truck className="h-4 w-4 text-muted-foreground" aria-hidden />}>
           {logistics.loading ? <div className="h-32"><ChartSkeleton /></div> : logistics.error ? <PanelError message={logistics.error.message} onRetry={logistics.reload} /> : (
             <>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-5">
@@ -212,6 +212,7 @@ export default function Insights() {
                   {recommended.courier} {recommended.service} ranks best on cost and speed — {formatPaise(recommended.costPer500g)} per 0.5 kg, {recommended.etaDays}-day delivery. {logistics.data?.method}
                 </p>
               )}
+              <p className="mt-2 text-xs text-muted-foreground">For live prices to a real pincode, open <Link to="/selling?tab=shipping" className="font-medium text-brand-soft hover:underline">Selling → Shipping</Link>.</p>
             </>
           )}
         </ChartCard>

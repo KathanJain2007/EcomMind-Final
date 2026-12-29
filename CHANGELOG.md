@@ -1,5 +1,41 @@
 # Changelog
 
+## Courier booking and shipping labels (2026-12-28)
+
+Second part of Phase 6. Built and tested against a pretend Shiprocket. No real courier has been booked yet: Shiprocket has no test mode, so that needs an account and costs money.
+
+### Added
+- **Shipping tab on the Selling page**: a seller connects their own Shiprocket account, compares live prices, books a courier, prints labels (one or several) and cancels before pickup. For Shopify, Instagram and recorded orders; Amazon, Flipkart and Meesho give their own labels. Closed to sellers until the site's owner opens it (`COURIER_OPEN`). Demo workspaces can't book.
+- **Nothing is booked without the seller confirming the price.** Booking several orders shows the total first. If the price has gone up since, nothing is booked. The mandate's order limit and daily budget apply; above them the booking waits for approval.
+- **An order can't be charged twice**: a double click, a lost answer or a server that stops halfway is looked up at Shiprocket before anything is sent again.
+- **Cash orders the customer hasn't confirmed can't be booked** unless the seller chooses to send them anyway.
+- **Tracking moves orders** to dispatched, delivered or sent back. Failed deliveries reach COD & Returns. Late or repeated updates change nothing.
+- **Packed weight and size** on products, asked for when missing.
+- **Migration 18** adds the courier account, the parcels and the new columns. Account deletion and export cover them.
+
+### Changed
+- **The real courier charge replaces the shipping estimate** on the order and in Profit & Loss, including after the courier weighs the parcel again.
+- An order with a booked courier can't be cancelled until the courier is. One cancelled on its store warns the seller.
+- Courier rates on AI Insights are labelled as sample rates.
+- The page footer says wallet and escrow payments are simulated, since couriers are paid with real money.
+
+### Privacy
+- The customer's name, address and number are typed by the seller, kept encrypted and deleted once the courier is booked, or after 30 days. The Privacy page says so.
+
+## GSTIN checks on GST records (2026-12-28)
+
+First part of Phase 6. Tested against a pretend lookup service: no real GSTIN has been looked up yet, because that needs an account and key at gstinapi.in.
+
+### Added
+- **"Check GST records" in Settings** looks up the seller's GSTIN and shows whether it is active, the registered names and the taxpayer type. The seller then confirms that the registration is theirs. Off until `GST_CHECK_KEY` is set.
+- **A cancelled, suspended or unknown number is said plainly** and can't be confirmed. Changing the GSTIN clears the old result. If the service doesn't answer, nothing changes.
+- **Limits, because each check is paid for:** 5 a day for each business and 200 a day for the site. Demo workspaces can't check.
+- **Migration 17** adds the result to the business. Account deletion and export cover it.
+- **`docs/gst-invoice-rules.md`**: the GST invoice rules EcomMind will follow, with official sources, and 16 questions for an accountant. No invoice is built until they are answered.
+
+### Changed
+- Sign-up, FAQ and Privacy wording: entering a GSTIN checks its format only, and a lookup happens only when the seller asks. Only the GSTIN is sent.
+
 ## Cash orders confirmed on WhatsApp (2026-12-28)
 
 Built and tested against a pretend WhatsApp. No real message has been sent yet: that needs a verified business, a number and an approved template at Meta.

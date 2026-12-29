@@ -205,6 +205,20 @@ def _m16_whatsapp(_conn: Connection) -> None:
     """whatsapp_settings, customer_asks, whatsapp_messages and whatsapp_opt_outs are new tables, which create_all makes."""
 
 
+def _m17_gst_records(conn: Connection) -> None:
+    stamp = "TIMESTAMP" if conn.dialect.name == "postgresql" else "DATETIME"
+    for column, ddl in [("gst_record_status", "VARCHAR(40)"), ("gst_legal_name", "VARCHAR(200)"), ("gst_trade_name", "VARCHAR(200)"),
+                        ("gst_taxpayer_type", "VARCHAR(60)"), ("gst_checked_at", stamp), ("gst_confirmed_at", stamp)]:
+        _add_column(conn, "businesses", column, ddl)
+
+
+def _m18_shipping(conn: Connection) -> None:
+    """courier_accounts and shipments are new tables, which create_all makes."""
+    for column in ("weight_g", "length_cm", "width_cm", "height_cm"):
+        _add_column(conn, "products", column, "INTEGER")
+    _add_column(conn, "marketplace_orders", "shipping_estimate", "BIGINT")
+
+
 # From this version on, migrations also run on Postgres: the live database
 # already exists there, so create_all alone can't add columns to it.
 ALL_DIALECTS_FROM = 9
@@ -226,6 +240,8 @@ MIGRATIONS: list[tuple[int, Callable[[Connection], None]]] = [
     (14, _m14_fee_tiers),
     (15, _m15_channel_connections),
     (16, _m16_whatsapp),
+    (17, _m17_gst_records),
+    (18, _m18_shipping),
 ]
 
 

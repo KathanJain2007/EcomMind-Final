@@ -14,7 +14,7 @@ from ..db import get_db
 from ..deps import current_business, current_user, require_verified
 from ..errors import ApiError
 from ..models import Business, User
-from ..services import places
+from ..services import gst_check, places
 from ..validation.gstin import mask, validate_gstin
 from .auth import user_out
 
@@ -81,6 +81,7 @@ def _apply_gstin(db: Session, biz: Business, raw: str) -> None:
         biz.gstin = res.gstin
         biz.gstin_status = "format_validated"
         biz.gstin_updated_at = datetime.now(timezone.utc)
+        gst_check.forget(biz)
 
 
 def profile_out(biz: Business) -> dict:
@@ -95,7 +96,8 @@ def profile_out(biz: Business) -> dict:
         "gstin": biz.gstin,  # full value: this endpoint is owner-only
         "gstinMasked": mask(biz.gstin),
         "gstinStatus": biz.gstin_status,
-        "gstinNote": "Format validated only. EcomMind hasn't checked this GSTIN with the GST portal." if biz.gstin else None,
+        "gstinNote": gst_check.note_for(biz),
+        "gstCheck": gst_check.out(biz),
         "gstinUpdatedAt": biz.gstin_updated_at.isoformat() if biz.gstin_updated_at else None,
     }
 
@@ -150,3 +152,20 @@ def patch_profile(body: ProfilePatch, biz: Business = Depends(current_business),
         _apply_gstin(db, biz, body.gstin)
     _commit(db)
     return profile_out(biz)
+
+
+class ConfirmGstinIn(BaseModel):
+    gstin: str = Field(max_length=15)
+
+
+@router.post("/gstin/check")
+def check_gstin(user: User = Depends(current_user), biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    require_verified(user)
+    if user.is_demo:
+        raise ApiError(403, "demo_account", "Create a free account to check your own GSTIN.")
+    return profile_out(gst_check.check(db, db.merge(biz)))
+
+
+@router.post("/gstin/confirm")
+def confirm_gstin(body: ConfirmGstinIn, biz: Business = Depends(current_business), db: Session = Depends(get_db)):
+    return profile_out(gst_check.confirm(db, db.merge(biz), body.gstin))

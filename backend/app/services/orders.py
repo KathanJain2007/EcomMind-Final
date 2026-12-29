@@ -116,9 +116,9 @@ def create_listing(db: Session, business_id: int, channel: str, sku: str, title:
 def order_out(o: MarketplaceOrder) -> dict:
     ch = mk.get(o.channel)
     iso = lambda d: d.isoformat() if d else None  # noqa: E731
-    return {"id": o.id, "channel": o.channel, "channelName": ch.name if ch else o.channel, "listingId": o.listing_id,
+    return {"id": o.id, "parcelKey": o.outside_id or o.id, "channel": o.channel, "channelName": ch.name if ch else o.channel, "listingId": o.listing_id,
             "sku": o.sku, "productName": o.product_name, "quantity": o.quantity, "unitPrice": o.unit_price,
-            "grossAmount": o.gross_amount, "commission": o.commission, "fixedFee": o.fixed_fee, "shippingCost": o.shipping_cost,
+            "grossAmount": o.gross_amount, "commission": o.commission, "fixedFee": o.fixed_fee, "shippingCost": o.shipping_cost, "shippingIsReal": o.shipping_estimate is not None,
             "packagingCost": o.packaging_cost, "taxAmount": o.tax_amount, "netProfit": o.net_profit, "status": o.status,
             "customerCity": o.customer_city, "customerState": o.customer_state, "customerPincode": o.customer_pincode,
             "externalOrderId": o.external_order_id, "createdAt": iso(o.created_at), "dispatchedAt": iso(o.dispatched_at),
@@ -138,6 +138,16 @@ def order_money(p: Product, ch: mk.Channel, unit_price: int, quantity: int, gros
     return {"quantity": quantity, "unit_price": unit_price, "unit_cost": p.cost, "gross_amount": gross, "commission": commission,
             "fixed_fee": ch.fixed_fee, "shipping_cost": shipping, "packaging_cost": packaging, "tax_amount": tax,
             "net_profit": gross - tax - p.cost * quantity - commission - shipping - packaging}
+
+
+def set_money(o: MarketplaceOrder, money: dict) -> None:
+    """New amounts for an order that changed. What a booked courier really charged stays."""
+    paid = o.shipping_cost if o.shipping_estimate is not None else None
+    for k, v in money.items():
+        setattr(o, k, v)
+    if paid is not None:
+        o.net_profit += o.shipping_cost - paid
+        o.shipping_estimate, o.shipping_cost = o.shipping_cost, paid
 
 
 def place_order(db: Session, business_id: int, *, channel: str, sku: str, quantity: int, idempotency_key: str,
@@ -212,11 +222,12 @@ WORDS = {"cancel": lambda oid: ("cancellation", f"Order {oid} cancelled"), "retu
          "rto": lambda oid: ("rto", f"Order {oid} came back undelivered")}
 
 
-def transition(db: Session, o: MarketplaceOrder, action: str) -> None:
+def transition(db: Session, o: MarketplaceOrder, action: str, sent: bool = False) -> None:
+    """``sent``: the courier says it already happened, so a missing confirmation can't stop it any more."""
     allowed, target, stamp = TRANSITIONS[action]
     if o.status == target:
         return  # idempotent
-    if action == "dispatch" and o.confirmation == "needed":
+    if action == "dispatch" and o.confirmation == "needed" and not sent:
         raise ApiError(409, "confirmation_needed", "Confirm this cash-on-delivery order with the customer before sending it.")
     res = db.execute(update(MarketplaceOrder).where(MarketplaceOrder.id == o.id, MarketplaceOrder.status.in_(allowed))
                      .values(status=target, **{stamp: _now()}))
@@ -224,8 +235,9 @@ def transition(db: Session, o: MarketplaceOrder, action: str) -> None:
         raise ApiError(409, "invalid_transition", f"An order that is {STATUS_WORDS.get(o.status, o.status)} can't be marked "
                                                           f"{STATUS_WORDS.get(target, target)}.")
     db.refresh(o)
-    from . import whatsapp
+    from . import shipping, whatsapp
     whatsapp.settled(db, o)
+    shipping.settled(db, o)
     ch = mk.get(o.channel)
     if action in WORDS and o.origin != "import":  # imported orders never took stock here
         taken = o.stock_taken if o.stock_taken is not None else [{"sku": o.sku, "locationId": None, "quantity": o.quantity}]
