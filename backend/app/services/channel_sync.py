@@ -17,18 +17,15 @@ from the channel, or a change to stock here (``wake``).
 from __future__ import annotations
 
 import logging
-import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Iterable, Iterator, Optional
 
-import httpx
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from .. import db as dbmod
-from ..config import settings
 from ..errors import ApiError
 from ..integrations import channels, marketplaces as mk
 from ..integrations.channels import base
@@ -38,7 +35,7 @@ from ..models import (
     WebhookEvent, utcnow,
 )
 from ..security import new_id
-from . import connections, imports, intake, push_queue, stock, token_box, unit_economics as ue
+from . import background, connections, imports, intake, push_queue, stock, token_box, unit_economics as ue, whatsapp
 from .ledger import log_activity
 
 log = logging.getLogger("ecommind.channels")
@@ -66,6 +63,7 @@ class Pass:
         self.deadline = time.monotonic() + budget
         self.counts: dict[str, int] = {}
         self.sent: list[str] = []
+        self.ask_customers = False
         self.pause = 0.0  # seconds until something the channel is preparing can be ready
         self.quantities: dict[str, Optional[int]] = {}  # what the channel showed before this pass read its orders
         self.adapter: Adapter
@@ -133,6 +131,7 @@ class Pass:
             self.daily(only="products")  # orders can only be matched to listings EcomMind knows
         self.read_before_sending()
         self.orders()
+        self.contacts()
         self.push("stock")
         self.push("price")
         self.daily()
@@ -189,11 +188,11 @@ class Pass:
                 elif data["kind"] == "customer_request":
                     log_activity(db, c.business_id, agent=name, action="A customer asked what is stored about them", status="warning", ref=c.id,
                                  detail=f"For the orders {name} named, EcomMind keeps the products, amounts, payment type, city, state and pincode. "
-                                        f"It has no name, phone, email or street address. Orders: {', '.join(data.get('orders') or []) or 'none'}."[:1900])
+                                        f"{whatsapp.kept_numbers(db, c, data.get('orders') or [])} It has no name, email or street address. Orders: {', '.join(data.get('orders') or []) or 'none'}."[:1900])
                 elif data["kind"] == "customer_erase":
                     n = connections.erase_customer(db, c, data.get("orders") or [])
                     log_activity(db, c.business_id, agent=name, action="Removed a customer's details", status="info", ref=c.id,
-                                 detail=f"City, state and pincode deleted from {n} orders, as {name} asked.")
+                                 detail=f"City, state, pincode and any phone number deleted from {n} orders, as {name} asked.")
                 elif data["kind"] == "shop_erase" and c.status == "disconnected":  # not if the store has come back since
                     connections.erase_shop(db, c)
                     db.commit()
@@ -235,6 +234,23 @@ class Pass:
                 self._done(db, [eid for eid, _d in rest])
 
     # -------------------------------------------------------------- 2. orders and returns
+
+    def contacts(self) -> None:
+        """The number of a customer who must confirm a risky cash order, read for that one order and nothing else."""
+        while True:
+            with self.open() as (db, c):
+                ask = whatsapp.next_unknown(db, c)
+                ask_id, outside_id = (ask.id, ask.outside_id) if ask else (None, None)
+            if ask_id is None:
+                return
+            self.check_time()
+            try:
+                contact = self.adapter.pull_contact(self.link, outside_id)
+            except Refused:
+                contact = None
+            with self.open() as (db, _c):
+                whatsapp.found(db, ask_id, contact)
+            self.ask_customers = True
 
     def orders(self) -> None:
         saved = self.progress("orders")
@@ -564,6 +580,8 @@ def _run(factory: Factory, connection_id: str, trigger: str, budget: float) -> O
                          f"{mk.CHANNELS[c.channel].name}", status="success", ref=c.id,
                          detail=("; ".join(p.sent[:20]) + (f"; and {len(p.sent) - 20} more" if len(p.sent) > 20 else ""))[:1900])
         db.commit()
+    if p.ask_customers:
+        whatsapp.wake()
     if again:
         return _run(factory, connection_id, trigger, end - time.monotonic()) or status
     return status
@@ -604,23 +622,6 @@ def run_due(factory: Factory, budget: float = BUDGET) -> dict:
 
 
 def wake(connection_ids: Iterable[str]) -> None:
-    """Sync these soon, without making the person or channel that caused it wait.
-
-    On Vercel nothing may run once a request is answered, so this asks our own protected address to do it as a
-    request of its own, and doesn't wait for the answer. Elsewhere a thread does it. If either fails, the next
-    scheduled sync, event or visit to the Selling page catches up."""
-    ids = sorted(set(connection_ids))
-    if not ids:
-        return
-    if settings.cron_secret and settings.public_url.startswith("https://"):
-        for cid in ids:
-            try:
-                with httpx.Client(timeout=httpx.Timeout(5.0, read=0.5), transport=base.transport) as client:
-                    client.post(f"{settings.public_url}/api/cron/channel-sync", params={"connection": cid},
-                                headers={"Authorization": f"Bearer {settings.cron_secret}"})
-            except httpx.ReadTimeout:
-                pass  # it has started, which is all we need to know
-            except httpx.HTTPError as e:
-                log.warning("couldn't start a sync: %s", type(e).__name__)
-        return
-    threading.Thread(target=lambda: [run(dbmod.SessionLocal, cid, "change") for cid in ids], daemon=True).start()
+    """Sync these soon, without making the person or channel that caused it wait."""
+    for cid in sorted(set(connection_ids)):
+        background.start("/api/cron/channel-sync", {"connection": cid}, lambda cid=cid: run(dbmod.SessionLocal, cid, "change"))

@@ -34,9 +34,11 @@ def _public_url() -> str:
     return (url or os.environ.get("FRONTEND_ORIGIN", "http://localhost:3000")).rstrip("/")
 
 
+DEFAULT_SECRET = "dev-insecure-secret-change-me"
+
 @dataclass
 class Settings:
-    secret_key: str = field(default_factory=lambda: os.environ.get("SECRET_KEY", "dev-insecure-secret-change-me"))
+    secret_key: str = field(default_factory=lambda: os.environ.get("SECRET_KEY", DEFAULT_SECRET))
     database_url: str = field(default_factory=lambda: os.environ.get("DATABASE_URL", f"sqlite:///{BACKEND_DIR / 'ecommind.db'}"))
     frontend_origin: str = field(default_factory=lambda: os.environ.get("FRONTEND_ORIGIN", "http://localhost:3000"))
     # Vercel serves only HTTPS, so cookies are Secure there unless explicitly turned off.
@@ -92,6 +94,16 @@ class Settings:
     amazon_app_draft: bool = field(default_factory=lambda: _bool("AMAZON_APP_DRAFT", False))  # until Amazon lists the app
     flipkart_app_id: str = field(default_factory=lambda: os.environ.get("FLIPKART_APP_ID", "").strip())
     flipkart_app_secret: str = field(default_factory=lambda: os.environ.get("FLIPKART_APP_SECRET", "").strip())
+
+    # Asking customers about risky cash orders on WhatsApp (services/whatsapp.py), from EcomMind's own number at Meta.
+    # Until WHATSAPP_OPEN is yes only ADMIN_EMAIL can turn it on, to test. CONNECTION_KEYS encrypts the numbers.
+    whatsapp_token: str = field(default_factory=lambda: os.environ.get("WHATSAPP_TOKEN", "").strip())
+    whatsapp_phone_id: str = field(default_factory=lambda: os.environ.get("WHATSAPP_PHONE_ID", "").strip())
+    whatsapp_app_secret: str = field(default_factory=lambda: os.environ.get("WHATSAPP_APP_SECRET", "").strip())
+    whatsapp_verify_token: str = field(default_factory=lambda: os.environ.get("WHATSAPP_VERIFY_TOKEN", "").strip())
+    whatsapp_open: bool = field(default_factory=lambda: _bool("WHATSAPP_OPEN", False))
+    # Yes only after Shopify has approved EcomMind to read phone numbers (protected customer data, level 2).
+    whatsapp_shopify_phones: bool = field(default_factory=lambda: _bool("WHATSAPP_SHOPIFY_PHONES", False))
 
     agent_timeout_seconds: float = field(default_factory=lambda: float(os.environ.get("AGENT_TIMEOUT_SECONDS", "10")))
 

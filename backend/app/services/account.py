@@ -10,7 +10,7 @@ from datetime import datetime
 from sqlalchemy import LargeBinary, delete, select
 from sqlalchemy.orm import Session
 
-from ..models import AgentRun, AuthSession, Base, Business, EmailVerification, LoginAttempt, Mandate, Negotiation, NegotiationMessage, User
+from ..models import AgentRun, AuthSession, Base, Business, EmailVerification, LoginAttempt, Mandate, Negotiation, NegotiationMessage, User, WhatsAppSettings
 from ..seed import clear_store
 
 README = """Your EcomMind data
@@ -19,6 +19,8 @@ Each CSV file is one kind of record and opens in Excel or Google Sheets.
 - Amounts are whole paise: 125000 means Rs 1,250.00.
 - Times are in UTC. India is 5 hours 30 minutes ahead.
 - Product photos and dispute evidence are listed in stored_files.csv, but the files themselves aren't included.
+- Customers' phone numbers are kept encrypted and aren't included. customer_asks.csv has their last four digits,
+  and where each customer agreed to be messaged.
 """
 
 
@@ -29,7 +31,7 @@ def delete_account(db: Session, user: User) -> None:
     other without one (a deal at its supplier). tests/test_account.py fails if a new table is forgotten."""
     for biz_id in db.scalars(select(Business.id).where(Business.owner_id == user.id)).all():
         clear_store(db, biz_id)
-        for model in (Mandate, AgentRun):
+        for model in (Mandate, AgentRun, WhatsAppSettings):
             db.execute(delete(model).where(model.business_id == biz_id))
         db.execute(delete(Business).where(Business.id == biz_id))
     for model in (AuthSession, EmailVerification):

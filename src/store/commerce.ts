@@ -215,7 +215,7 @@ export function useCommerce({ catalog, addActivity, pauseAgents, enabled }: Comm
   const rejectQueuedAction = useCallback(async (id: string, reason = 'Declined by the seller') => {
     try {
       await api(`/api/approvals/${id}/reject`, { method: 'POST', body: { reason } })
-      store.invalidate('approvals', 'activity', 'escrow')
+      store.invalidate('approvals', 'activity', 'escrow', 'orders')
       toast.info('Request declined', { description: reason })
     } catch (e) {
       toast.error('Couldn’t decline', { description: e instanceof ApiError ? e.message : undefined })

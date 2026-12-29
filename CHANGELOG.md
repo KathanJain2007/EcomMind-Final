@@ -1,5 +1,21 @@
 # Changelog
 
+## Cash orders confirmed on WhatsApp (2026-12-28)
+
+Built and tested against a pretend WhatsApp. No real message has been sent yet: that needs a verified business, a number and an approved template at Meta.
+
+### Added
+- **COD & Returns can ask the customer on WhatsApp** whether they still want a risky cash order, in English or Hindi, with Confirm and Cancel buttons. Off until the seller turns it on, and closed to sellers until the site's owner opens it (`WHATSAPP_OPEN`).
+- **Only customers who agreed are messaged**, and only for Shopify orders and orders recorded by the seller. Amazon, Flipkart and Meesho customers never are. STOP ends messages from every shop.
+- **Confirm releases the order. Cancel goes to the approval queue**, unless the seller turned on automatic cancelling. No answer brings one reminder after 12 hours, then the order returns to the seller. Silence never cancels.
+- **Limits:** sending hours, messages a day and cost a month. When one is reached the order comes back to the seller with the reason.
+- **Results:** messages, answers and estimated cost, and return rates with and without a confirmation once 30 finished orders of each kind exist.
+- **A test message** to the seller's own number, which isn't kept.
+- **Migration 16** adds the WhatsApp tables. Account deletion and export cover them.
+
+### Privacy
+- A customer's number is kept only for an order that is asked about. It is encrypted, shown and exported as its last four digits, never logged, and deleted 30 days after the order closes. The Privacy page says so.
+
 ## Live connections to Shopify, Amazon and Flipkart (2026-12-28)
 
 Built and tested against copies of each channel. No real store has been connected yet: that needs EcomMind to be registered with each channel.

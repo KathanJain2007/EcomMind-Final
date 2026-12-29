@@ -256,7 +256,7 @@ export interface ApprovalQueueItem {
   createdAt: string
   agentName: string
   actionType: 'purchase' | 'repricing' | 'discount' | 'supplier_onboard' | 'marketplace_auth' | 'refund'
-    | 'price_change' | 'bulk_price_change' | 'restock' | 'escrow_lock'
+    | 'price_change' | 'bulk_price_change' | 'restock' | 'escrow_lock' | 'cancel_order'
   title: string
   description: string
   details: Record<string, unknown>

@@ -224,6 +224,8 @@ def transition(db: Session, o: MarketplaceOrder, action: str) -> None:
         raise ApiError(409, "invalid_transition", f"An order that is {STATUS_WORDS.get(o.status, o.status)} can't be marked "
                                                           f"{STATUS_WORDS.get(target, target)}.")
     db.refresh(o)
+    from . import whatsapp
+    whatsapp.settled(db, o)
     ch = mk.get(o.channel)
     if action in WORDS and o.origin != "import":  # imported orders never took stock here
         taken = o.stock_taken if o.stock_taken is not None else [{"sku": o.sku, "locationId": None, "quantity": o.quantity}]

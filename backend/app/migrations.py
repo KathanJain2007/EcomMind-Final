@@ -201,6 +201,10 @@ def _m15_channel_connections(conn: Connection) -> None:
     _add_column(conn, "settlement_lines", "refund_amount", "BIGINT")
 
 
+def _m16_whatsapp(_conn: Connection) -> None:
+    """whatsapp_settings, customer_asks, whatsapp_messages and whatsapp_opt_outs are new tables, which create_all makes."""
+
+
 # From this version on, migrations also run on Postgres: the live database
 # already exists there, so create_all alone can't add columns to it.
 ALL_DIALECTS_FROM = 9
@@ -221,6 +225,7 @@ MIGRATIONS: list[tuple[int, Callable[[Connection], None]]] = [
     (13, _m13_operations),
     (14, _m14_fee_tiers),
     (15, _m15_channel_connections),
+    (16, _m16_whatsapp),
 ]
 
 

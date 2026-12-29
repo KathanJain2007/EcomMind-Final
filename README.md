@@ -76,6 +76,36 @@ anything that sends `Authorization: Bearer <CRON_SECRET>` can call it. `vercel.j
 (03:00 IST), the most the Hobby plan allows. On Pro, change the schedule to `*/5 * * * *`. In between, stores also
 sync when the seller opens Connections or presses **Sync now**, when stock changes, and when Shopify sends an event.
 
+### Confirming cash orders on WhatsApp
+
+Off until all of this is done. Sellers turn it on themselves in **COD & Returns**.
+
+1. At Meta: verify the business, create an app with WhatsApp, add a phone number that isn't used in the WhatsApp app, and
+   add a payment method. Meta bills **you**, the site's owner, for every delivered message, not the sellers. Its India
+   price from 1 October 2026 is ₹0.115 a utility message before tax. Each seller's monthly limit is ₹500 at most.
+2. In WhatsApp Manager create the template `cod_order_check`, category **Utility**, with **named** variables `shop`, `item`
+   and `amount`, no header, and two quick-reply buttons. Submit both languages and wait for approval:
+
+   | | English (`en`) | Hindi (`hi`) |
+   |---|---|---|
+   | Body | Hello from {{shop}}. You ordered {{item}} and chose to pay {{amount}} in cash on delivery. Please tell us if we should send it. | नमस्ते, यह संदेश {{shop}} की ओर से है। आपने {{item}} ऑर्डर किया है और डिलीवरी पर {{amount}} नकद देना चुना है। कृपया बताएं कि हम इसे भेजें या नहीं। |
+   | Footer | Sent through EcomMind. Reply STOP to end messages. | EcomMind के ज़रिए भेजा गया। बंद करने के लिए STOP लिखें। |
+   | Buttons | Confirm, Cancel | पुष्टि करें, रद्द करें |
+
+   The wording is also in `backend/app/integrations/whatsapp.py`, for the preview. Change both together.
+3. In Vercel add `WHATSAPP_TOKEN` (a permanent system-user token), `WHATSAPP_PHONE_ID`, `WHATSAPP_APP_SECRET` and
+   `WHATSAPP_VERIFY_TOKEN` (any long random text), plus `SECRET_KEY`, `CONNECTION_KEYS` and `CRON_SECRET` if they aren't there yet. Redeploy. Changing
+   `SECRET_KEY` later makes EcomMind forget who replied STOP.
+4. In the Meta app set the webhook to `<your address>/api/whatsapp/events` with the same verify token, and subscribe to **messages**.
+5. Sign in as `ADMIN_EMAIL`, send yourself a test from COD & Returns and tap both buttons. Then set `WHATSAPP_OPEN=true` for everyone.
+
+Shopify orders also need Shopify's approval to read customers' phone numbers (protected customer data). Set
+`WHATSAPP_SHOPIFY_PHONES=true` after that.
+
+`GET /api/cron/whatsapp` sends what is due. `vercel.json` calls it once a day at 05:30 UTC (11:00 IST), which is all the
+free Vercel plan allows, and it also runs when a seller records an order or opens COD & Returns. For reminders after 12 hours to be on time,
+call it every 10 to 15 minutes with `Authorization: Bearer <CRON_SECRET>`, from Vercel Pro or another scheduler.
+
 ## Tests
 
 ```bash

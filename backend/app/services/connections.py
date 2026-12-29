@@ -18,11 +18,11 @@ from ..errors import ApiError
 from ..integrations import channels, marketplaces as mk
 from ..integrations.channels.base import AccessLost, Adapter, ChannelError, Grant, Item, Link
 from ..models import (
-    Business, ChannelAuthState, ChannelConnection, ChannelItem, ChannelPush, HeldOrder, MarketplaceListing, MarketplaceOrder, Product, SyncRun, User,
-    WebhookEvent, utcnow,
+    Business, ChannelAuthState, ChannelConnection, ChannelItem, ChannelPush, CustomerAsk, HeldOrder, MarketplaceListing, MarketplaceOrder, Product, SyncRun, User,
+    WebhookEvent, WhatsAppMessage, utcnow,
 )
 from ..security import new_id, token_hash
-from . import intake, orders, push_queue, stock, token_box
+from . import intake, orders, push_queue, stock, token_box, whatsapp
 from .ledger import log_activity
 
 STATE_MINUTES = 10
@@ -421,6 +421,9 @@ def runs_out(db: Session, c: ChannelConnection, limit: int = 10) -> list[dict]:
 def erase_shop(db: Session, c: ChannelConnection) -> None:
     """The channel asks for everything about a shop that removed EcomMind to be deleted. Daily sales totals stay:
     they are the seller's own figures here and name no order or customer."""
+    db.execute(delete(WhatsAppMessage).where(WhatsAppMessage.ask_id.in_(select(CustomerAsk.id).where(
+        CustomerAsk.business_id == c.business_id, CustomerAsk.channel == c.channel, CustomerAsk.outside_id.is_not(None)))))
+    db.execute(delete(CustomerAsk).where(CustomerAsk.business_id == c.business_id, CustomerAsk.channel == c.channel, CustomerAsk.outside_id.is_not(None)))
     db.execute(delete(MarketplaceOrder).where(MarketplaceOrder.business_id == c.business_id, MarketplaceOrder.channel == c.channel,
                                               MarketplaceOrder.outside_id.is_not(None)))
     log_activity(db, c.business_id, agent=mk.CHANNELS[c.channel].name, status="info", action=f"Deleted the data from {c.shop_name or c.shop_id}",
@@ -429,7 +432,7 @@ def erase_shop(db: Session, c: ChannelConnection) -> None:
 
 
 def erase_customer(db: Session, c: ChannelConnection, outside_ids: list[str]) -> int:
-    """Remove the place an order was sent to. EcomMind keeps no name, phone, email or street address."""
+    """Remove the place an order was sent to and the customer's number. EcomMind keeps no name, email or street address."""
     if not outside_ids:
         return 0
     rows = db.scalars(select(MarketplaceOrder).where(MarketplaceOrder.business_id == c.business_id, MarketplaceOrder.channel == c.channel,
@@ -437,6 +440,9 @@ def erase_customer(db: Session, c: ChannelConnection, outside_ids: list[str]) ->
     for o in rows:
         o.customer_city = o.customer_state = o.customer_pincode = None
         o.risk_reasons = None
+    for a in db.scalars(select(CustomerAsk).where(CustomerAsk.business_id == c.business_id, CustomerAsk.channel == c.channel,
+                                                  CustomerAsk.outside_id.in_(outside_ids))):
+        whatsapp.erase_number(db, a)
     for h in db.scalars(select(HeldOrder).where(HeldOrder.connection_id == c.id, HeldOrder.outside_id.in_(outside_ids))):
         h.data = {**h.data, "pincode": None, "city": None, "state": None}
     return len(rows)

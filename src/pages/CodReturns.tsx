@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { AlertTriangle, Banknote, Check, CheckCircle2, Loader2, MapPin, PackageX, PhoneCall, RotateCcw, Trash2, Truck } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, ApiError, type ApiCod, type ApiCodOrder, type ApiDeliveryIssue } from '@/lib/api'
+import { api, ApiError, type ApiCod, type ApiCodOrder, type ApiDeliveryIssue, type ApiWhatsApp } from '@/lib/api'
 import { cx, formatDate, formatDateTime, formatPaise } from '@/lib/format'
 import { useApiQuery, useDataStore } from '@/store/DataStore'
 import { EmptyState, MetricCard, PageHeader, PanelError, StatusBadge } from '@/components/common'
 import { RiskBadge, RiskReasons } from '@/components/cod/Risk'
+import { AskStatus, WhatsAppResults, WhatsAppSettings } from '@/components/cod/WhatsApp'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -23,6 +24,8 @@ export default function CodReturns() {
   const store = useDataStore()
   const q = useApiQuery<ApiCod>('/api/cod', ['orders', 'analytics'])
   const d = q.data
+  const w = useApiQuery<ApiWhatsApp>('/api/cod/whatsapp', ['orders', 'mandate']).data
+  const asking = !!w && (w.available || w.enabled)
   const [busy, setBusy] = useState<string | null>(null)
   const [failing, setFailing] = useState<ApiCodOrder | null>(null)
   const [failure, setFailure] = useState({ reason: 'customer_unavailable', note: '' })
@@ -76,7 +79,7 @@ export default function CodReturns() {
           <Card className="card-surface">
             <CardContent className="p-5">
               <h2 className="text-[15px] font-semibold">Confirm before shipping</h2>
-              <p className="mb-3 mt-0.5 text-xs text-muted-foreground">Call or message the customer yourself, then record the answer. EcomMind doesn’t contact them.</p>
+              <p className="mb-3 mt-0.5 text-xs text-muted-foreground">{w?.enabled ? 'EcomMind asks customers who agreed to WhatsApp messages. For the others, call them yourself and record the answer.' : 'Call or message the customer yourself, then record the answer. EcomMind doesn’t contact them.'}</p>
               {q.loading && <Skeleton className="h-24" />}
               {d && waiting.length === 0 && <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">No orders are waiting.</p>}
               <ul className="space-y-2.5">
@@ -84,6 +87,7 @@ export default function CodReturns() {
                   <li key={o.id} className="rounded-xl border border-border bg-secondary/30 p-3.5">
                     <div className="flex flex-wrap items-start justify-between gap-2">{orderLine(o)}<RiskBadge level={o.riskLevel} score={o.riskScore} /></div>
                     <RiskReasons reasons={o.riskReasons} className="mt-2" />
+                    <AskStatus ask={o.ask} className="mt-2" />
                     <div className="mt-3 flex flex-wrap gap-2">
                       <Button size="sm" className="btn-glow border-0 text-white" disabled={!!busy} onClick={() => run(o.id, 'Order confirmed', () => api(`/api/cod/orders/${o.id}/confirm`, { method: 'POST' }))}>
                         {busy === o.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Check className="h-3.5 w-3.5" aria-hidden />} Customer confirmed
@@ -123,6 +127,8 @@ export default function CodReturns() {
             </CardContent>
           </Card>
 
+          {asking && <WhatsAppResults data={w} />}
+
           <Card className="card-surface">
             <CardContent className="p-5">
               <h2 className="text-[15px] font-semibold">Other open orders to watch</h2>
@@ -133,7 +139,7 @@ export default function CodReturns() {
               <ul className="divide-y divide-border">
                 {open.map((o) => (
                   <li key={o.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                    <div className="min-w-0">{orderLine(o)}<p className="text-[11px] text-muted-foreground">{o.status === 'dispatched' ? 'In transit' : 'Not shipped yet'} · {formatDateTime(o.createdAt)}</p></div>
+                    <div className="min-w-0">{orderLine(o)}<p className="text-[11px] text-muted-foreground">{o.status === 'dispatched' ? 'In transit' : 'Not shipped yet'} · {formatDateTime(o.createdAt)}</p>{o.ask?.state === 'confirmed' && <AskStatus ask={o.ask} className="mt-1" />}</div>
                     <div className="flex flex-wrap items-center gap-2">
                       <RiskBadge level={o.riskLevel} score={o.riskScore} />
                       {o.status === 'dispatched' && !d?.issues.some((i) => i.order.id === o.id) && (
@@ -148,6 +154,7 @@ export default function CodReturns() {
         </div>
 
         <div className="space-y-4">
+          {asking && <WhatsAppSettings data={w} />}
           <Card className="card-surface">
             <CardContent className="space-y-4 p-5">
               <div className="flex items-center gap-2 text-[15px] font-semibold"><MapPin className="h-4 w-4 text-brand-soft" aria-hidden /> Pincode rules</div>
