@@ -193,7 +193,7 @@ export default function Payouts() {
           )}
         </>
       )}
-      {r && <p className="mt-4 flex items-start gap-2 text-[11px] leading-relaxed text-muted-foreground"><Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /><span>{r.method} Reports come from the files you upload; no marketplace is connected.</span></p>}
+      {r && <p className="mt-4 flex items-start gap-2 text-[11px] leading-relaxed text-muted-foreground"><Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /><span>{r.method} Reports come from the files you upload. A connected Amazon account also sends its settlement reports by itself. Flipkart and Shopify don’t, so keep uploading Flipkart’s file.</span></p>}
     </div>
   )
 }

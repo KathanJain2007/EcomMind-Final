@@ -57,6 +57,7 @@ class Grant:
     shop_id: str = ""
     shop_name: str = ""
     details: dict = field(default_factory=dict)
+    items: list = field(default_factory=list)  # some of its item ids, when the channel doesn't say which account this is
 
 
 @dataclass
@@ -131,6 +132,7 @@ class Return:
 class Page:
     rows: list
     next: Optional[str] = None  # hand this back to get the page after it
+    wait: float = 0  # seconds until the next page can be ready, when the channel still has to prepare it
 
 
 @dataclass
@@ -187,7 +189,11 @@ class Adapter:
     orders_every = timedelta(0)  # shortest time between two reads of the order list
     push_batch = 10
     guards_stock = False  # can refuse a stock push when the quantity there has changed since it was read
-    steps: tuple[str, ...] = ()  # what it can do beyond listings, orders and updates: returns, warehouse, settlements, fees
+    names_account = True  # says which account was connected; otherwise it is recognised by its items
+    gives_place = True  # says which pincode an order goes to, which COD risk scoring needs
+    # What it can do beyond listings, orders and updates: returns, follow, warehouse, settlements,
+    # fees, returns_report (returns that the channel prepares as a report, read once a day).
+    steps: tuple[str, ...] = ()
 
     def configured(self) -> bool:
         raise NotImplementedError
@@ -223,11 +229,26 @@ class Adapter:
     def pull_order(self, link: Link, outside_id: str) -> Optional[Order]:
         raise NotImplementedError
 
+    def pull_known(self, link: Link, outside_ids: list[str]) -> list[Order]:
+        """These orders as they stand now. For adapters with the step "follow", which can't list what changed."""
+        raise NotImplementedError
+
     def pull_returns(self, link: Link, since: datetime, page: Optional[str]) -> Page:
         return Page([])
 
     def read_stock(self, link: Link, items: list[Push]) -> dict[str, int]:
         return {}
+
+    @staticmethod
+    def spread(levels: dict[str, int], value: int) -> dict[str, int]:
+        """What each location should hold so the total is ``value``: the first one (Shopify's oldest) takes the change, and
+        the others only when that one can't give enough."""
+        new, order = dict(levels), sorted(levels, key=lambda k: (len(k), k))
+        new[order[0]] += value - sum(levels.values())
+        for a, b in zip(order, order[1:]):
+            if new[a] < 0:
+                new[a], new[b] = 0, new[b] + new[a]
+        return new
 
     def push_stock(self, link: Link, items: list[Push]) -> list[Pushed]:
         raise NotImplementedError

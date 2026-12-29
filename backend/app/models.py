@@ -766,6 +766,7 @@ class SettlementLine(Base):
     settlement_ref: Mapped[str] = mapped_column(String(80), default="")
     settled_on: Mapped[Optional[date]] = mapped_column(Date)
     sale_amount: Mapped[Optional[int]] = mapped_column(BigInteger)  # paise, GST included
+    refund_amount: Mapped[Optional[int]] = mapped_column(BigInteger)  # of the sale, given back to the customer
     commission: Mapped[Optional[int]] = mapped_column(BigInteger)
     fixed_fee: Mapped[Optional[int]] = mapped_column(BigInteger)
     shipping_fee: Mapped[Optional[int]] = mapped_column(BigInteger)

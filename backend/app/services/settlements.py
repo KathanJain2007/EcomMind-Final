@@ -6,8 +6,8 @@ Expected payout for a delivered order, from the amounts stored on it when it was
   − 18% GST on those fees − TCS (0.5% of the value before GST) − TDS (0.1% of the sale value)
 
 A returned or undelivered order is refunded, so only the fixed fee, shipping both ways and their GST
-are expected as a deduction. Payout reports come from uploaded files (services/imports.py);
-no marketplace is connected. A figure the report leaves out is not checked.
+are expected as a deduction. After a partial refund, the percentage fees and tax are expected on what the customer kept.
+Payout reports come from uploaded files (services/imports.py), or from Amazon itself while an account is connected. A figure the report leaves out is not checked.
 
 TCS and TDS are tax credits, not fees: a difference there is shown, but it is never part
 of the amount to claim from the marketplace.
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Optional
 
 from sqlalchemy import select
@@ -50,6 +51,20 @@ def expected(o: MarketplaceOrder) -> dict:
     tds = round(o.gross_amount * mk.TDS_PCT / 100) if c.deducts_tax else 0
     return {"sale": o.gross_amount, "commission": o.commission, "shipping": shipping, "gstOnFees": gst, "tcs": tcs, "tds": tds,
             "net": o.gross_amount - o.commission - shipping - gst - tcs - tds}
+
+
+def _less_refund(exp: dict, refund: int, fixed: int) -> dict:
+    """The expected payout once part of the sale has been given back: percentage fees and tax shrink with it, and the
+    fixed fee and shipping stay."""
+    refund = min(refund, exp["sale"])
+    if refund <= 0:
+        return exp
+    sale = exp["sale"] - refund
+    part = lambda v: round(v * sale / exp["sale"])  # noqa: E731
+    commission, tcs, tds = fixed + part(exp["commission"] - fixed), part(exp["tcs"]), part(exp["tds"])
+    gst = round((commission + exp["shipping"]) * mk.FEE_GST_PCT / 100)
+    return {**exp, "sale": sale, "commission": commission, "tcs": tcs, "tds": tds, "gstOnFees": gst,
+            "net": sale - commission - exp["shipping"] - gst - tcs - tds}
 
 
 def _sum(values: list[Optional[int]]) -> Optional[int]:
@@ -129,6 +144,11 @@ def reconcile(db: Session, business_id: int, days: int, channel: Optional[str] =
         c = mk.CHANNELS[first.channel]
         exp = {k: sum(expected(o)[k] for o in orders) for k in ("sale", "commission", "shipping", "gstOnFees", "tcs", "tds", "net")}
         got = paid.get(key)
+        whole = [o for o in orders if o.status not in (*SENT_BACK, "cancelled")]
+        stated = _sum([x.refund_amount for x in got]) if got else None
+        # A report's refund covers the whole order, so leave out the products that are already counted as sent back.
+        refund = (stated - sum(o.gross_amount for o in orders if o.status in SENT_BACK)) if stated else sum(o.refunded_amount or 0 for o in whole)
+        exp = _less_refund(exp, refund, sum(o.fixed_fee or 0 for o in whole))
         delivered = [o.delivered_at for o in orders if o.status == "delivered" and o.delivered_at]
         due = (max(delivered).astimezone(metrics.IST).date() + timedelta(days=c.payout_days)) if delivered else None
         if got:
@@ -217,19 +237,19 @@ def widen(rows: list[dict[str, str]]) -> list[dict[str, str]]:
     Its rows are matched by words in the description, so a charge with an unknown name lands in "other"."""
     if not rows or not {"order_id", "amount_type", "amount_description", "revenue"} <= set(rows[0]):
         return rows
-    out: dict[tuple[str, str], dict[str, float]] = {}
+    out: dict[tuple[str, str], dict[str, Decimal]] = {}
     meta: dict[tuple[str, str], dict[str, str]] = {}
     deposit = {r.get("settlement_id", ""): r["settlement_date"] for r in rows if r.get("settlement_date")}
     for r in rows:
         if not r["order_id"]:
             continue  # settlement header, advertising, storage: not about one order
         try:
-            amount = float(r["revenue"].replace(",", ""))
-        except ValueError:
+            amount = Decimal(r["revenue"].replace(",", ""))
+        except InvalidOperation:
             continue
         sid = r.get("settlement_id", "")
         key = (r["order_id"], sid)
-        t = out.setdefault(key, defaultdict(float))
+        t = out.setdefault(key, defaultdict(Decimal))
         meta.setdefault(key, {"channel": "amazon", "settlement_id": sid, "settlement_date": deposit.get(sid, "")})
         what = f"{r['amount_type']} {r['amount_description']}".lower()
         t["net_payout"] += amount
@@ -239,6 +259,8 @@ def widen(rows: list[dict[str, str]]) -> list[dict[str, str]]:
             t["tds"] -= amount
         elif "price" in r["amount_type"].lower() or "promotion" in r["amount_type"].lower():
             t["sale_amount"] += amount
+            if r.get("transaction_type", "").strip().lower() == "refund":
+                t["refund_amount"] -= amount
         elif "tax" in what or "gst" in what:
             t["gst_on_fees"] -= amount
         elif "commission" in what or "referral" in what:

@@ -80,6 +80,10 @@ class Settings:
     connection_keys: str = field(default_factory=lambda: os.environ.get("CONNECTION_KEYS", "").strip())
     # Where channels send people and events back to. Must match the address registered with each channel.
     public_url: str = field(default_factory=lambda: _public_url())
+    # Channels every seller may connect. Leave one out until it has approved EcomMind: until then only ADMIN_EMAIL can
+    # connect it, to test, and the site says "File import" for it.
+    open_channels: tuple[str, ...] = field(default_factory=lambda: tuple(
+        c.strip().lower() for c in os.environ.get("OPEN_CHANNELS", "").split(",") if c.strip()))
     shopify_client_id: str = field(default_factory=lambda: os.environ.get("SHOPIFY_CLIENT_ID", "").strip())
     shopify_client_secret: str = field(default_factory=lambda: os.environ.get("SHOPIFY_CLIENT_SECRET", "").strip())
     amazon_app_id: str = field(default_factory=lambda: os.environ.get("AMAZON_APP_ID", "").strip())

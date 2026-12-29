@@ -610,3 +610,15 @@ def test_a_database_from_before_connections_is_upgraded(tmp_path):
     look = inspect(eng)
     for t in Base.metadata.sorted_tables:
         assert {c.name for c in t.columns} <= {c["name"] for c in look.get_columns(t.name)}, t.name
+
+
+def test_a_channel_is_open_to_sellers_only_once_the_owner_says_so(seller, shop, monkeypatch):
+    monkeypatch.setattr(settings, "open_channels", ())
+    assert seller.get("/api/channels").json() == {"live": []}
+    assert (view(seller)["label"], view(seller)["canConnect"]) == ("File import", False)
+    assert seller.post("/api/channels/shopify/connect", json={"shop": "x"}).status_code == 503
+    monkeypatch.setattr("app.services.connections.is_admin", lambda user: True)
+    assert (view(seller)["label"], view(seller)["canConnect"]) == ("Live sync", True)
+    connect(seller)
+    monkeypatch.setattr(settings, "open_channels", ("shopify",))
+    assert seller.get("/api/channels").json() == {"live": ["shopify"]} and view(seller, "meesho")["label"] == "File import"

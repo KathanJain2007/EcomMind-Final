@@ -61,6 +61,21 @@ from competitor prices. What it may do on its own follows the seller's autonomy 
 suggests, level 2 sends everything for approval, and level 3 acts inside the mandate limits. Sellers
 can also press **Run check now** on the Overview page (`POST /api/agent/runs`).
 
+### Live connections to stores
+
+Sellers can connect Shopify, Amazon and Flipkart from **Selling → Connections**. Meesho and Instagram use file import.
+
+1. Register EcomMind as an app with the channel. Use `https://<site>/api/channels/<channel>/callback` as the address it
+   returns to. For Shopify, also set the three privacy webhooks to `https://<site>/api/channels/shopify/events`.
+2. Add `CONNECTION_KEYS`, `CRON_SECRET` and the channel's app keys in Vercel (`backend/.env.example` explains each), then redeploy.
+3. Sign in as `ADMIN_EMAIL` and connect a test store. Nobody else can connect the channel yet.
+4. Once the channel has approved EcomMind, add it to `OPEN_CHANNELS`. The site then says "Live sync" for it.
+
+`GET /api/cron/channel-sync` syncs whatever is due, stops before the 60-second limit and picks up where it left off, so
+anything that sends `Authorization: Bearer <CRON_SECRET>` can call it. `vercel.json` calls it once a day at 21:30 UTC
+(03:00 IST), the most the Hobby plan allows. On Pro, change the schedule to `*/5 * * * *`. In between, stores also
+sync when the seller opens Connections or presses **Sync now**, when stock changes, and when Shopify sends an event.
+
 ## Tests
 
 ```bash

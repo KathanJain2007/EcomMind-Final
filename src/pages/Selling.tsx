@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import {
   AlertTriangle, Calculator, CheckCircle2,
-  Layers, Loader2, Pause, Play, Plus, RefreshCw,
+  Layers, Loader2, Pause, Play, Plug, Plus, RefreshCw,
   Search, ShieldCheck, ShoppingBag,
   Sparkles, Tag,
 } from 'lucide-react'
@@ -27,13 +27,15 @@ import { ChannelPricingDialog } from '@/components/selling/ChannelPricingDialog'
 import { RiskBadge, RiskReasons } from '@/components/cod/Risk'
 import { ProfitCalculator } from '@/components/selling/ProfitCalculator'
 import { ListingCommissionDialog } from '@/components/selling/ListingCommissionDialog'
+import { Connections } from '@/components/selling/Connections'
+import type { ChannelConnection } from '@/lib/channels'
 import { commissionText } from '@/lib/finance'
 
 type ChannelId = 'amazon' | 'flipkart' | 'meesho' | 'shopify' | 'instagram'
 
 interface ApiMarketplace {
   id: ChannelId; name: string; commissionPct: number; zeroCommissionUpTo: number | null; fixedFee: number; shippingPerUnit: number
-  connection: 'connected' | 'credentials_only' | 'not_connected'; connectionNote: string
+  connection: ChannelConnection
   listings: number; revenue: number; orders: number; units: number; pendingOrders: number
 }
 interface ApiListing {
@@ -42,7 +44,7 @@ interface ApiListing {
   price: number; ownPrice: boolean; cataloguePrice: number; mrp: number | null; /** stock = what this channel can sell; totalStock = every location */ stock: number; totalStock: number; status: 'active' | 'paused' | 'out_of_stock'; listingStatus: 'active' | 'paused'
   ordersCount: number; unitsSold: number; revenue: number
   /** ordersCount, unitsSold and revenue cover the same 30 full days as the channel cards. The commission at this price; ownCommissionPct = the seller set one for this listing. */
-  commissionPct: number; ownCommissionPct: number | null
+  commissionPct: number; ownCommissionPct: number | null; /** 'channel' = the marketplace's own estimate for this listing */ commissionSource: 'channel' | null
 }
 interface ApiOrder {
   id: string; channel: ChannelId; channelName: string; sku: string; productName: string; quantity: number
@@ -50,7 +52,7 @@ interface ApiOrder {
   status: 'confirmed' | 'dispatched' | 'delivered' | 'cancelled' | 'returned' | 'rto'
   paymentMethod: 'cod' | 'prepaid' | null; riskScore: number | null; riskLevel: OrderRisk['level'] | null; confirmation: 'needed' | 'confirmed' | null; origin: string
   customerCity: string | null; customerState: string | null; customerPincode: string | null; externalOrderId: string | null
-  createdAt: string
+  createdAt: string; issue: 'oversold' | null; fulfilledBy: 'seller' | 'channel'; returnedUnits: number; /** the channel decides this order's status */ managed: boolean
 }
 interface ApiOrderSummary { orders: number; units: number; grossRevenue: number; commission: number; unitsDelivered: number; netProfit: number; netMarginPct: number | null }
 interface ApiMovement { id: number; sku: string; productName: string; delta: number; resultingStock: number; kind: string; channel: string | null; reason: string; createdAt: string }
@@ -67,7 +69,7 @@ const NEXT_ACTIONS: Record<ApiOrder['status'], Array<{ action: 'dispatch' | 'del
 }
 const STATUS_LABEL: Partial<Record<ApiOrder['status'], string>> = { rto: 'Sent back (RTO)' }
 const MOVEMENT_LABEL: Record<string, string> = {
-  sale: 'Sale', cancellation: 'Order cancelled', return: 'Customer return', restock_receipt: 'Supplier delivery',
+  sale: 'Sale', sync: 'Marketplace’s own count', cancellation: 'Order cancelled', return: 'Customer return', restock_receipt: 'Supplier delivery',
   adjustment: 'Manual adjustment', rto: 'Undelivered, sent back', transfer: 'Moved between locations', bundle: 'Bundle stock', opening: 'Opening stock', import: 'Import',
 }
 
@@ -92,7 +94,7 @@ export default function Selling() {
 
   // Filters. ?tab=profit (command palette) opens a tab directly.
   const [params, setParams] = useSearchParams()
-  const TAB_IDS = ['listings', 'orders', 'pricing', 'movements', 'profit']
+  const TAB_IDS = ['listings', 'orders', 'connections', 'pricing', 'movements', 'profit']
   const [activeTab, setActiveTabState] = useState(() => (TAB_IDS.includes(params.get('tab') ?? '') ? params.get('tab')! : 'listings'))
   const setActiveTab = (tab: string) => {
     setActiveTabState(tab)
@@ -221,6 +223,20 @@ export default function Selling() {
     }
   }
 
+  /** An oversold order: its units can be set aside once there is stock again. */
+  const takeStock = async (o: ApiOrder) => {
+    setBusyOrder(o.id)
+    try {
+      await api(`/api/orders/${o.id}/stock/take`, { method: 'POST' })
+      toast.success(`${o.quantity} × ${o.productName} set aside for order ${o.externalOrderId ?? o.id}`)
+    } catch (e) {
+      toast.error('Stock not taken', { description: e instanceof ApiError ? e.message : undefined })
+    } finally {
+      setBusyOrder(null)
+      refreshCommerce()
+    }
+  }
+
   const [repricing, setRepricing] = useState(false)
   // Slider positions while dragging; saved to the mandate when released.
   const [ruleDraft, setRuleDraft] = useState<Partial<Pick<PricingRuleConfig, 'minNetMarginPct' | 'maxDiscountPct' | 'maxPriceChangePct'>>>({})
@@ -268,7 +284,7 @@ export default function Selling() {
     <div className="space-y-6">
       <PageHeader
         title="Multi-Marketplace Selling & Dynamic Pricing"
-        subtitle="Sell at one price or set a price for each channel, from one shared stock pool. Orders are recorded here; no marketplace API is connected."
+        subtitle="Sell at one price or set a price for each channel, from one shared stock pool."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -310,10 +326,9 @@ export default function Selling() {
                 <span className="text-xs font-bold text-foreground">{m.name}</span>
                 <Badge
                   variant="outline"
-                  title={m.connectionNote}
-                  className={cx('text-[9px] px-1.5 py-0', m.connection === 'connected' ? 'text-success border-success/30' : 'text-muted-foreground border-border')}
+                  className={cx('text-[9px] px-1.5 py-0', m.connection.status === 'active' ? 'text-success border-success/30' : m.connection.status === 'reconnect' ? 'text-warning border-warning/30' : 'text-muted-foreground border-border')}
                 >
-                  {m.connection === 'connected' ? 'API connected' : 'Recorded manually'}
+                  {m.connection.status === 'active' ? 'Connected' : m.connection.status === 'reconnect' ? 'Connect again' : m.connection.mode === 'live' ? 'Not connected' : m.connection.label}
                 </Badge>
               </div>
               <div className="pt-1">
@@ -357,6 +372,10 @@ export default function Selling() {
             <ShoppingBag className="h-3.5 w-3.5" />
             <span>Sales & Orders</span>
             <Badge variant="secondary" className="text-[10px] px-1.5 py-0">{marketplaceOrders.length}</Badge>
+          </TabsTrigger>
+          <TabsTrigger value="connections" className="gap-2 text-xs">
+            <Plug className="h-3.5 w-3.5" />
+            <span>Connections</span>
           </TabsTrigger>
           <TabsTrigger value="pricing" className="gap-2 text-xs">
             <Tag className="h-3.5 w-3.5 text-brand-soft" />
@@ -420,7 +439,7 @@ export default function Selling() {
                     </TableCell>
                     <TableCell className="tabular text-xs whitespace-nowrap">
                       <button type="button" onClick={() => setCommissionOf(l)} className="font-semibold underline decoration-dotted underline-offset-4 hover:text-brand-soft" aria-label={`Change the commission for ${l.productName} on ${l.channelName}`}>{l.commissionPct}%</button>
-                      <span className="block text-[10px] text-muted-foreground">{l.ownCommissionPct != null ? 'This listing’s rate' : 'Channel rate'}</span>
+                      <span className="block text-[10px] text-muted-foreground">{l.commissionSource === 'channel' ? `${l.channelName}’s estimate` : l.ownCommissionPct != null ? 'This listing’s rate' : 'Channel rate'}</span>
                     </TableCell>
                     <TableCell className="tabular text-xs whitespace-nowrap">
                       <span className={cx('font-semibold', l.stock <= 15 ? 'text-danger' : 'text-foreground')}>{l.stock} units</span>
@@ -514,6 +533,7 @@ export default function Selling() {
                     <TableCell className="text-xs">
                       <p className="font-medium text-foreground">{o.productName}</p>
                       <p className="text-[11px] text-muted-foreground">{o.quantity} unit(s) · SKU {o.sku} · {money(o.unitPrice)} each</p>
+                      {o.issue === 'oversold' && <p className="text-[11px] font-medium text-danger">Oversold: no stock taken</p>}
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
                       {[o.customerCity, o.customerState].filter(Boolean).join(', ') || '—'}{o.customerPincode ? ` · ${o.customerPincode}` : ''}
@@ -527,10 +547,14 @@ export default function Selling() {
                     <TableCell className="whitespace-nowrap">
                       <Badge variant="outline" className={cx('text-[10px] uppercase', o.status === 'cancelled' || o.status === 'returned' || o.status === 'rto' ? 'text-muted-foreground' : o.status === 'delivered' ? 'text-success border-success/30' : '')}>{STATUS_LABEL[o.status] ?? o.status}</Badge>
                       {o.origin === 'import' && <span className="mt-0.5 block text-[10px] text-muted-foreground">Imported</span>}
+                      {o.fulfilledBy === 'channel' && <span className="mt-0.5 block text-[10px] text-muted-foreground">Shipped by {o.channelName}</span>}
+                      {o.returnedUnits > 0 && o.returnedUnits < o.quantity && <span className="mt-0.5 block text-[10px] text-muted-foreground">{o.returnedUnits} of {o.quantity} came back</span>}
                       {o.confirmation === 'needed' && o.status === 'confirmed' && <Link to="/cod" className="mt-0.5 block text-[10px] font-medium text-warning hover:underline">Waiting for customer</Link>}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-right">
-                      {busyOrder === o.id ? <Loader2 className="ml-auto h-3.5 w-3.5 animate-spin" /> : NEXT_ACTIONS[o.status].map((a) => (
+                      {busyOrder === o.id ? <Loader2 className="ml-auto h-3.5 w-3.5 animate-spin" />
+                        : o.issue === 'oversold' ? <Button variant="outline" size="sm" className="h-7 text-[11px]" onClick={() => takeStock(o)}>Take from stock</Button>
+                        : o.managed ? <span className="text-[10px] text-muted-foreground">Follows {o.channelName}</span> : NEXT_ACTIONS[o.status].map((a) => (
                         <Button key={a.action} variant="ghost" size="sm" className={cx('h-7 text-[11px]', a.action === 'cancel' && 'text-muted-foreground')} onClick={() => orderAction(o, a.action)}>{a.label}</Button>
                       ))}
                     </TableCell>
@@ -539,13 +563,17 @@ export default function Selling() {
                 {ordersQ.data && marketplaceOrders.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={9} className="py-12 text-center text-xs text-muted-foreground">
-                      No orders yet. Use "Record Order" when a channel sells something; stock is taken from the shared pool immediately.
+                      No orders yet. Connect a store, import an order file, or use "Record Order". Recorded orders take stock from the shared pool immediately.
                     </TableCell>
                   </TableRow>
                 )}
               </TableBody>
             </Table>
           </div>
+        </TabsContent>
+
+        <TabsContent value="connections">
+          {marketsQ.data && <Connections channels={marketplaces} onShowOrders={() => setActiveTab('orders')} />}
         </TabsContent>
 
         {/* TAB 3: AI Dynamic Pricing & Safeguards */}

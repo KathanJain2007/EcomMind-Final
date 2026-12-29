@@ -6,6 +6,7 @@ import payoutShot from '@/assets/landing/payouts-order.webp'
 import profitShot from '@/assets/landing/profit-steps.webp'
 import { cx } from '@/lib/format'
 import { SectionDecor, type SectionDecorItem } from './BackgroundDecor'
+import { ChannelModes } from '@/components/ChannelModes'
 import { Reveal } from './Reveal'
 
 function Feature({ icon: Icon, title, children, visual, className, index }: {
@@ -85,6 +86,7 @@ export default function Features() {
           <p className="lp-eyebrow">What you can do today</p>
           <h2 id="features-title" className="lp-heading">Know what you&apos;re owed, what you earn and <span className="lp-accent">what to order next.</span></h2>
           <p className="mt-4 max-w-2xl text-muted-foreground">All of this works from the files you upload. No marketplace login needed.</p>
+          <ChannelModes className="mt-5" />
         </Reveal>
 
         <div className="mt-10 grid gap-4 lg:grid-cols-12" onPointerMove={moveCardGlow}>

@@ -34,6 +34,12 @@ def _view(db: Session, biz: Business, channel: str) -> dict:
     return {"connection": connections.view(db, biz.id, channel)}
 
 
+@router.get("/channels")
+def open_channels():
+    """Which channels any seller can connect today. The public pages say "Live sync" for these and "File import" for the rest."""
+    return {"live": [c for c in registry.ADAPTERS if connections.open_to_all(c)]}
+
+
 # --------------------------------------------------------------------------- connecting
 
 class ConnectIn(BaseModel):

@@ -2,6 +2,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/
 import { SectionDecor, type SectionDecorItem } from './BackgroundDecor'
 import { Reveal } from './Reveal'
 import { SPECIALIST_AGENTS } from '@/lib/agentRegistry'
+import { CHANNELS, nameList, useLiveChannels } from '@/lib/channels'
 import { formatPaise } from '@/lib/format'
 
 const callPrices = SPECIALIST_AGENTS.map((a) => a.pricePerCall)
@@ -18,7 +19,7 @@ const QUESTIONS = [
   },
   {
     q: 'Do I need to connect my marketplace accounts?',
-    a: "No. You can upload CSV or Excel files. Direct marketplace connections aren't available yet, so orders are recorded inside EcomMind.",
+    a: connectAnswer,
   },
   {
     q: 'Can I try it without my own data?',
@@ -30,7 +31,7 @@ const QUESTIONS = [
   },
   {
     q: 'Is real money involved?',
-    a: 'No. The wallet, escrow, agent costs and supplier payments use simulated money. Your payout and profit figures come from your own files, or from sample data in the demo.',
+    a: 'No. The wallet, escrow, agent costs and supplier payments use simulated money. Your payout and profit figures come from your own files and connected stores, or from sample data in the demo.',
   },
   {
     q: 'How much does it cost?',
@@ -48,7 +49,15 @@ const DECOR: SectionDecorItem[] = [
   { kind: 'plus', style: { top: '20rem', left: '28%' } },
 ]
 
+/** The one answer that depends on which channels are open today. */
+function connectAnswer(live: readonly string[]) {
+  if (!live.length) return 'No. You can upload CSV or Excel files from any marketplace. Live sync isn’t open yet, so every channel uses file import.'
+  const names = (on: boolean) => nameList(CHANNELS.filter((c) => live.includes(c.id) === on).map((c) => c.name))
+  return `No. You can upload CSV or Excel files from any marketplace. If you’d like orders and stock to sync by themselves, you can connect ${names(true)}. ${names(false)} use file import.`
+}
+
 export default function Faq() {
+  const live = useLiveChannels()
   return (
     <section id="faq" className="lp-section" aria-labelledby="faq-title">
       <SectionDecor items={DECOR} />
@@ -62,7 +71,7 @@ export default function Faq() {
             {QUESTIONS.map((item) => (
               <AccordionItem key={item.q} value={item.q}>
                 <AccordionTrigger>{item.q}</AccordionTrigger>
-                <AccordionContent className="text-[15px] leading-relaxed text-muted-foreground">{item.a}</AccordionContent>
+                <AccordionContent className="text-[15px] leading-relaxed text-muted-foreground">{typeof item.a === 'string' ? item.a : item.a(live)}</AccordionContent>
               </AccordionItem>
             ))}
           </Accordion>

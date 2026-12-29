@@ -19,6 +19,7 @@ from cryptography.fernet import Fernet  # noqa: E402
 for name in ("SHOPIFY_CLIENT_ID", "SHOPIFY_CLIENT_SECRET", "AMAZON_APP_ID", "AMAZON_CLIENT_ID", "AMAZON_CLIENT_SECRET", "FLIPKART_APP_ID",
              "FLIPKART_APP_SECRET", "CRON_SECRET", "PUBLIC_URL"):
     os.environ[name] = ""
+os.environ["OPEN_CHANNELS"] = "shopify,amazon,flipkart"
 os.environ["CONNECTION_KEYS"] = Fernet.generate_key().decode()
 
 import httpx  # noqa: E402

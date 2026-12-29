@@ -41,6 +41,10 @@
     {
       "path": "/api/cron/agent-runs",
       "schedule": "30 3 * * *"
+    },
+    {
+      "path": "/api/cron/channel-sync",
+      "schedule": "30 21 * * *"
     }
   ],
   "headers": [

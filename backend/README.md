@@ -48,7 +48,11 @@ python3.12 -m venv .venv-live && .venv-live/bin/pip install -r ../api/requiremen
 | `ADMIN_EMAIL` | The one account that can open the Users page (`/admin`), after signing in with Google. Empty = nobody. |
 | `SMTP_*` | Mail server for verification and password reset codes. Gmail needs `SMTP_HOST`, `SMTP_USERNAME` and `SMTP_PASSWORD` (see `.env.example`). If unset, the app says no code was sent. |
 | `AGENT_TIMEOUT_SECONDS` | Service-agent calls slower than this fail without charge. |
-| `AMAZON_SP_API_*`, `FLIPKART_APP_*`, `MEESHO_SUPPLIER_API_KEY`, `SHOPIFY_*`, `META_*` | Reserved for marketplace API adapters (none built yet; see `app/integrations/marketplaces.py`). Setting them does not mark a channel as connected. |
+| `CONNECTION_KEYS` | Encrypts sellers' channel access (Fernet keys, newest first, comma-separated). Without it nobody can connect a channel. |
+| `PUBLIC_URL` | This site's address, used for the channels' approval and event addresses. |
+| `OPEN_CHANNELS` | Channels every seller can connect, e.g. `shopify,amazon`. Others can be connected by `ADMIN_EMAIL` only, for testing, and the site calls them "File import". |
+| `SHOPIFY_*`, `AMAZON_*`, `FLIPKART_*` | EcomMind's own app keys (see `.env.example`). Sellers never enter keys. |
+| `CRON_SECRET` | Bearer token for `/api/cron/*`. |
 
 ## Design notes
 

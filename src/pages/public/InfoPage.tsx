@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { Mail } from 'lucide-react'
+import { ChannelModes } from '@/components/ChannelModes'
 import SiteFooter from '@/components/SiteFooter'
 import { metaFor } from '@/lib/routeMeta'
 import { CONTACT_EMAIL, POLICIES_UPDATED, SECURITY_UPDATED } from '@/lib/siteConfig'
@@ -35,7 +36,6 @@ const Updated = ({ on = POLICIES_UPDATED }: { on?: string }) => <p className="mt
 const SIMULATED = (
   <ul>
     <li><strong>Money.</strong> The wallet, escrow, agent payments, supplier payouts and top-ups use simulated money. No real funds are held, moved or charged, and EcomMind never holds your money.</li>
-    <li><strong>Marketplaces.</strong> Amazon, Flipkart, Meesho, Shopify and Instagram connections are not live. Sales come from the files you import or from the demo.</li>
     <li><strong>Suppliers and their agents.</strong> Supplier quotes and negotiation replies come from the supplier records in your workspace, not from real companies.</li>
     <li><strong>Demo workspace.</strong> Every figure in the live demo is generated sample data. Demo copies are deleted automatically after 24 hours.</li>
   </ul>
@@ -126,6 +126,7 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
             <li><strong>Account:</strong> your name, email address and a password hash (never the password itself), or your Google account’s name and verified email if you sign in with Google. Used to sign you in, to send verification codes and to manage accounts: the owner of EcomMind can see each account’s name, email address, business name, sign-in method and joining date.</li>
             <li><strong>Business details:</strong> business name, type, GSTIN (optional) and address. Used to set up your workspace; the GSTIN is checked for format only.</li>
             <li><strong>Business records you add:</strong> products, stock, sales, suppliers, costs and settings. Used only to run EcomMind for you.</li>
+            <li><strong>Store data, only if you connect a store:</strong> your listings, stock, prices, orders, cancellations and returns, plus settlement reports and fee estimates from Amazon. From Shopify orders we also keep the city, state, pincode and payment type, to score cash-on-delivery risk. We don’t keep buyers’ names, phone numbers, emails or street addresses from any connected store.</li>
             <li><strong>Session data:</strong> a sign-in cookie, plus a few preferences kept in your browser (theme, read notifications, whether you were signed in).</li>
           </ul>
           <p>We don’t sell personal data, don’t use it for advertising and don’t run third-party tracking or analytics scripts.</p>
@@ -146,6 +147,7 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
           <ul>
             <li>Account and business records: for as long as your account is open. Deleting it in Settings, or asking us to, erases them from our live database straight away.</li>
             <li>Recovery history: our database provider keeps a short history so we can recover from a fault. Erased data can stay in it for a limited time, never more than 30 days, and is then gone.</li>
+            <li>Access to a connected store: until you disconnect it or delete your account.</li>
             <li>Sign-in sessions: up to 14 days with “remember me”, otherwise 12 hours.</li>
             <li>Demo workspaces: deleted automatically after 24 hours.</li>
           </ul>
@@ -209,6 +211,18 @@ const PAGES: Record<InfoPageId, { eyebrow: string; title: string; body: ReactNod
         <Updated on={SECURITY_UPDATED} />
         <Section title="What is simulated today">
           {SIMULATED}
+        </Section>
+        <Section title="How each channel works today">
+          <ChannelModes />
+          <p><strong>File import</strong> means sales come from the files you upload. <strong>Live sync</strong> means you can connect your own store, and EcomMind reads its orders and stock directly.</p>
+        </Section>
+        <Section title="If you connect a store">
+          <ul>
+            <li>You approve EcomMind on the channel’s own page. We never see or ask for your password there, or for keys of your own.</li>
+            <li>The access the channel gives us is encrypted before it’s stored. It’s never shown on screen, written to logs or put in your data export.</li>
+            <li>EcomMind only reads at first. It changes stock or prices in your store only after you turn that on, and price changes still follow your limits and approvals.</li>
+            <li>Disconnecting deletes the access straight away. Orders already recorded stay in your account until you delete it.</li>
+          </ul>
         </Section>
         <Section title="How your data is protected">
           <ul>
